@@ -111,7 +111,7 @@ fun ConversationPhase.label(toolName: String?): String = when (this) {
 fun ConversationScreen(state: ConversationUiState, actions: ConversationActions) {
     val transcript = state.transcript
     if (state.phase == ConversationPhase.IDLE && transcript != null) {
-        TranscriptScreen(transcript, actions.onTalk)
+        TranscriptScreen(transcript, state.statusLine, actions.onTalk)
         return
     }
     val busy = state.phase in setOf(

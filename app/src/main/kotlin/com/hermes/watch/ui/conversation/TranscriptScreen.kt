@@ -28,7 +28,7 @@ import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.roundSafeItem
 
 @Composable
-internal fun TranscriptScreen(state: TranscriptState, onTalk: () -> Unit) {
+internal fun TranscriptScreen(state: TranscriptState, statusLine: String?, onTalk: () -> Unit) {
     val transcript = (state as? TranscriptState.Loaded)?.transcript
     val rows = remember(transcript) {
         transcript?.messages.orEmpty().flatMap { message ->
@@ -63,10 +63,10 @@ internal fun TranscriptScreen(state: TranscriptState, onTalk: () -> Unit) {
                 label = { Text("Talk") },
             )
         }
-        if (status != null) {
+        for (message in listOfNotNull(statusLine, status)) {
             item {
                 Text(
-                    text = status,
+                    text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.roundSafeItem(this, spec).semantics { liveRegion = LiveRegionMode.Polite },
