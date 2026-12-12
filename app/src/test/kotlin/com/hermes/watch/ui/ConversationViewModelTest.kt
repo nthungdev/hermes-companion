@@ -5,6 +5,9 @@ import com.hermes.watch.data.AppSettings
 import com.hermes.watch.data.GatewayConnection
 import com.hermes.watch.data.fake.FakeHermesGatewayClient
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.testing.FakeMicPermission
 import com.hermes.watch.testing.FakeSpeechInput
 import com.hermes.watch.testing.FakeSpeechOutput
@@ -91,6 +94,8 @@ class ConversationViewModelTest {
         return Harness(vm, client, input, output, earcons, haptics, cache, effects, scope)
     }
 
+    private fun Harness.pendingId(): String = vm.state.value.pendingApproval?.requestId ?: "none"
+
     private fun Harness.close() {
         vm.viewModelScope.cancel()
         scope.cancel()
@@ -120,7 +125,7 @@ class ConversationViewModelTest {
     fun allowOnce_sendsDecisionAndStreamsSpokenReply() = runTest {
         val h = harness()
         advanceUntilIdle()
-        h.vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
 
         assertEquals(listOf("approval-turn-1" to ApprovalDecision.ALLOW_ONCE), h.client.approvalResponses)
@@ -146,7 +151,7 @@ class ConversationViewModelTest {
     fun alwaysAllow_sendsSessionWideDecision() = runTest {
         val h = harness()
         advanceUntilIdle()
-        h.vm.respondToApproval(ApprovalDecision.ALWAYS_ALLOW_SESSION)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALWAYS_ALLOW_SESSION)
         advanceUntilIdle()
 
         assertEquals(listOf("approval-turn-1" to ApprovalDecision.ALWAYS_ALLOW_SESSION), h.client.approvalResponses)
@@ -159,7 +164,7 @@ class ConversationViewModelTest {
     fun decline_sendsDeclineAndAgentSkipsTool() = runTest {
         val h = harness()
         advanceUntilIdle()
-        h.vm.respondToApproval(ApprovalDecision.DECLINE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.DECLINE)
         advanceUntilIdle()
 
         assertEquals(listOf("approval-turn-1" to ApprovalDecision.DECLINE), h.client.approvalResponses)
@@ -176,7 +181,7 @@ class ConversationViewModelTest {
             ),
         )
         advanceUntilIdle()
-        h.vm.listenForApprovalAnswer()
+        h.vm.listenForApprovalAnswer(h.pendingId())
         advanceUntilIdle()
 
         assertEquals(listOf("approval-turn-1" to ApprovalDecision.ALLOW_ONCE), h.client.approvalResponses)
@@ -203,7 +208,7 @@ class ConversationViewModelTest {
         val pending = h.vm.state.value.pendingApproval
         assertNotNull(pending)
         assertFalse(pending!!.actionable)
-        h.vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
         assertNull(h.vm.state.value.pendingApproval)
         advanceUntilIdle()
         assertTrue(h.client.approvalResponses.isEmpty())
@@ -220,7 +225,7 @@ class ConversationViewModelTest {
     fun interruption_pausesTtsOffersResumeAndResumes() = runTest {
         val h = harness()
         advanceUntilIdle()
-        h.vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
         assertTrue(h.vm.state.value.isSpeaking)
 
@@ -247,7 +252,7 @@ class ConversationViewModelTest {
     fun autoListenOff_staysDoneAfterSpeaking() = runTest {
         val h = harness(settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false))
         advanceUntilIdle()
-        h.vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
         h.output.finishAll()
         advanceUntilIdle()
@@ -260,7 +265,7 @@ class ConversationViewModelTest {
     fun stopSpeaking_suppressesAutoListen() = runTest {
         val h = harness()
         advanceUntilIdle()
-        h.vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
         h.vm.stopSpeaking()
         advanceUntilIdle()
@@ -274,7 +279,7 @@ class ConversationViewModelTest {
         val h = harness()
         advanceUntilIdle()
         h.vm.toggleMute()
-        h.vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
         assertTrue(h.output.spoken.isEmpty())
         assertTrue(h.vm.state.value.isMuted)
@@ -365,6 +370,103 @@ class ConversationViewModelTest {
         advanceUntilIdle()
         assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
         assertEquals(listOf("demo-session-1"), h.client.cancelledSessions)
+        h.close()
+    }
+
+    private fun approvalB(turnId: String = "turn-1") = TurnEvent.ApprovalRequested(
+        "demo-session-1",
+        turnId,
+        ApprovalRequest("approval-B", "demo-session-1", turnId, "terminal", "rm -rf /srv/media", "{}", actionable = true),
+    )
+
+    @Test
+    fun voiceYesForReplacedCard_doesNotApproveNewCard() = runTest {
+        val h = harness()
+        h.input.liveWhenNoScript = true
+        advanceUntilIdle()
+        val cardA = h.pendingId()
+        h.vm.listenForApprovalAnswer(cardA)
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.listeningForApprovalAnswer)
+
+        // Approval B replaces A while recognition is still running, then the user says "yes".
+        h.client.inject(approvalB())
+        advanceUntilIdle()
+        h.input.live.send(SpeechEvent.Final("yes"))
+        advanceUntilIdle()
+
+        assertEquals("approval-B", h.pendingId())
+        assertTrue(h.client.approvalResponses.isEmpty())
+        assertFalse(h.vm.state.value.approvalExpired)
+        h.close()
+    }
+
+    @Test
+    fun systemRecognizerAndTapAnswersForReplacedCard_areDropped() = runTest {
+        val h = harness(args = ConversationArgs(prompt = "Check homelab"), speechAvailable = false)
+        advanceUntilIdle()
+        val cardA = h.pendingId()
+        h.vm.listenForApprovalAnswer(cardA)
+        advanceUntilIdle()
+        assertEquals(ConversationEffect.LaunchSystemRecognizer(ListenPurpose.APPROVAL), h.effects.last())
+
+        h.client.inject(approvalB())
+        advanceUntilIdle()
+        h.vm.onExternalTranscript(ListenPurpose.APPROVAL, "yes") // result for card A arrives late
+        h.vm.respondToApproval(cardA, ApprovalDecision.ALLOW_ONCE) // stale tap
+        advanceUntilIdle()
+        assertTrue(h.client.approvalResponses.isEmpty())
+
+        h.vm.respondToApproval("approval-B", ApprovalDecision.DECLINE)
+        advanceUntilIdle()
+        assertEquals(listOf("approval-B" to ApprovalDecision.DECLINE), h.client.approvalResponses)
+        h.close()
+    }
+
+    @Test
+    fun staleApprovalRejectedByGateway_showsExpired() = runTest {
+        val h = harness()
+        advanceUntilIdle()
+        h.client.approvalFailure = GatewayException("No pending approval with that id")
+        val id = h.pendingId()
+        h.vm.respondToApproval(id, ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+
+        val state = h.vm.state.value
+        assertTrue(state.approvalExpired)
+        assertEquals(id, state.pendingApproval?.requestId)
+        assertEquals("Approval expired", state.statusLine)
+        // An expired card ignores further answers until dismissed.
+        h.client.approvalFailure = null
+        h.vm.respondToApproval(id, ApprovalDecision.ALLOW_ONCE)
+        h.vm.listenForApprovalAnswer(id)
+        advanceUntilIdle()
+        assertTrue(h.client.approvalResponses.isEmpty())
+        assertEquals(1, h.input.listenCount)
+        h.vm.dismissApproval()
+        assertNull(h.vm.state.value.pendingApproval)
+        assertFalse(h.vm.state.value.approvalExpired)
+        h.close()
+    }
+
+    @Test
+    fun resolvedWithoutDecisionOrReadOnlyReEmit_marksExpired() = runTest {
+        val h = harness()
+        advanceUntilIdle()
+        val pending = h.vm.state.value.pendingApproval!!
+        h.client.inject(TurnEvent.ApprovalRequested(pending.sessionId, pending.turnId, pending.copy(actionable = false)))
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.approvalExpired)
+        assertTrue(h.vm.state.value.pendingApproval!!.actionable)
+
+        h.vm.dismissApproval()
+        h.client.inject(approvalB())
+        advanceUntilIdle()
+        assertFalse(h.vm.state.value.approvalExpired)
+        h.client.inject(TurnEvent.ApprovalResolved("demo-session-1", "turn-1", "approval-B", null))
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.approvalExpired)
+        assertEquals("approval-B", h.pendingId())
         h.close()
     }
 }

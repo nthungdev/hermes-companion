@@ -95,11 +95,22 @@ class FakeSpeechInput(var available: Boolean = true) : SpeechInput {
     var finishCount = 0
         private set
 
+    /** With no script left, [listen] reads from [live] instead of hanging. */
+    var liveWhenNoScript = false
+    val live = kotlinx.coroutines.channels.Channel<SpeechEvent>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+
     override fun isAvailable(): Boolean = available
 
     override fun listen(): Flow<SpeechEvent> = flow {
         listenCount++
         val script = scripts.removeFirstOrNull()
+        if (script == null && liveWhenNoScript) {
+            // Events arrive later through [live], like a recognizer still working.
+            for (event in live) {
+                emit(event)
+                if (event is SpeechEvent.Final || event is SpeechEvent.Error) return@flow
+            }
+        }
         if (script == null) awaitCancellation()
         script.forEach { emit(it) }
         if (script.none { it is SpeechEvent.Final || it is SpeechEvent.Error }) awaitCancellation()
