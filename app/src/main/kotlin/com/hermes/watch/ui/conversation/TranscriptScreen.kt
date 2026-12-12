@@ -44,7 +44,7 @@ internal fun TranscriptScreen(state: TranscriptState, statusLine: String?, onTal
         }
     }
     val bottomTalk: (@Composable BoxScope.() -> Unit)? =
-        if (rows.isEmpty()) null else {
+        if (rows.size <= 2) null else {
             { EdgeButton(onClick = onTalk, buttonSize = EdgeButtonSize.Medium) { Text("Talk") } }
         }
 
