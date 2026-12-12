@@ -7,7 +7,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -127,6 +129,76 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
         val node = rule.onNodeWithText(text, useUnmergedTree = true)
         node.assertIsDisplayed()
         assertInsideCircle(node.fetchSemanticsNode(), Shape.TEXT, "\"$text\"")
+    }
+
+    /**
+     * Scrolls the screen's list from top to bottom in small steps and, at every step, checks each
+     * line of every text node against the inscribed circle.
+     *
+     * How bounds are taken: each line's corners come from the node's [TextLayoutResult] and are
+     * mapped with `layoutInfo.coordinates.localToRoot`, which applies the item's graphics layer, so
+     * the scale from the list transformation is included. `boundsInRoot` alone would not give
+     * per-line extents.
+     *
+     * Only lines inside the reading band are checked: the screen minus [EDGE_BAND] of its height at
+     * the top and at the bottom. In those bands the list transformation shrinks and fades items as
+     * they scroll in or out, so a line there is in transit, not being read. The reported bug (letters
+     * cut while the line sat in the readable part of the circle) is inside the band.
+     */
+    private fun assertTextInsideCircleWhileScrolling(
+        label: String,
+        mustCheck: List<String>,
+        stepPx: Float = 24f,
+        maxSteps: Int = 80,
+    ) {
+        val unseen = mustCheck.toMutableSet()
+        val radius = expectedPx / 2f
+        val bandTop = expectedPx * EDGE_BAND
+        val bandBottom = expectedPx * (1 - EDGE_BAND)
+        val tolerance = 2f
+        var checkedLines = 0
+        var previous: List<Offset>? = null
+        for (step in 0 until maxSteps) {
+            val positions = mutableListOf<Offset>()
+            val nodes = rule.onAllNodes(
+                SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+                useUnmergedTree = true,
+            ).fetchSemanticsNodes()
+            for (node in nodes) {
+                val coordinates = node.layoutInfo.coordinates
+                if (!coordinates.isAttached || node.size.width == 0) continue
+                val results = mutableListOf<TextLayoutResult>()
+                node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+                val layout = results.firstOrNull() ?: continue
+                val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty()
+                for (line in 0 until layout.lineCount) {
+                    if (layout.getLineRight(line) - layout.getLineLeft(line) < 1f) continue
+                    val corners = listOf(
+                        Offset(layout.getLineLeft(line), layout.getLineTop(line)),
+                        Offset(layout.getLineRight(line), layout.getLineTop(line)),
+                        Offset(layout.getLineLeft(line), layout.getLineBottom(line)),
+                        Offset(layout.getLineRight(line), layout.getLineBottom(line)),
+                    ).map(coordinates::localToRoot)
+                    positions += corners.first()
+                    if (corners.any { it.y < bandTop || it.y > bandBottom }) continue
+                    checkedLines++
+                    val worst = corners.maxOf { hypot(it.x - radius, it.y - radius) } - radius
+                    val lineText = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trim()
+                    unseen.removeAll { lineText.contains(it) }
+                    assertTrue(
+                        "$label step $step: \"$lineText\" at ${corners.first()}..${corners.last()} is ${worst}px outside the ${expectedPx}px circle",
+                        worst <= tolerance,
+                    )
+                }
+            }
+            if (positions == previous) break // the list no longer moves: reached the end
+            previous = positions
+            val list = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)).fetchSemanticsNodes().first()
+            rule.runOnUiThread { list.config[SemanticsActions.ScrollBy].action?.invoke(0f, stepPx) }
+            rule.waitForIdle()
+        }
+        assertTrue("$label checked no lines", checkedLines > 0)
+        assertTrue("$label never brought these into the reading band: $unseen", unseen.isEmpty())
     }
 
     private fun screenshot(name: String) {
@@ -254,6 +326,61 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
         screenshot("conversation-listening")
     }
 
+    @Test
+    fun conversation_longReplyStaysInsideCircleWhileScrolling() {
+        setScreen {
+            ConversationScreen(
+                state = ConversationUiState(
+                    phase = ConversationPhase.RESPONDING,
+                    userText = "Status check",
+                    statusLine = "docker ps --format '{{.Names}}: {{.Status}}'",
+                    responseText = LONG_REPLY,
+                    isSpeaking = true,
+                ),
+                actions = ConversationActions(),
+            )
+        }
+        assertTextInsideCircleWhileScrolling("conversation", listOf("Status check", "Jellyfin", "goes over"))
+        screenshot("conversation-scrolled-end")
+    }
+
+    @Test
+    fun approval_detailsStayInsideCircleWhileScrolling() {
+        setScreen {
+            ApprovalScreen(
+                request = sampleApproval(actionable = true).copy(
+                    summary = "docker ps --format '{{.Names}}: {{.Status}}'",
+                    argumentsJson = DETAILS_JSON,
+                ),
+                detailsExpanded = true,
+                listeningForAnswer = false,
+                statusLine = null,
+                onDecision = { _, _ -> },
+                onToggleDetails = {},
+                onAnswerByVoice = {},
+                onDismiss = {},
+            )
+        }
+        assertTextInsideCircleWhileScrolling("approval details", listOf("\"host\"", "DOCKER_HOST", "Hide details"))
+        screenshot("approval-details-scrolled-end")
+    }
+
+    @Test
+    fun settings_staysInsideCircleWhileScrolling() {
+        setScreen {
+            SettingsScreen(
+                state = SettingsUiState(
+                    settings = AppSettings(gatewayUrl = "https://nas.tail1234.ts.net:8642"),
+                    hasToken = true,
+                    message = "Ticket endpoint must be on the gateway origin",
+                ),
+                actions = SettingsActions(),
+            )
+        }
+        assertTextInsideCircleWhileScrolling("settings", listOf("Speed", "Demo mode", "Test connection"))
+        screenshot("settings-scrolled-end")
+    }
+
     private fun sampleApproval(actionable: Boolean) = ApprovalRequest(
         requestId = "r1",
         sessionId = "s1",
@@ -264,6 +391,17 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
         actionable = actionable,
     )
 }
+
+private const val EDGE_BAND = 0.15f
+
+private const val LONG_REPLY = "All six containers are running. Jellyfin restarted two hours ago after an update. " +
+    "Disk usage on the media pool is at 71 percent, up two points this week. Backups finished at 03:10 with no " +
+    "errors.\n\nNothing needs your attention right now. I will check again tonight and tell you if a container " +
+    "stops or the pool goes over 80 percent."
+
+private const val DETAILS_JSON = "{\n  \"command\": \"docker ps --format '{{.Names}}: {{.Status}}'\",\n" +
+    "  \"host\": \"nas.local\",\n  \"timeout_s\": 30,\n  \"workdir\": \"/srv/compose\",\n" +
+    "  \"env\": {\n    \"DOCKER_HOST\": \"unix:///var/run/docker.sock\"\n  }\n}"
 
 /** Pixel Watch 5, 41 mm: 408 x 408 px. */
 @Config(sdk = [35], qualifiers = "w204dp-h204dp-round-xhdpi")

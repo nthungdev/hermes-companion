@@ -1,9 +1,11 @@
 package com.hermes.watch.ui.settings
 
+import com.hermes.watch.ui.common.widened
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.SwitchButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
@@ -28,6 +30,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.data.SpeechRate
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.roundSafeItem
 
 object SettingsTags {
     const val HEADER = "settings_header"
@@ -70,7 +73,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.secondary,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    modifier = Modifier.roundSafeItem(this, spec),
                 )
             }
         }
@@ -82,6 +85,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                 onClick = actions.onEditToken,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(SettingsTags.TOKEN),
                 transformation = SurfaceTransformation(spec),
+                contentPadding = ButtonDefaults.ContentPadding.widened(4.dp),
                 icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                 secondaryLabel = { Text(if (state.hasToken) "Saved (encrypted)" else "Not set", maxLines = 1) },
                 label = { Text("Auth token", maxLines = 1) },
@@ -100,7 +104,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().testTag(SettingsTags.SPEED),
+                modifier = Modifier.roundSafeItem(this, spec).testTag(SettingsTags.SPEED),
             ) {
                 FilledTonalIconButton(onClick = actions.onSpeedDown, enabled = s.ttsSpeed > SpeechRate.STEPS.first()) {
                     Text("−")
@@ -117,7 +121,8 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                 onCheckedChange = actions.onAutoListen,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(SettingsTags.AUTO_LISTEN),
                 transformation = SurfaceTransformation(spec),
-                secondaryLabel = { Text("Listen after replies", maxLines = 1) },
+                contentPadding = SwitchButtonDefaults.ContentPadding.widened(4.dp),
+                secondaryLabel = { Text("After replies", maxLines = 1) },
                 label = { Text("Auto-listen", maxLines = 1) },
             )
         }
@@ -127,6 +132,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                 onCheckedChange = actions.onDemoMode,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                 transformation = SurfaceTransformation(spec),
+                contentPadding = SwitchButtonDefaults.ContentPadding.widened(4.dp),
                 secondaryLabel = { Text("Scripted gateway", maxLines = 1) },
                 label = { Text("Demo mode", maxLines = 1) },
             )
@@ -137,6 +143,7 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                 enabled = !state.testing,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(SettingsTags.HEALTH),
                 transformation = SurfaceTransformation(spec),
+                contentPadding = ButtonDefaults.ContentPadding.widened(4.dp),
                 label = { Text(if (state.testing) "Testing…" else "Test connection", maxLines = 1) },
             )
         }
@@ -174,6 +181,7 @@ private fun androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScop
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(tag),
         transformation = SurfaceTransformation(spec),
+        contentPadding = ButtonDefaults.ContentPadding.widened(4.dp),
         secondaryLabel = { Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         label = { Text(label, maxLines = 1) },
     )
@@ -193,7 +201,7 @@ fun ChoiceScreen(
         item { ListHeader(transformation = SurfaceTransformation(spec)) { Text(title) } }
         item { ChoiceButton(spec, defaultLabel, selected == null) { onSelect(null) } }
         if (loading && options.isEmpty()) {
-            item { Text("Loading…", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+            item { Text("Loading…", textAlign = TextAlign.Center, modifier = Modifier.roundSafeItem(this, spec)) }
         }
         items(options, key = { it.first }) { (value, label) ->
             ChoiceButton(spec, label, selected == value) { onSelect(value) }
@@ -212,6 +220,7 @@ private fun androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScop
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
         transformation = SurfaceTransformation(spec),
+        contentPadding = ButtonDefaults.ContentPadding.widened(4.dp),
         icon = if (isSelected) {
             { Icon(Icons.Filled.Check, contentDescription = "Selected") }
         } else {

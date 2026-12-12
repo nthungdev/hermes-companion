@@ -1,5 +1,10 @@
 package com.hermes.watch.ui.common
 
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import android.app.Activity
 import android.app.RemoteInput
 import android.content.Intent
@@ -17,16 +22,23 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.input.RemoteInputIntentHelper
+import kotlin.math.roundToInt
 
 /**
  * Standard scrolling screen: [ScreenScaffold] around a rotary-aware [TransformingLazyColumn].
@@ -53,6 +65,56 @@ fun ScreenList(
             }
         }
     }
+}
+
+/** Share of the list width kept clear on each side of plain text, so line ends stay off the bezel. */
+const val ROUND_SAFE_INSET_FRACTION = 0.11f
+
+/**
+ * Horizontal inset of [ROUND_SAFE_INSET_FRACTION] of the available width on each side. Computed
+ * from the constraints, so it follows the screen size without reading the configuration.
+ */
+fun Modifier.roundSafeHorizontalPadding(): Modifier = layout { measurable, constraints ->
+    val inset = (constraints.maxWidth * ROUND_SAFE_INSET_FRACTION).roundToInt()
+    val placeable = measurable.measure(constraints.offset(horizontal = -2 * inset))
+    layout(constraints.constrainWidth(placeable.width + 2 * inset), placeable.height) {
+        placeable.place(inset, 0)
+    }
+}
+
+/**
+ * For items in a [TransformingLazyColumn] that are not Material surfaces (plain text, rows of icon
+ * buttons). Applies the list's transformation, so the item shrinks and fades near the top and bottom
+ * of the round screen like the buttons and cards around it, and keeps a round-safe side inset.
+ */
+fun Modifier.roundSafeItem(scope: TransformingLazyColumnItemScope, spec: TransformationSpec): Modifier =
+    this
+        .fillMaxWidth()
+        .transformedHeight(scope, spec)
+        .graphicsLayer {
+            with(scope) {
+                val progress = scrollProgress
+                with(spec) {
+                    applyContainerTransformation(progress)
+                    applyContentTransformation(progress)
+                }
+            }
+        }
+        .roundSafeHorizontalPadding()
+
+/**
+ * Adds [extra] to the start and end of a component's default content padding. Full-width buttons
+ * and cards use it so their text keeps clear of the bezel when they sit low or high on the screen.
+ */
+@Composable
+fun PaddingValues.widened(extra: Dp): PaddingValues {
+    val direction = LocalLayoutDirection.current
+    return PaddingValues(
+        start = calculateStartPadding(direction) + extra,
+        top = calculateTopPadding(),
+        end = calculateEndPadding(direction) + extra,
+        bottom = calculateBottomPadding(),
+    )
 }
 
 /** Live microphone level bars, newest on the right. */

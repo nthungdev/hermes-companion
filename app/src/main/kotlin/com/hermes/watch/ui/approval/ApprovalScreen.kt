@@ -1,7 +1,6 @@
 package com.hermes.watch.ui.approval
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -10,6 +9,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
+import com.hermes.watch.ui.common.roundSafeHorizontalPadding
+import com.hermes.watch.ui.common.roundSafeItem
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -46,6 +47,7 @@ object ApprovalTags {
     const val DISMISS = "approval_dismiss"
     const val VOICE = "approval_voice"
     const val EXPIRED_BADGE = "approval_expired"
+    const val ARGUMENTS = "approval_arguments"
 }
 
 /**
@@ -77,8 +79,7 @@ fun ApprovalScreen(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .roundSafeItem(this, spec)
                     .semantics { heading() }
                     .testTag(ApprovalTags.TOOL),
             )
@@ -89,7 +90,7 @@ fun ApprovalScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 maxLines = 3,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag(ApprovalTags.SUMMARY),
+                modifier = Modifier.roundSafeItem(this, spec).testTag(ApprovalTags.SUMMARY),
             )
         }
         if (expired) {
@@ -197,7 +198,7 @@ fun ApprovalScreen(
                     line,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.roundSafeItem(this, spec),
                 )
             }
         }
@@ -211,13 +212,22 @@ fun ApprovalScreen(
             )
         }
         if (detailsExpanded) {
+            // One card per JSON line group would break the code layout, so the arguments sit in one
+            // card; the crown scrolls the list through it.
             item {
-                Text(
-                    request.argumentsJson,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                )
+                Card(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ARGUMENTS),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    Text(
+                        request.argumentsJson,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.roundSafeHorizontalPadding(),
+                    )
+                }
             }
         }
     }

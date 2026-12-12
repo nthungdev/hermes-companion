@@ -1,5 +1,7 @@
 package com.hermes.watch.ui.conversation
 
+import com.hermes.watch.ui.common.widened
+import androidx.wear.compose.material3.CardDefaults
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -19,11 +21,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -31,6 +35,7 @@ import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.R
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.roundSafeItem
 import com.hermes.watch.ui.common.Waveform
 
 object ConversationTags {
@@ -39,6 +44,33 @@ object ConversationTags {
     const val EDGE = "conversation_edge"
     const val RESUME = "conversation_resume"
     const val MUTE = "conversation_mute"
+    const val STATUS_LINE = "conversation_status_line"
+    const val PROMPT = "conversation_prompt"
+
+    /** Prefix; the full tag is this plus the chunk index. */
+    const val REPLY_CHUNK = "conversation_reply_"
+}
+
+/** Splits a long reply into items of a few sentences each. */
+object ReplyChunks {
+    private const val MAX_CHARS = 140
+    private val sentenceEnd = Regex("(?<=[.!?])\\s+")
+    private val paragraphBreak = Regex("\\n\\s*\\n")
+
+    fun split(text: String): List<String> = text.trim().split(paragraphBreak).flatMap { paragraph ->
+        val chunks = mutableListOf<String>()
+        val current = StringBuilder()
+        for (sentence in paragraph.trim().split(sentenceEnd)) {
+            if (current.isNotEmpty() && current.length + 1 + sentence.length > MAX_CHARS) {
+                chunks += current.toString()
+                current.clear()
+            }
+            if (current.isNotEmpty()) current.append(' ')
+            current.append(sentence)
+        }
+        if (current.isNotEmpty()) chunks += current.toString()
+        chunks
+    }.filter { it.isNotBlank() }
 }
 
 data class ConversationActions(
@@ -92,7 +124,11 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
         },
     ) { spec ->
         item {
-            StatusPill(state.phase.label(state.toolName), active = busy || state.phase == ConversationPhase.LISTENING)
+            StatusPill(
+                state.phase.label(state.toolName),
+                active = busy || state.phase == ConversationPhase.LISTENING,
+                modifier = Modifier.roundSafeItem(this, spec),
+            )
         }
         when (state.phase) {
             ConversationPhase.LISTENING -> {
@@ -103,7 +139,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                         state.partialTranscript.ifEmpty { "Speak now" },
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        modifier = Modifier.roundSafeItem(this, spec),
                     )
                 }
             }
@@ -113,7 +149,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                         state.errorMessage ?: "Something went wrong",
                         color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        modifier = Modifier.roundSafeItem(this, spec),
                     )
                 }
                 if (state.userText.isNotEmpty()) {
@@ -137,21 +173,24 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            modifier = Modifier.roundSafeItem(this, spec).testTag(ConversationTags.STATUS_LINE),
                         )
                     }
                 }
                 if (state.userText.isNotEmpty()) {
                     item {
-                        Text(
-                            "“${state.userText}”",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        )
+                        ListHeader(
+                            modifier = Modifier.transformedHeight(this, spec).testTag(ConversationTags.PROMPT),
+                            transformation = SurfaceTransformation(spec),
+                        ) {
+                            Text(
+                                "“${state.userText}”",
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 if (state.interrupted) {
@@ -171,6 +210,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                         TitleCard(
                             onClick = {},
                             title = { Text("Hermes") },
+                            contentPadding = CardDefaults.ContentPadding.widened(8.dp),
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ConversationTags.SUMMARY),
                             transformation = SurfaceTransformation(spec),
                         ) {
@@ -181,7 +221,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                         Row(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.roundSafeItem(this, spec),
                         ) {
                             FilledTonalIconButton(
                                 onClick = actions.onToggleMute,
@@ -195,11 +235,13 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                         }
                     }
                     if (state.responseText.trim() != state.summary) {
-                        item {
+                        // One item per few sentences: each one shrinks and fades at the round edges on
+                        // its own, which a single tall text block cannot do.
+                        itemsIndexed(ReplyChunks.split(state.responseText)) { index, chunk ->
                             Text(
-                                state.responseText,
+                                chunk,
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                modifier = Modifier.roundSafeItem(this, spec).testTag("${ConversationTags.REPLY_CHUNK}$index"),
                             )
                         }
                     }
@@ -210,9 +252,9 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
 }
 
 @Composable
-private fun StatusPill(text: String, active: Boolean) {
+private fun StatusPill(text: String, active: Boolean, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.Center, modifier = modifier.fillMaxWidth()) {
         Text(
             text,
             style = MaterialTheme.typography.labelMedium,
