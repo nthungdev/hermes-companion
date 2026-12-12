@@ -208,11 +208,24 @@ class WebSocketRpcTransport(
             c.handshakeDone = true
             return ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, runtime, approvalsSupported)
         } catch (e: Throwable) {
-            if (conn === c) conn = null
-            c.processor?.cancel()
-            c.ws.cancel()
+            discard(c, e.message ?: "Handshake failed")
             throw e
         }
+    }
+
+    /**
+     * Tears down a connection that never finished its handshake. Its processor is cancelled, so
+     * [onConnectionLost] will not run: fail its pending calls and expire any approval it delivered
+     * during the handshake window here instead.
+     */
+    private fun discard(c: Connection, reason: String) {
+        if (conn === c) conn = null
+        c.processor?.cancel()
+        c.ws.cancel()
+        val error = GatewayException("Connection discarded: ${redact(reason)}")
+        c.pending.values.forEach { it.result.completeExceptionally(error) }
+        c.pending.clear()
+        expireApprovals(c)
     }
 
     private suspend fun buildUpgradeRequest(): Request {
@@ -340,6 +353,8 @@ class WebSocketRpcTransport(
     }
 
     private fun onConnectionLost(c: Connection, reason: String) {
+        // Mark first, so a call failing below already sees the connection as lost.
+        c.lost = true
         val error = GatewayException("Connection lost: $reason")
         c.pending.values.forEach { it.result.completeExceptionally(error) }
         c.pending.clear()
@@ -376,7 +391,24 @@ class WebSocketRpcTransport(
             if (closedByUser) return
             try {
                 val connected = establish()
-                inFlightSession?.let { resume(it) }
+                val c = conn
+                val session = inFlightSession
+                if (session != null) {
+                    try {
+                        resume(session)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The socket died during resume: onConnectionLost already started a new loop.
+                        if (c == null || c.lost || conn !== c) return
+                        // The socket is healthy but the turn cannot be rebuilt. Keep the connection
+                        // (no second socket is opened) and end the turn so the UI does not hang.
+                        if (inFlightSession == session) inFlightSession = null
+                        synchronized(emitLock) {
+                            listener.onEvent(TurnEvent.TurnFailed(session, null, "Could not resume the turn: ${redact(e.message ?: "error")}"))
+                        }
+                    }
+                }
                 listener.onStateChanged(connected)
                 return
             } catch (e: GatewayException) {

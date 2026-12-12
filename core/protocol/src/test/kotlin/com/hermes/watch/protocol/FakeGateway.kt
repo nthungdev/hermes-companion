@@ -29,6 +29,10 @@ class FakeGateway {
     @Volatile var upgradeStatus: Int? = null
     @Volatile var serverRequests = true
 
+    /** Runs on each new socket before `gateway.ready`; with [sendReady] false the handshake never completes. */
+    @Volatile var beforeReady: ((WebSocket) -> Unit)? = null
+    @Volatile var sendReady = true
+
     /** Handlers for client requests by method, after the handshake methods. */
     val rpcHandlers = mutableMapOf<String, (WebSocket, JsonObject) -> Unit>()
 
@@ -78,7 +82,8 @@ class FakeGateway {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             sockets += webSocket
             openSockets += webSocket
-            webSocket.send("""{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"hermes-gateway-v1","server_version":"0.21.5"}}""")
+            beforeReady?.invoke(webSocket)
+            if (sendReady) webSocket.send("""{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"hermes-gateway-v1","server_version":"0.21.5"}}""")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

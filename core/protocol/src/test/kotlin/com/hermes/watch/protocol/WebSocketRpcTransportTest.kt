@@ -171,6 +171,47 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun failedResumeKeepsTheNewSocketAndFailsTheTurn() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "assistant.delta", """{"delta":"Hi"}""")
+        }
+        gateway.rpcHandlers["session.resume"] = { ws, frame ->
+            ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":-32004,"message":"unknown session"}}""")
+        }
+        client.connect(config()).getOrThrow()
+        val firstSocket = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hi" }
+
+        firstSocket.close(1001, "going away")
+
+        val failed = client.activeTurn.awaitFirst { it?.phase == TurnPhase.FAILED }!!
+        assertTrue(failed.error!!.contains("Could not resume"))
+        client.connectionState.awaitFirst { it is ConnectionState.Connected }
+        // The resumed socket is kept: no third upgrade, and it still answers calls.
+        assertEquals(listOf("hermes-agent", "gpt-x"), client.describeRuntime().models)
+        assertEquals(2, gateway.upgradeRequests.size)
+    }
+
+    @Test
+    fun approvalDeliveredDuringAFailedHandshakeIsExpired() = runBlocking {
+        gateway.sendReady = false
+        gateway.beforeReady = { ws -> gateway.approvalRequest(ws, "\"r1\"", "early") }
+        val resolved = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(10_000) {
+                client.events.filterIsInstance<TurnEvent.ApprovalResolved>().first { it.requestId == "early" }
+            }
+        }
+
+        client.connect(config())
+
+        assertNull(resolved.await().decision)
+        gateway.sendReady = true
+        gateway.beforeReady = null
+    }
+
+    @Test
     fun approvalAllowOnceRoundTrip() = approvalRoundTrip(ApprovalDecision.ALLOW_ONCE)
 
     @Test
