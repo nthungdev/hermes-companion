@@ -23,6 +23,7 @@ import com.hermes.watch.ui.conversation.ConversationEffect
 import com.hermes.watch.ui.conversation.ConversationPhase
 import com.hermes.watch.ui.conversation.ConversationViewModel
 import com.hermes.watch.ui.conversation.ListenPurpose
+import com.hermes.watch.ui.conversation.TranscriptState
 import com.hermes.watch.voice.SpeechErrorKind
 import com.hermes.watch.voice.SpeechEvent
 import com.hermes.watch.voice.SpeechOutputState
@@ -309,10 +310,11 @@ class ConversationViewModelTest {
     }
 
     @Test
-    fun resumeSessionArg_reattachesToSession() = runTest {
+    fun recentSessionArg_loadsHistoryAndContinuesSameSession() = runTest {
         val h = harness(args = ConversationArgs(sessionId = "demo-homelab"))
         advanceUntilIdle()
-        assertEquals(listOf("demo-homelab"), h.client.resumedSessions)
+        assertTrue(h.client.resumedSessions.isEmpty())
+        assertTrue(h.vm.state.value.transcript is TranscriptState.Loaded)
         assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
         h.vm.submit("Anything new?")
         advanceUntilIdle()

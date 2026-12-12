@@ -60,7 +60,7 @@ object ReplyChunks {
     fun split(text: String): List<String> = text.trim().split(paragraphBreak).flatMap { paragraph ->
         val chunks = mutableListOf<String>()
         val current = StringBuilder()
-        for (sentence in paragraph.trim().split(sentenceEnd)) {
+        for (sentence in paragraph.trim().split(sentenceEnd).flatMap(::splitLongSentence)) {
             if (current.isNotEmpty() && current.length + 1 + sentence.length > MAX_CHARS) {
                 chunks += current.toString()
                 current.clear()
@@ -71,6 +71,18 @@ object ReplyChunks {
         if (current.isNotEmpty()) chunks += current.toString()
         chunks
     }.filter { it.isNotBlank() }
+
+    private fun splitLongSentence(sentence: String): List<String> = buildList {
+        var start = 0
+        while (sentence.length - start > MAX_CHARS) {
+            val end = start + MAX_CHARS
+            val wordBreak = sentence.lastIndexOf(' ', end).takeIf { it > start }
+            val cut = wordBreak ?: if (sentence[end].isLowSurrogate()) end - 1 else end
+            add(sentence.substring(start, cut))
+            start = if (wordBreak != null) cut + 1 else cut
+        }
+        add(sentence.substring(start))
+    }
 }
 
 data class ConversationActions(
@@ -97,6 +109,11 @@ fun ConversationPhase.label(toolName: String?): String = when (this) {
 
 @Composable
 fun ConversationScreen(state: ConversationUiState, actions: ConversationActions) {
+    val transcript = state.transcript
+    if (state.phase == ConversationPhase.IDLE && transcript != null) {
+        TranscriptScreen(transcript, actions.onTalk)
+        return
+    }
     val busy = state.phase in setOf(
         ConversationPhase.SUBMITTING,
         ConversationPhase.THINKING,

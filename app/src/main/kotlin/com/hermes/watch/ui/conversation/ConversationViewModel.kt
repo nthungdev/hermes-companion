@@ -11,6 +11,7 @@ import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.voice.ApprovalVoiceParser
 import com.hermes.watch.voice.Earcons
@@ -32,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Explicit states of one voice turn, in the order a turn normally walks through them. */
 enum class ConversationPhase {
@@ -67,8 +70,16 @@ data class ConversationUiState(
     val approvalExpired: Boolean = false,
     val errorMessage: String? = null,
     val autoListen: Boolean = true,
+    val transcript: TranscriptState? = null,
 ) {
     val summary: String get() = GlanceSummary.of(responseText)
+}
+
+sealed interface TranscriptState {
+    data object Loading : TranscriptState
+    data class Loaded(val transcript: SessionTranscript.Available) : TranscriptState
+    data object Unavailable : TranscriptState
+    data object Error : TranscriptState
 }
 
 enum class ListenPurpose { PROMPT, APPROVAL }
@@ -97,7 +108,9 @@ class ConversationViewModel(
 ) : ViewModel() {
     private val client get() = connection.client
 
-    private val _state = MutableStateFlow(ConversationUiState(sessionId = args.sessionId))
+    private val _state = MutableStateFlow(
+        ConversationUiState(sessionId = args.sessionId, transcript = args.sessionId?.let { TranscriptState.Loading }),
+    )
     val state: StateFlow<ConversationUiState> = _state.asStateFlow()
 
     private val effectChannel = Channel<ConversationEffect>(Channel.BUFFERED)
@@ -105,6 +118,8 @@ class ConversationViewModel(
 
     private val chunker = SentenceChunker()
     private var listenJob: Job? = null
+    private var submitJob: Job? = null
+    private val turnSubmission = Mutex()
     private var currentTurnId: String? = null
     private val ignoredTurns = mutableSetOf<String>()
     private var suppressAutoListen = false
@@ -120,7 +135,11 @@ class ConversationViewModel(
                 _state.update { it.copy(autoListen = s.autoListen) }
             }
         }
-        viewModelScope.launch { client.events.collect(::onTurnEvent) }
+        viewModelScope.launch {
+            client.events.collect { event ->
+                turnSubmission.withLock { onTurnEvent(event) }
+            }
+        }
         viewModelScope.launch {
             var previous = speechOutput.state.value
             speechOutput.state.collect { output ->
@@ -135,14 +154,27 @@ class ConversationViewModel(
             }
         }
         viewModelScope.launch {
-            args.sessionId?.let { id ->
-                connection.ensureConnected().onSuccess { runCatching { client.resumeSession(id) } }
-            }
             when {
+                args.sessionId != null -> loadTranscript(args.sessionId)
                 !args.prompt.isNullOrBlank() -> submit(args.prompt)
                 args.startVoice -> startListening()
             }
         }
+    }
+
+    private suspend fun loadTranscript(sessionId: String) {
+        val transcript = try {
+            connection.ensureConnected().getOrThrow()
+            when (val result = client.getTranscript(sessionId)) {
+                is SessionTranscript.Available -> TranscriptState.Loaded(result)
+                SessionTranscript.Unavailable -> TranscriptState.Unavailable
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            TranscriptState.Error
+        }
+        _state.update { it.copy(transcript = transcript) }
     }
 
     // ---- Listening ----
@@ -248,11 +280,11 @@ class ConversationViewModel(
     fun submit(text: String) {
         val prompt = text.trim()
         if (prompt.isEmpty()) return
+        submitJob?.cancel()
         listenJob?.cancel()
         speechOutput.stop()
         chunker.reset()
-        currentTurnId?.let { ignoredTurns += it }
-        currentTurnId = null
+        finishCurrentTurn()
         suppressAutoListen = false
         _state.update {
             it.copy(
@@ -270,7 +302,7 @@ class ConversationViewModel(
                 interrupted = false,
             )
         }
-        viewModelScope.launch {
+        submitJob = viewModelScope.launch {
             try {
                 connection.ensureConnected().getOrThrow()
                 val sessionId = _state.value.sessionId ?: client.createSession(title = prompt.take(TITLE_LENGTH)).also { id ->
@@ -278,7 +310,10 @@ class ConversationViewModel(
                 }
                 sessionCache.upsert(SessionSummary(sessionId, prompt.take(TITLE_LENGTH), System.currentTimeMillis(), prompt))
                 val model = settings.current().modelOverride
-                currentTurnId = client.submitPrompt(sessionId, prompt, model)
+                // A transport can emit TurnStarted before it returns the new turn id.
+                turnSubmission.withLock {
+                    currentTurnId = client.submitPrompt(sessionId, prompt, model)
+                }
                 _state.update { if (it.phase == ConversationPhase.SUBMITTING) it.copy(phase = ConversationPhase.THINKING) else it }
             } catch (e: CancellationException) {
                 throw e
@@ -290,10 +325,10 @@ class ConversationViewModel(
 
     fun cancelTurn() {
         val sessionId = _state.value.sessionId
+        submitJob?.cancel()
         speechOutput.stop()
         listenJob?.cancel()
-        currentTurnId?.let { ignoredTurns += it }
-        currentTurnId = null
+        finishCurrentTurn()
         _state.update { it.copy(phase = ConversationPhase.IDLE, pendingApproval = null, toolName = null, statusLine = "Cancelled") }
         if (sessionId != null) viewModelScope.launch { runCatching { client.cancelTurn(sessionId) } }
     }
@@ -302,6 +337,7 @@ class ConversationViewModel(
         val current = _state.value
         if (current.sessionId != null && event.sessionId != null && event.sessionId != current.sessionId) return
         val turnId = currentTurnId
+        if (args.sessionId != null && (turnId == null || event.turnId != turnId)) return
         if (event.turnId != null && event.turnId in ignoredTurns) return
         if (turnId != null && event.turnId != null && event.turnId != turnId) return
 
@@ -338,6 +374,7 @@ class ConversationViewModel(
                 }
             }
             is TurnEvent.TurnCompleted -> {
+                finishCurrentTurn()
                 val streamed = _state.value.responseText
                 val finalText = event.finalText
                 if (streamed.isBlank() && !finalText.isNullOrBlank()) {
@@ -354,8 +391,16 @@ class ConversationViewModel(
                 }
                 if (speechOutput.state.value != SpeechOutputState.SPEAKING) maybeAutoListen()
             }
-            is TurnEvent.TurnFailed -> fail(event.message)
+            is TurnEvent.TurnFailed -> {
+                finishCurrentTurn()
+                fail(event.message)
+            }
         }
+    }
+
+    private fun finishCurrentTurn() {
+        currentTurnId?.let { ignoredTurns += it }
+        currentTurnId = null
     }
 
     private fun fail(message: String) {
