@@ -20,6 +20,8 @@ import com.hermes.watch.data.TinkTokenStore
 import com.hermes.watch.data.TokenStore
 import com.hermes.watch.data.current
 import com.hermes.watch.data.fake.FakeHermesGatewayClient
+import com.hermes.watch.protocol.transport.ClientIdentity
+import com.hermes.watch.protocol.DefaultHermesGatewayClient
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.voice.AndroidMicPermission
 import com.hermes.watch.voice.AndroidSpeechInput
@@ -73,12 +75,12 @@ class AppContainer(private val context: Context) {
     fun newSpeechInput(): SpeechInput = AndroidSpeechInput(context)
 
     /**
-     * Real transport factory.
-     *
-     * TODO(merge): return `com.hermes.watch.protocol.DefaultHermesGatewayClient(...)` once the
-     * protocol worker's transports land. Until then the scripted fake keeps the app usable.
+     * Real transport: WebSocket JSON-RPC first, HTTP/SSE fallback. Runs on its own background
+     * scope so socket reads and reconnect backoff never touch the main thread.
      */
-    fun createGatewayClient(): HermesGatewayClient = FakeHermesGatewayClient(appScope)
+    fun createGatewayClient(): HermesGatewayClient = DefaultHermesGatewayClient(
+        identity = ClientIdentity(version = BuildConfig.VERSION_NAME),
+    )
 
     private fun requestComplicationUpdate() {
         runCatching {
