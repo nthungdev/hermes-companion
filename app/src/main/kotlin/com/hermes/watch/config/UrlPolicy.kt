@@ -40,6 +40,23 @@ object UrlPolicy {
         return Result.Valid(normalized = value.trimEnd('/'), host = host)
     }
 
+    /**
+     * `scheme://host:port` with the default port filled in, or null when [url] is not an absolute
+     * http(s) URL. Two URLs with the same origin talk to the same server over the same scheme.
+     */
+    fun origin(url: String?): String? {
+        val uri = try {
+            URI(url?.trim() ?: return null)
+        } catch (_: URISyntaxException) {
+            return null
+        }
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return null
+        val port = if (uri.port >= 0) uri.port else if (scheme == "https") 443 else 80
+        return "$scheme://$host:$port"
+    }
+
     /** True for hosts where plain http stays inside the user's own network. */
     fun isPrivateHost(rawHost: String): Boolean {
         val host = rawHost.lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')

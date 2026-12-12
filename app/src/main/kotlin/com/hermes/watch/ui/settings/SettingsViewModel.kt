@@ -9,6 +9,7 @@ import com.hermes.watch.data.GatewayConnection
 import com.hermes.watch.data.SettingsRepository
 import com.hermes.watch.data.SpeechRate
 import com.hermes.watch.data.TokenStore
+import com.hermes.watch.data.current
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.voice.SpeechOutput
@@ -67,7 +68,11 @@ class SettingsViewModel(
         when (val result = UrlPolicy.validateBaseUrl(raw)) {
             is UrlPolicy.Result.Invalid -> showMessage(result.reason)
             is UrlPolicy.Result.Valid -> viewModelScope.launch {
-                settings.update { it.copy(gatewayUrl = result.normalized) }
+                settings.update {
+                    // An absolute ticket endpoint on the old origin must not receive the token for the new one.
+                    val keepTicket = ConfigIntentParser.validateTicketEndpoint(it.ticketEndpoint, result.normalized) == null
+                    it.copy(gatewayUrl = result.normalized, ticketEndpoint = it.ticketEndpoint.takeIf { keepTicket })
+                }
                 showMessage("Gateway saved")
                 connection.reconnect()
             }
@@ -90,8 +95,11 @@ class SettingsViewModel(
 
     fun setTicketEndpoint(raw: String) {
         val value = raw.trim().takeIf { it.isNotEmpty() }
-        ConfigIntentParser.validateTicketEndpoint(value)?.let { showMessage(it); return }
-        viewModelScope.launch { settings.update { it.copy(ticketEndpoint = value) } }
+        viewModelScope.launch {
+            val baseUrl = settings.current().gatewayUrl
+            ConfigIntentParser.validateTicketEndpoint(value, baseUrl)?.let { showMessage(it); return@launch }
+            settings.update { it.copy(ticketEndpoint = value) }
+        }
     }
 
     fun setModel(model: String?) {

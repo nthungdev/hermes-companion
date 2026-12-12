@@ -21,18 +21,47 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.ui.common.ScreenList
 
-/** Asks before an external link or app replaces the gateway. Shows the host, never the token. */
+/**
+ * Asks before an external link or app changes the gateway. Shows the full origin (so an https to
+ * http downgrade or a port change is visible) and where the token goes for WebSocket tickets.
+ * Never shows the token itself.
+ */
 @Composable
-fun ConfirmConfigScreen(host: String, hasToken: Boolean, onConfirm: () -> Unit, onCancel: () -> Unit) {
+fun ConfirmConfigScreen(
+    origin: String,
+    ticketEndpoint: String?,
+    hasToken: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
     ScreenList { spec ->
         item { ListHeader(transformation = SurfaceTransformation(spec)) { Text("Use this gateway?") } }
         item {
             Text(
-                host,
+                origin,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.secondary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("configure_host"),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("configure_origin"),
+            )
+        }
+        if (origin.startsWith("http://")) {
+            item {
+                Text(
+                    "Unencrypted http",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        item {
+            Text(
+                "Ticket: " + (ticketEndpoint?.let { ticketLabel(origin, it) } ?: "none (header auth)"),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("configure_ticket"),
             )
         }
         item {
@@ -63,3 +92,7 @@ fun ConfirmConfigScreen(host: String, hasToken: Boolean, onConfirm: () -> Unit, 
         }
     }
 }
+
+/** Shows a ticket endpoint as origin plus path so the user sees which server receives the token. */
+internal fun ticketLabel(origin: String, ticketEndpoint: String): String =
+    if (ticketEndpoint.startsWith("/")) origin + ticketEndpoint else ticketEndpoint
