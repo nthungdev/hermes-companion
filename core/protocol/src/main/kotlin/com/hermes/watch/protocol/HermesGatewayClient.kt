@@ -37,6 +37,9 @@ interface HermesGatewayClient {
 
     suspend fun listSessions(limit: Int = 20): List<SessionSummary>
 
+    /** Reads display history in chronological order without replaying turn events. */
+    suspend fun getTranscript(sessionId: String): SessionTranscript = SessionTranscript.Unavailable
+
     /** Creates a session and returns its id. */
     suspend fun createSession(title: String? = null): String
 
@@ -106,6 +109,18 @@ data class SessionSummary(
     val updatedAtEpochMs: Long?,
     val preview: String?,
 )
+
+sealed interface SessionTranscript {
+    data class Available(
+        val messages: List<TranscriptMessage>,
+        val hasOlderMessages: Boolean = false,
+    ) : SessionTranscript
+    data object Unavailable : SessionTranscript
+}
+
+data class TranscriptMessage(val speaker: Speaker, val text: String) {
+    enum class Speaker { USER, HERMES }
+}
 
 data class ApprovalRequest(
     val requestId: String,

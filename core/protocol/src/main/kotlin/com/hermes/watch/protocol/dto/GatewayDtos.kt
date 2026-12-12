@@ -163,3 +163,19 @@ data class ApiErrorEnvelope(val error: ApiError? = null)
 
 @Serializable
 data class ApiError(val code: String? = null, val message: String? = null)
+
+@Serializable
+data class SessionMessagesResponse(
+    val data: List<SessionMessage>,
+    val pagination: MessagePagination? = null,
+)
+
+@Serializable
+data class SessionMessage(
+    val role: String,
+    val content: JsonElement? = null,
+    @SerialName("display_kind") val displayKind: String? = null,
+)
+
+@Serializable
+data class MessagePagination(@SerialName("has_more") val hasMore: Boolean = false)

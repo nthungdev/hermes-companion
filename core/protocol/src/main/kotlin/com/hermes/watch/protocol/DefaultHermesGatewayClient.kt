@@ -189,6 +189,9 @@ class DefaultHermesGatewayClient(
 
     override suspend fun listSessions(limit: Int): List<SessionSummary> = requireTransport().listSessions(limit)
 
+    override suspend fun getTranscript(sessionId: String): SessionTranscript =
+        requireTransport().getTranscript(sessionId)
+
     override suspend fun createSession(title: String?): String = requireTransport().createSession(title)
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String =

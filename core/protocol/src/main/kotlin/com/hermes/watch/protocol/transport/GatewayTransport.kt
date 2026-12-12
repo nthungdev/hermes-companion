@@ -4,6 +4,7 @@ import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnEvent
 
@@ -28,6 +29,8 @@ interface GatewayTransport {
     suspend fun describeRuntime(): RuntimeInfo
 
     suspend fun listSessions(limit: Int): List<SessionSummary>
+
+    suspend fun getTranscript(sessionId: String): SessionTranscript = SessionTranscript.Unavailable
 
     suspend fun createSession(title: String?): String
 
