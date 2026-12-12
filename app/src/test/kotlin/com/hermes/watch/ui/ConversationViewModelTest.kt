@@ -469,4 +469,20 @@ class ConversationViewModelTest {
         assertEquals("approval-B", h.pendingId())
         h.close()
     }
+
+    @Test
+    fun actionableReSendAfterExpiry_revivesCard() = runTest {
+        val h = harness()
+        advanceUntilIdle()
+        val pending = h.vm.state.value.pendingApproval!!
+        h.client.inject(TurnEvent.ApprovalResolved(pending.sessionId, pending.turnId, pending.requestId, null))
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.approvalExpired)
+
+        h.client.inject(TurnEvent.ApprovalRequested(pending.sessionId, pending.turnId, pending.copy(actionable = true)))
+        advanceUntilIdle()
+        assertFalse(h.vm.state.value.approvalExpired)
+        assertEquals(pending.requestId, h.pendingId())
+        h.close()
+    }
 }

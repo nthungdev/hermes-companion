@@ -16,6 +16,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Drop touches while another window covers ours, so an overlay cannot steer a tap onto "Allow".
+        window.decorView.filterTouchesWhenObscured = true
         if (savedInstanceState == null) launchRequests.value = parseLaunch(intent, appContainer.launchGuard.token)
         val container = appContainer
         setContent {

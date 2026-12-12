@@ -402,8 +402,13 @@ class ConversationViewModel(
         val request = event.request
         if (current != null && current.requestId == request.requestId) {
             // A re-emit of the card we already show. Losing actionability means it expired.
-            if (current.actionable && !request.actionable) markApprovalExpired(current)
-            return
+            if (current.actionable && !request.actionable) {
+                markApprovalExpired(current)
+                return
+            }
+            // After a reconnect the gateway may re-send the same request on the new socket.
+            // An actionable re-send revives an expired card; anything else is a duplicate.
+            if (!(_state.value.approvalExpired && request.actionable)) return
         }
         if (_state.value.listeningForApprovalAnswer) listenJob?.cancel()
         approvalVoiceTarget = null

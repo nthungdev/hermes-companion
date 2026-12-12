@@ -7,8 +7,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalView
 import com.hermes.watch.ui.common.roundSafeHorizontalPadding
 import com.hermes.watch.ui.common.roundSafeItem
 import androidx.compose.ui.Modifier
@@ -66,7 +64,6 @@ fun ApprovalScreen(
     onDismiss: () -> Unit,
     expired: Boolean = false,
 ) {
-    FilterTouchesWhenObscured()
     // Every answer names the request this card rendered, so a replaced card never receives it.
     val requestId = request.requestId
     ScreenList { spec ->
@@ -230,16 +227,5 @@ fun ApprovalScreen(
                 }
             }
         }
-    }
-}
-
-/** Drops touches while another window covers this one, so an overlay cannot trick a tap onto "Allow". */
-@Composable
-private fun FilterTouchesWhenObscured() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val previous = view.filterTouchesWhenObscured
-        view.filterTouchesWhenObscured = true
-        onDispose { view.filterTouchesWhenObscured = previous }
     }
 }
