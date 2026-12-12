@@ -1,0 +1,38 @@
+package com.hermes.watch.protocol
+
+/**
+ * Removes secrets from text before it reaches logs, exceptions or [ConnectionState] messages.
+ *
+ * It masks the configured token wherever it appears, any `Bearer <value>` pair, and the value of
+ * `ticket=` and `token=` query parameters.
+ */
+object Redaction {
+    const val MASK = "***"
+
+    private val bearer = Regex("""(?i)(bearer\s+)[^\s"',;]+""")
+    private val queryParam = Regex("""(?i)([?&](?:ticket|token|access_token|api_key)=)[^&#\s"']+""")
+
+    fun redact(text: String?, vararg secrets: String?): String {
+        if (text == null) return ""
+        var out: String = text
+        for (secret in secrets) {
+            if (!secret.isNullOrEmpty() && secret.length >= 4) out = out.replace(secret, MASK)
+        }
+        out = bearer.replace(out) { it.groupValues[1] + MASK }
+        out = queryParam.replace(out) { it.groupValues[1] + MASK }
+        return out
+    }
+}
+
+/**
+ * Transport failure. The message has been passed through [Redaction]; the cause is dropped when its
+ * message could carry a secret, so neither the message nor the stack trace leaks the token.
+ *
+ * [fallbackEligible] tells [DefaultHermesGatewayClient] that the WebSocket endpoint looks absent
+ * (for example 404 or 426 on the upgrade) and HTTP/SSE is worth trying.
+ */
+class GatewayException(
+    message: String,
+    val httpCode: Int? = null,
+    val fallbackEligible: Boolean = false,
+) : Exception(message)
