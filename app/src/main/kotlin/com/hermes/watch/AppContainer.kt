@@ -71,6 +71,7 @@ class AppContainer(private val context: Context) {
     val earcons: Earcons by lazy { ToneEarcons() }
     val haptics: Haptics by lazy { VibratorHaptics(context) }
     val micPermission: MicPermission by lazy { AndroidMicPermission(context) }
+    val launchGuard: LaunchGuard by lazy { LaunchGuard(context) }
 
     fun newSpeechInput(): SpeechInput = AndroidSpeechInput(context)
 

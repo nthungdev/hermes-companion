@@ -68,6 +68,8 @@ class FakeHermesGatewayClient(
     val approvalResponses: MutableList<Pair<String, ApprovalDecision>> = CopyOnWriteArrayList()
     val resumedSessions: MutableList<String> = CopyOnWriteArrayList()
     val cancelledSessions: MutableList<String> = CopyOnWriteArrayList()
+    /** When set, [respondToApproval] throws it, like a gateway that no longer tracks the request. */
+    var approvalFailure: Exception? = null
     var lastConfig: GatewayConfig? = null
         private set
     var connectCount = 0
@@ -141,6 +143,7 @@ class FakeHermesGatewayClient(
         if (!(approvalsSupported && mode == TransportMode.WEBSOCKET_RPC)) {
             throw UnsupportedOperationException("Approvals are unavailable in HTTP mode")
         }
+        approvalFailure?.let { throw it }
         approvalResponses += requestId to decision
         pendingApprovals.remove(requestId)?.complete(decision)
     }
@@ -150,6 +153,9 @@ class FakeHermesGatewayClient(
         turnJob?.cancel()
         _activeTurn.value = _activeTurn.value?.copy(phase = TurnPhase.CANCELLED)
     }
+
+    /** Emits [event] as if the gateway sent it. Used by tests and previews. */
+    suspend fun inject(event: TurnEvent) = emit(event)
 
     private suspend fun runScript(sessionId: String, turnId: String) {
         val actionable = approvalsSupported && mode == TransportMode.WEBSOCKET_RPC

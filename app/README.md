@@ -26,20 +26,24 @@ Rules enforced by `ConfigIntentParser`:
 
 ### Risk of the exported configure activity
 
-Android cannot restrict an exported activity to the adb shell, so any installed app can send `com.hermes.watch.CONFIGURE` or open the deep link. A malicious app could point the watch at its own gateway and read later prompts. The app limits this:
+Android cannot restrict an exported activity to the adb shell, so any installed app can send `com.hermes.watch.CONFIGURE` or open the deep link. A malicious app could point the watch at its own gateway, or at a ticket endpoint that collects the bearer token. The app limits this:
 
-- Deep links always show a confirmation screen with the target host.
-- The ADB action saves without asking only on first setup or when the host stays the same. Switching an existing install to a different host always needs a tap on the watch.
+- The ticket endpoint must be a base-relative path or an absolute URL with the same origin (scheme, host and port) as `url`. A stored ticket endpoint is dropped when the origin changes, and `GatewayConnection` never sends the token to an off-origin ticket endpoint.
+- Deep links and intents from other apps always show a confirmation screen with the full origin and the ticket endpoint, including on first setup.
+- Only `adb shell am start` saves without asking (the system reports `com.android.shell` as the referrer, and no `EXTRA_REFERRER` is present). It saves silently on first setup, or when the origin, ticket endpoint and token are unchanged. Anything else asks. If a device does not report the shell referrer, adb setup shows the confirmation screen too.
+- The configure and approval screens ignore touches while another window covers them.
 
 ## Launch extras
 
-`MainActivity` accepts `com.hermes.watch.extra.ACTION` = `new_voice` (start listening) or `prompt` with `com.hermes.watch.extra.PROMPT_INDEX` (index into the saved quick prompts). The tile uses these. Prompt text is never accepted from an intent, so another app cannot submit arbitrary text.
+`MainActivity` accepts `com.hermes.watch.extra.ACTION` = `new_voice` (start listening) or `prompt` with `com.hermes.watch.extra.PROMPT_INDEX` (index into the saved quick prompts). These extras work only with `com.hermes.watch.extra.LAUNCH_TOKEN` set to a per-install secret (`LaunchGuard`). The tile and the complication include it. Other apps cannot read it, so their launches open the home screen and nothing else. A tile `LaunchAction` is started by the system tile host and cannot reach a non-exported activity, which is why the app uses a token instead of a hidden entry point.
+
+## Cleartext http
+
+The manifest sets `usesCleartextTraffic="true"` so LAN and Tailscale gateways work over http. `UrlPolicy` is the gate: it allows http only for the private hosts listed above.
 
 ## Demo mode
 
-Settings has a "Demo mode" switch. After a restart, the app uses `FakeHermesGatewayClient`, which plays a scripted turn: thinking, a `web_search` tool call, an approval request for a `terminal` command, then a streamed answer.
-
-`AppContainer.createGatewayClient()` also returns the fake for now. It carries a `TODO(merge)` to return `DefaultHermesGatewayClient` once the protocol transports land.
+Settings has a "Demo mode" switch. After a restart, the app uses `FakeHermesGatewayClient`, which plays a scripted turn: thinking, a `web_search` tool call, an approval request for a `terminal` command, then a streamed answer. Without demo mode, `AppContainer.createGatewayClient()` returns `DefaultHermesGatewayClient`.
 
 ## Tests
 

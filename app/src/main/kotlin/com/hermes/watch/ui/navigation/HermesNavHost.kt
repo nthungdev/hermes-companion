@@ -287,7 +287,10 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
             request = approval,
             detailsExpanded = state.approvalDetailsExpanded,
             listeningForAnswer = state.listeningForApprovalAnswer,
-            statusLine = state.statusLine.takeIf { state.listeningForApprovalAnswer || it == "Say yes, always, or no" },
+            expired = state.approvalExpired,
+            statusLine = state.statusLine.takeIf {
+                state.listeningForApprovalAnswer || it == ConversationViewModel.SAY_YES_NO || state.approvalExpired
+            },
             onDecision = vm::respondToApproval,
             onToggleDetails = vm::toggleApprovalDetails,
             onAnswerByVoice = vm::listenForApprovalAnswer,

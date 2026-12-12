@@ -21,12 +21,18 @@
         </intent>
     </queries>
 
+    <!--
+        usesCleartextTraffic: plain http is needed for LAN and Tailscale gateways. UrlPolicy is the
+        gate: it accepts http only for loopback, RFC 1918, 100.64.0.0/10 and *.ts.net hosts, and
+        requires https everywhere else.
+    -->
     <application
         android:name=".HermesApp"
         android:allowBackup="false"
         android:icon="@drawable/ic_hermes"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <uses-library

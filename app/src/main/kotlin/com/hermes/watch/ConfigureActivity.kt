@@ -7,7 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.material3.AppScaffold
+import android.content.Intent
+import com.hermes.watch.config.CallerClassifier
 import com.hermes.watch.config.ConfigIntentParser
+import com.hermes.watch.config.ExistingConfig
 import com.hermes.watch.config.ConfigParseResult
 import com.hermes.watch.config.ConfigRequest
 import com.hermes.watch.config.ParsedConfig
@@ -25,14 +28,26 @@ import kotlinx.coroutines.launch
  * - `hermes-watch://configure?url=…&token=…`, for example from a QR code.
  *
  * Risk: Android cannot limit an exported activity to the adb shell, so any installed app can send
- * these intents. A malicious app could point the watch at its own gateway and read later prompts.
- * Mitigations: deep links always show a confirmation screen with the target host; the explicit
- * action saves silently only on first setup or when the host does not change, and otherwise asks
- * too. The token is never logged or shown.
+ * these intents. A malicious app could point the watch at its own gateway, or at a ticket endpoint
+ * that collects the bearer token. Mitigations:
+ * - The ticket endpoint must be a path or share the gateway origin (see [ConfigIntentParser]).
+ * - Deep links and intents from other apps always show a confirmation screen with the origin and
+ *   the ticket endpoint, even on first setup.
+ * - Only `adb shell am start` saves silently, and only on first setup or when the origin, ticket
+ *   endpoint and token stay the same.
+ * - Touches are filtered while another window covers this one (tapjacking).
+ * The token is never logged or shown.
  */
 class ConfigureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.filterTouchesWhenObscured = true
+        val caller = CallerClassifier.classify(
+            referrerPackage = referrer?.takeIf { it.scheme == "android-app" }?.host,
+            hasReferrerExtra = intent?.hasExtra(Intent.EXTRA_REFERRER) == true ||
+                intent?.hasExtra(Intent.EXTRA_REFERRER_NAME) == true,
+            callingPackage = callingPackage,
+        )
         val request = ConfigRequest(
             action = intent?.action,
             extras = listOf(
@@ -50,8 +65,13 @@ class ConfigureActivity : ComponentActivity() {
                 finish()
             }
             is ConfigParseResult.Valid -> lifecycleScope.launch {
-                val existing = appContainer.settings.current().gatewayUrl
-                if (ConfigIntentParser.requiresConfirmation(result.source, existing, result.config.host)) {
+                val settings = appContainer.settings.current()
+                val existing = ExistingConfig(
+                    url = settings.gatewayUrl,
+                    ticketEndpoint = settings.ticketEndpoint,
+                    token = if (result.config.token != null) appContainer.tokens.read() else null,
+                )
+                if (ConfigIntentParser.requiresConfirmation(result.source, caller, existing, result.config)) {
                     showConfirmation(result.config)
                 } else {
                     save(result.config)
@@ -65,7 +85,8 @@ class ConfigureActivity : ComponentActivity() {
             HermesTheme {
                 AppScaffold {
                     ConfirmConfigScreen(
-                        host = config.host,
+                        origin = config.origin,
+                        ticketEndpoint = config.ticketEndpoint,
                         hasToken = config.token != null,
                         onConfirm = { lifecycleScope.launch { save(config) } },
                         onCancel = { finish() },
@@ -80,7 +101,7 @@ class ConfigureActivity : ComponentActivity() {
         container.settings.update {
             it.copy(
                 gatewayUrl = config.url,
-                ticketEndpoint = config.ticketEndpoint ?: it.ticketEndpoint,
+                ticketEndpoint = ConfigIntentParser.mergedTicketEndpoint(it.gatewayUrl, it.ticketEndpoint, config),
                 modelOverride = config.model ?: it.modelOverride,
             )
         }

@@ -1,5 +1,6 @@
 package com.hermes.watch.data
 
+import com.hermes.watch.config.ConfigIntentParser
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.HermesGatewayClient
@@ -56,7 +57,8 @@ class GatewayConnection(
         return GatewayConfig(
             baseUrl = baseUrl,
             token = tokens.read(),
-            ticketEndpoint = s.ticketEndpoint,
+            // Defense in depth: never send the token to a ticket endpoint off the gateway origin.
+            ticketEndpoint = s.ticketEndpoint?.takeIf { ConfigIntentParser.validateTicketEndpoint(it, baseUrl) == null },
             model = s.modelOverride,
         )
     }

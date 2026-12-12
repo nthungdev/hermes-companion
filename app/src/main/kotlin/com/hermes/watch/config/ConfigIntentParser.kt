@@ -32,6 +32,9 @@ class ParsedConfig(
     val ticketEndpoint: String?,
     val model: String?,
 ) {
+    /** `scheme://host:port` of [url]. The ticket endpoint always shares it. */
+    val origin: String = UrlPolicy.origin(url) ?: url
+
     override fun toString(): String =
         "ParsedConfig(url=$url, token=${if (token == null) "none" else "<redacted>"}, " +
             "ticketEndpoint=$ticketEndpoint, model=$model)"
@@ -85,7 +88,7 @@ object ConfigIntentParser {
         validateToken(token)?.let { return ConfigParseResult.Invalid(it) }
 
         val ticket = values[EXTRA_TICKET_ENDPOINT]?.trim()?.takeIf { it.isNotEmpty() }
-        validateTicketEndpoint(ticket)?.let { return ConfigParseResult.Invalid(it) }
+        validateTicketEndpoint(ticket, url.normalized)?.let { return ConfigParseResult.Invalid(it) }
 
         val model = values[EXTRA_MODEL]?.trim()?.takeIf { it.isNotEmpty() }
         if (model != null && (model.length > MAX_MODEL_LENGTH || model.any { it.isISOControl() })) {
@@ -106,36 +109,58 @@ object ConfigIntentParser {
         return null
     }
 
-    /** Ticket endpoint is either a base-relative path (`/api/ws/ticket`) or an absolute URL under [UrlPolicy]. */
-    fun validateTicketEndpoint(ticket: String?): String? {
+    /**
+     * The ticket endpoint receives the bearer token, so it must stay on the gateway: either a
+     * base-relative path (`/api/ws/ticket`) or an absolute URL with the same origin (scheme, host
+     * and port) as [baseUrl]. Anything else could hand the token to a third party.
+     */
+    fun validateTicketEndpoint(ticket: String?, baseUrl: String?): String? {
         if (ticket == null) return null
         if (ticket.length > UrlPolicy.MAX_URL_LENGTH) return "Ticket endpoint is too long"
         if (ticket.startsWith("/")) {
-            return if (ticket.any { it.isWhitespace() || it.isISOControl() } || ticket.startsWith("//")) {
-                "Ticket endpoint path is invalid"
-            } else {
-                null
-            }
+            val badPath = ticket.startsWith("//") || ticket.contains('\\') ||
+                ticket.any { it.isWhitespace() || it.isISOControl() }
+            return if (badPath) "Ticket endpoint path is invalid" else null
         }
-        return when (val result = UrlPolicy.validateBaseUrl(ticket)) {
-            is UrlPolicy.Result.Invalid -> "Ticket endpoint: ${result.reason}"
-            is UrlPolicy.Result.Valid -> null
+        if (ticket.any { it.isWhitespace() || it.isISOControl() } || UrlPolicy.origin(ticket) == null) {
+            return "Ticket endpoint is malformed"
         }
+        val baseOrigin = UrlPolicy.origin(baseUrl) ?: return "Set the gateway URL before an absolute ticket endpoint"
+        if (UrlPolicy.origin(ticket) != baseOrigin) return "Ticket endpoint must be on the gateway origin $baseOrigin"
+        return null
+    }
+
+    /**
+     * Ticket endpoint to store after applying [config]: the new one if given, the old one only
+     * while the origin is unchanged, otherwise none (a stale endpoint must not follow a new server).
+     */
+    fun mergedTicketEndpoint(existingUrl: String?, existingTicket: String?, config: ParsedConfig): String? = when {
+        config.ticketEndpoint != null -> config.ticketEndpoint
+        UrlPolicy.origin(existingUrl) == config.origin -> existingTicket
+        else -> null
     }
 
     /**
      * Whether the user must confirm on the watch before the config is saved.
      *
-     * Deep links can come from any app or web page, so they always need confirmation. The ADB action is
-     * exported too (Android cannot restrict an activity to the adb shell), so it saves silently only for
-     * a first-time setup or when the host stays the same. Pointing an existing install at a new host
-     * always needs a tap on the watch.
+     * Deep links and intents from other apps always need confirmation, including first-time setup.
+     * Only `adb shell am start` ([CallerKind.SHELL]) may save silently, and only on first setup or
+     * when nothing security relevant changes: same origin (scheme, host and port, so no https to
+     * http downgrade), same ticket endpoint, and same token.
      */
-    fun requiresConfirmation(source: ConfigSource, existingUrl: String?, newHost: String): Boolean {
+    fun requiresConfirmation(
+        source: ConfigSource,
+        caller: CallerKind,
+        existing: ExistingConfig,
+        config: ParsedConfig,
+    ): Boolean {
         if (source == ConfigSource.DEEP_LINK) return true
-        if (existingUrl.isNullOrBlank()) return false
-        val existingHost = (UrlPolicy.validateBaseUrl(existingUrl) as? UrlPolicy.Result.Valid)?.host
-        return existingHost != newHost
+        if (caller != CallerKind.SHELL) return true
+        if (existing.url.isNullOrBlank()) return false
+        if (UrlPolicy.origin(existing.url) != config.origin) return true
+        if (config.ticketEndpoint != null && config.ticketEndpoint != existing.ticketEndpoint) return true
+        if (config.token != null && config.token != existing.token) return true
+        return false
     }
 
     private fun parseDeepLink(raw: String): Map<String, String?>? {
@@ -165,5 +190,35 @@ object ConfigIntentParser {
         URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8)
     } catch (_: IllegalArgumentException) {
         null
+    }
+}
+
+/** Gateway settings already on the watch, compared against an incoming config. */
+class ExistingConfig(val url: String?, val ticketEndpoint: String?, val token: String?) {
+    override fun toString(): String = "ExistingConfig(url=$url, ticketEndpoint=$ticketEndpoint, token=<redacted>)"
+}
+
+/** Who sent a configure intent, as far as Android lets the app tell. */
+enum class CallerKind {
+    /** `adb shell am start`: the system reports `com.android.shell` as the referrer. */
+    SHELL,
+
+    /** Another app, or a sender the system did not identify. Always needs confirmation. */
+    OTHER,
+}
+
+object CallerClassifier {
+    const val SHELL_PACKAGE = "com.android.shell"
+
+    /**
+     * [referrerPackage] is the package from `Activity.getReferrer()`. A caller can set that value
+     * itself with `Intent.EXTRA_REFERRER` or `EXTRA_REFERRER_NAME`, so any intent carrying those
+     * extras ([hasReferrerExtra]) counts as [CallerKind.OTHER]. An unknown referrer does too.
+     */
+    fun classify(referrerPackage: String?, hasReferrerExtra: Boolean, callingPackage: String?): CallerKind = when {
+        hasReferrerExtra -> CallerKind.OTHER
+        callingPackage != null && callingPackage != SHELL_PACKAGE -> CallerKind.OTHER
+        referrerPackage == SHELL_PACKAGE -> CallerKind.SHELL
+        else -> CallerKind.OTHER
     }
 }

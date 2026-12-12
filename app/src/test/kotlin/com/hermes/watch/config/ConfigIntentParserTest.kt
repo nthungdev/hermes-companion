@@ -151,14 +151,97 @@ class ConfigIntentParserTest {
         assertTrue(config.toString().contains("<redacted>"))
     }
 
+    private fun cfg(url: String, token: String? = null, ticket: String? = null) =
+        valid(adb("url" to url, "token" to token, "ticket_endpoint" to ticket)).config
+
+    private fun confirm(
+        config: ParsedConfig,
+        existing: ExistingConfig = ExistingConfig(null, null, null),
+        source: ConfigSource = ConfigSource.ADB_ACTION,
+        caller: CallerKind = CallerKind.SHELL,
+    ) = ConfigIntentParser.requiresConfirmation(source, caller, existing, config)
+
     @Test
-    fun confirmationRules() {
-        // Deep links always ask.
-        assertTrue(ConfigIntentParser.requiresConfirmation(ConfigSource.DEEP_LINK, null, "a.com"))
-        // ADB first-time setup and same-host updates save directly.
-        assertFalse(ConfigIntentParser.requiresConfirmation(ConfigSource.ADB_ACTION, "", "a.com"))
-        assertFalse(ConfigIntentParser.requiresConfirmation(ConfigSource.ADB_ACTION, "https://a.com:8642", "a.com"))
-        // Switching to another host asks, whoever sent it.
-        assertTrue(ConfigIntentParser.requiresConfirmation(ConfigSource.ADB_ACTION, "https://a.com", "b.com"))
+    fun ticketEndpointMustStayOnGatewayOrigin() {
+        // Relative path and same-origin absolute URL are fine.
+        assertEquals("/api/ws/ticket", cfg("https://a.example.com", ticket = "/api/ws/ticket").ticketEndpoint)
+        assertEquals(
+            "https://a.example.com:443/api/ws/ticket",
+            cfg("https://a.example.com", ticket = "https://a.example.com:443/api/ws/ticket").ticketEndpoint,
+        )
+        // Another host, scheme or port would receive the bearer token: rejected.
+        listOf(
+            "https://evil.example/t",
+            "http://a.example.com/t",
+            "https://a.example.com:8443/t",
+            "https://a.example.com.evil.example/t",
+        ).forEach { ticket ->
+            val reason = invalidReason(adb("url" to "https://a.example.com", "ticket_endpoint" to ticket))
+            assertTrue("$ticket: $reason", reason.contains("gateway origin"))
+        }
+        assertEquals(
+            "Ticket endpoint path is invalid",
+            invalidReason(adb("url" to "https://a.example.com", "ticket_endpoint" to "/\\evil.example/t")),
+        )
+        assertTrue(
+            invalidReason(link("hermes-watch://configure?url=https://a.example.com&ticket_endpoint=https://evil.example/t"))
+                .contains("gateway origin"),
+        )
+        // Settings path: an absolute endpoint needs a gateway URL to compare against.
+        assertTrue(ConfigIntentParser.validateTicketEndpoint("https://a.example.com/t", "")!!.contains("Set the gateway URL"))
+    }
+
+    @Test
+    fun deepLinksAndOtherAppsAlwaysConfirm() {
+        val config = cfg("https://a.example.com")
+        assertTrue(confirm(config, source = ConfigSource.DEEP_LINK))
+        // First setup from another app still asks.
+        assertTrue(confirm(config, caller = CallerKind.OTHER))
+        val same = ExistingConfig("https://a.example.com", null, null)
+        assertTrue(confirm(config, same, caller = CallerKind.OTHER))
+    }
+
+    @Test
+    fun adbSavesSilentlyOnlyWhenNothingSensitiveChanges() {
+        // First setup over adb.
+        assertFalse(confirm(cfg("https://a.example.com", token = "t1", ticket = "/t")))
+        val existing = ExistingConfig("https://a.example.com", "/t", "t1")
+        // Same origin, same token, same or omitted ticket endpoint.
+        assertFalse(confirm(cfg("https://a.example.com/", token = "t1", ticket = "/t"), existing))
+        assertFalse(confirm(cfg("https://a.example.com:443"), existing))
+        // Origin change: other host, other port, or https to http downgrade.
+        assertTrue(confirm(cfg("https://b.example.com"), existing))
+        assertTrue(confirm(cfg("https://a.example.com:8443"), existing))
+        val lan = ExistingConfig("https://192.168.1.5", null, null)
+        assertTrue(confirm(cfg("http://192.168.1.5"), lan))
+        // Ticket endpoint or token change.
+        assertTrue(confirm(cfg("https://a.example.com", ticket = "/other"), existing))
+        assertTrue(confirm(cfg("https://a.example.com", token = "t2"), existing))
+    }
+
+    @Test
+    fun staleTicketEndpointIsDroppedWhenOriginChanges() {
+        assertEquals("/t", ConfigIntentParser.mergedTicketEndpoint("https://a.example.com", "/t", cfg("https://a.example.com")))
+        assertNull(ConfigIntentParser.mergedTicketEndpoint("https://a.example.com", "/t", cfg("https://b.example.com")))
+        assertNull(ConfigIntentParser.mergedTicketEndpoint("https://192.168.1.5", "/t", cfg("http://192.168.1.5")))
+        assertEquals("/new", ConfigIntentParser.mergedTicketEndpoint("https://a.example.com", "/t", cfg("https://b.example.com", ticket = "/new")))
+    }
+
+    @Test
+    fun callerClassification() {
+        assertEquals(CallerKind.SHELL, CallerClassifier.classify("com.android.shell", false, null))
+        assertEquals(CallerKind.OTHER, CallerClassifier.classify("com.evil.app", false, null))
+        assertEquals(CallerKind.OTHER, CallerClassifier.classify(null, false, null))
+        // A spoofed EXTRA_REFERRER claiming to be the shell does not count.
+        assertEquals(CallerKind.OTHER, CallerClassifier.classify("com.android.shell", true, null))
+        assertEquals(CallerKind.OTHER, CallerClassifier.classify("com.android.shell", false, "com.evil.app"))
+    }
+
+    @Test
+    fun originNormalizesDefaultPorts() {
+        assertEquals("https://a.example.com:443", UrlPolicy.origin("https://A.example.com/x"))
+        assertEquals("http://10.0.0.2:80", UrlPolicy.origin("http://10.0.0.2"))
+        assertNull(UrlPolicy.origin("ftp://a.example.com"))
+        assertNull(UrlPolicy.origin("/relative"))
     }
 }

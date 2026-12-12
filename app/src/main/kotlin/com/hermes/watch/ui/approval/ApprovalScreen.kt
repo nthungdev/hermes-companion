@@ -8,6 +8,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -43,6 +45,7 @@ object ApprovalTags {
     const val READ_ONLY_BADGE = "approval_read_only"
     const val DISMISS = "approval_dismiss"
     const val VOICE = "approval_voice"
+    const val EXPIRED_BADGE = "approval_expired"
 }
 
 /**
@@ -55,11 +58,15 @@ fun ApprovalScreen(
     detailsExpanded: Boolean,
     listeningForAnswer: Boolean,
     statusLine: String?,
-    onDecision: (ApprovalDecision) -> Unit,
+    onDecision: (requestId: String, decision: ApprovalDecision) -> Unit,
     onToggleDetails: () -> Unit,
-    onAnswerByVoice: () -> Unit,
+    onAnswerByVoice: (requestId: String) -> Unit,
     onDismiss: () -> Unit,
+    expired: Boolean = false,
 ) {
+    FilterTouchesWhenObscured()
+    // Every answer names the request this card rendered, so a replaced card never receives it.
+    val requestId = request.requestId
     ScreenList { spec ->
         item {
             Text(
@@ -85,7 +92,34 @@ fun ApprovalScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag(ApprovalTags.SUMMARY),
             )
         }
-        if (!request.actionable) {
+        if (expired) {
+            item {
+                Card(
+                    onClick = {},
+                    enabled = false,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.EXPIRED_BADGE),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    Text(
+                        "Approval expired",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            item {
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DISMISS),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Filled.Done, contentDescription = null) },
+                    label = { Text("Dismiss") },
+                )
+            }
+        } else if (!request.actionable) {
             item {
                 Card(
                     onClick = {},
@@ -115,7 +149,7 @@ fun ApprovalScreen(
         } else {
             item {
                 Button(
-                    onClick = { onDecision(ApprovalDecision.ALLOW_ONCE) },
+                    onClick = { onDecision(requestId, ApprovalDecision.ALLOW_ONCE) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ALLOW_ONCE),
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Check, contentDescription = null) },
@@ -124,7 +158,7 @@ fun ApprovalScreen(
             }
             item {
                 FilledTonalButton(
-                    onClick = { onDecision(ApprovalDecision.ALWAYS_ALLOW_SESSION) },
+                    onClick = { onDecision(requestId, ApprovalDecision.ALWAYS_ALLOW_SESSION) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ALWAYS),
                     transformation = SurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Done, contentDescription = null) },
@@ -133,7 +167,7 @@ fun ApprovalScreen(
             }
             item {
                 Button(
-                    onClick = { onDecision(ApprovalDecision.DECLINE) },
+                    onClick = { onDecision(requestId, ApprovalDecision.DECLINE) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -147,7 +181,7 @@ fun ApprovalScreen(
             }
             item {
                 OutlinedButton(
-                    onClick = onAnswerByVoice,
+                    onClick = { onAnswerByVoice(requestId) },
                     enabled = !listeningForAnswer,
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.VOICE),
                     transformation = SurfaceTransformation(spec),
@@ -186,5 +220,16 @@ fun ApprovalScreen(
                 )
             }
         }
+    }
+}
+
+/** Drops touches while another window covers this one, so an overlay cannot trick a tap onto "Allow". */
+@Composable
+private fun FilterTouchesWhenObscured() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val previous = view.filterTouchesWhenObscured
+        view.filterTouchesWhenObscured = true
+        onDispose { view.filterTouchesWhenObscured = previous }
     }
 }
