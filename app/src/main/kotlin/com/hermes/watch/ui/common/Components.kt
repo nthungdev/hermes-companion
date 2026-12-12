@@ -1,0 +1,105 @@
+package com.hermes.watch.ui.common
+
+import android.app.Activity
+import android.app.RemoteInput
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.lazy.TransformationSpec
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.input.RemoteInputIntentHelper
+
+/**
+ * Standard scrolling screen: [ScreenScaffold] around a rotary-aware [TransformingLazyColumn].
+ * Items receive the shared [TransformationSpec] so they shrink and fade at the round edges.
+ */
+@Composable
+fun ScreenList(
+    modifier: Modifier = Modifier,
+    edgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    content: TransformingLazyColumnScope.(TransformationSpec) -> Unit,
+) {
+    val listState = rememberTransformingLazyColumnState()
+    val spec = rememberTransformationSpec()
+    if (edgeButton != null) {
+        ScreenScaffold(scrollState = listState, modifier = modifier, edgeButton = edgeButton) { padding ->
+            TransformingLazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+                content(spec)
+            }
+        }
+    } else {
+        ScreenScaffold(scrollState = listState, modifier = modifier) { padding ->
+            TransformingLazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
+                content(spec)
+            }
+        }
+    }
+}
+
+/** Live microphone level bars, newest on the right. */
+@Composable
+fun Waveform(levels: List<Float>, color: Color, modifier: Modifier = Modifier, bars: Int = 24) {
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .semantics { contentDescription = "Microphone level" },
+    ) {
+        val padded = List((bars - levels.size).coerceAtLeast(0)) { 0f } + levels.takeLast(bars)
+        val slot = size.width / bars
+        val barWidth = slot * 0.6f
+        padded.forEachIndexed { i, level ->
+            val h = (size.height * (0.12f + 0.88f * level)).coerceAtMost(size.height)
+            drawRoundRect(
+                color = color.copy(alpha = 0.45f + 0.55f * level),
+                topLeft = Offset(i * slot + (slot - barWidth) / 2, (size.height - h) / 2),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2, barWidth / 2),
+            )
+        }
+    }
+}
+
+/**
+ * Launches the Wear text input activity (voice dictation, keyboard, or handwriting) and
+ * returns a function that opens it with the given label.
+ */
+@Composable
+fun rememberTextInput(onResult: (String) -> Unit): (label: String) -> Unit {
+    val callback = rememberUpdatedState(onResult)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        val text = RemoteInput.getResultsFromIntent(data)?.getCharSequence(TEXT_INPUT_KEY)?.toString()
+        if (!text.isNullOrBlank()) callback.value(text.trim())
+    }
+    return { label ->
+        val intent: Intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
+        RemoteInputIntentHelper.putRemoteInputsExtra(
+            intent,
+            listOf(RemoteInput.Builder(TEXT_INPUT_KEY).setLabel(label).build()),
+        )
+        runCatching { launcher.launch(intent) }
+    }
+}
+
+private const val TEXT_INPUT_KEY = "hermes_text"

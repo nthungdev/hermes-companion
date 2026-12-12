@@ -1,0 +1,310 @@
+package com.hermes.watch.ui.navigation
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.hermes.watch.AppContainer
+import com.hermes.watch.ui.approval.ApprovalScreen
+import com.hermes.watch.ui.common.rememberTextInput
+import com.hermes.watch.ui.conversation.ConversationActions
+import com.hermes.watch.ui.conversation.ConversationArgs
+import com.hermes.watch.ui.conversation.ConversationEffect
+import com.hermes.watch.ui.conversation.ConversationScreen
+import com.hermes.watch.ui.conversation.ConversationViewModel
+import com.hermes.watch.ui.conversation.ListenPurpose
+import com.hermes.watch.ui.home.HomeScreen
+import com.hermes.watch.ui.home.HomeViewModel
+import com.hermes.watch.ui.prompts.EditPromptsScreen
+import com.hermes.watch.ui.prompts.QuickPromptsScreen
+import com.hermes.watch.ui.prompts.QuickPromptsViewModel
+import com.hermes.watch.ui.sessions.SessionsScreen
+import com.hermes.watch.ui.sessions.SessionsViewModel
+import com.hermes.watch.ui.settings.ChoiceScreen
+import com.hermes.watch.ui.settings.SettingsActions
+import com.hermes.watch.ui.settings.SettingsScreen
+import com.hermes.watch.ui.settings.SettingsViewModel
+import com.hermes.watch.voice.AndroidSpeechInput
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+
+/** A request from outside the nav graph (tile, complication, launcher intent) to open a screen. */
+sealed interface LaunchRequest {
+    data object NewVoiceSession : LaunchRequest
+    /** Index into the saved quick prompts. */
+    data class QuickPrompt(val index: Int) : LaunchRequest
+}
+
+object Routes {
+    const val HOME = "home"
+    const val CONVERSATION = "conversation?session={session}&voice={voice}&prompt={prompt}"
+    const val SESSIONS = "sessions"
+    const val PROMPTS = "prompts"
+    const val PROMPTS_EDIT = "prompts/edit"
+    const val SETTINGS = "settings"
+    const val SETTINGS_MODEL = "settings/model"
+    const val SETTINGS_VOICE = "settings/voice"
+
+    fun conversation(session: String? = null, voice: Boolean = false, prompt: String? = null): String =
+        "conversation?session=${enc(session)}&voice=$voice&prompt=${enc(prompt)}"
+
+    private fun enc(value: String?) = if (value == null) "" else android.net.Uri.encode(value)
+}
+
+@Composable
+fun HermesNavHost(
+    container: AppContainer,
+    launchRequests: StateFlow<LaunchRequest?>,
+    onLaunchHandled: () -> Unit,
+    navController: NavHostController = rememberSwipeDismissableNavController(),
+) {
+    val pending by launchRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(pending) {
+        when (val request = pending) {
+            null -> return@LaunchedEffect
+            LaunchRequest.NewVoiceSession -> navController.navigate(Routes.conversation(voice = true))
+            is LaunchRequest.QuickPrompt -> {
+                val prompt = container.quickPrompts.prompts.first().getOrNull(request.index)
+                navController.navigate(Routes.conversation(voice = prompt == null, prompt = prompt))
+            }
+        }
+        onLaunchHandled()
+    }
+
+    SwipeDismissableNavHost(navController = navController, startDestination = Routes.HOME) {
+        composable(Routes.HOME) {
+            val vm = viewModel { HomeViewModel(container.connection, container.settings) }
+            val state by vm.state.collectAsStateWithLifecycle()
+            HoldConnection(container)
+            HomeScreen(
+                state = state,
+                onNewSession = { navController.navigate(Routes.conversation(voice = true)) },
+                onRecentSessions = { navController.navigate(Routes.SESSIONS) },
+                onQuickPrompts = { navController.navigate(Routes.PROMPTS) },
+                onSettings = { navController.navigate(Routes.SETTINGS) },
+                onStatusClick = { if (state.configured) vm.retry() else navController.navigate(Routes.SETTINGS) },
+            )
+        }
+
+        composable(
+            Routes.CONVERSATION,
+            arguments = listOf(
+                navArgument("session") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("voice") { type = NavType.BoolType; defaultValue = false },
+                navArgument("prompt") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
+            val bundle = entry.arguments
+            val args = ConversationArgs(
+                sessionId = bundle?.getString("session")?.takeIf { it.isNotEmpty() },
+                startVoice = bundle?.getBoolean("voice") ?: false,
+                prompt = bundle?.getString("prompt")?.takeIf { it.isNotEmpty() },
+            )
+            ConversationRoute(container, args)
+        }
+
+        composable(Routes.SESSIONS) {
+            val vm = viewModel { SessionsViewModel(container.connection, container.sessionCache) }
+            val state by vm.state.collectAsStateWithLifecycle()
+            SessionsScreen(
+                state = state,
+                onOpen = { id -> navController.navigate(Routes.conversation(session = id)) },
+                onRefresh = vm::refresh,
+            )
+        }
+
+        composable(Routes.PROMPTS) {
+            val vm = viewModel { QuickPromptsViewModel(container.quickPrompts) }
+            val prompts by vm.prompts.collectAsStateWithLifecycle()
+            val textInput = rememberTextInput { text -> navController.navigate(Routes.conversation(prompt = text)) }
+            QuickPromptsScreen(
+                prompts = prompts,
+                onSend = { navController.navigate(Routes.conversation(prompt = it)) },
+                onTypeOrDictate = { textInput("Ask Hermes") },
+                onEdit = { navController.navigate(Routes.PROMPTS_EDIT) },
+            )
+        }
+
+        composable(Routes.PROMPTS_EDIT) {
+            val vm = viewModel { QuickPromptsViewModel(container.quickPrompts) }
+            val prompts by vm.prompts.collectAsStateWithLifecycle()
+            var editing by remember { mutableStateOf<Int?>(null) }
+            val textInput = rememberTextInput { text ->
+                val index = editing
+                if (index == null) vm.add(text) else vm.replace(index, text)
+                editing = null
+            }
+            EditPromptsScreen(
+                prompts = prompts,
+                onEditPrompt = { index -> editing = index; textInput("Edit prompt") },
+                onDeletePrompt = vm::remove,
+                onAdd = { editing = null; textInput("New prompt") },
+                onReset = vm::resetDefaults,
+            )
+        }
+
+        composable(Routes.SETTINGS) {
+            val vm = settingsViewModel(container)
+            val state by vm.state.collectAsStateWithLifecycle()
+            var field by remember { mutableStateOf<String?>(null) }
+            val textInput = rememberTextInput { text ->
+                when (field) {
+                    "url" -> vm.setGatewayUrl(text)
+                    "token" -> vm.setToken(text)
+                    "ticket" -> vm.setTicketEndpoint(text)
+                }
+                field = null
+            }
+            SettingsScreen(
+                state = state,
+                actions = SettingsActions(
+                    onEditUrl = { field = "url"; textInput("Gateway URL (https://…)") },
+                    onEditToken = { field = "token"; textInput("API token") },
+                    onEditTicket = { field = "ticket"; textInput("Ticket endpoint, e.g. /api/ws/ticket") },
+                    onPickModel = { navController.navigate(Routes.SETTINGS_MODEL) },
+                    onPickVoice = { navController.navigate(Routes.SETTINGS_VOICE) },
+                    onSpeedDown = { vm.changeSpeed(-1) },
+                    onSpeedUp = { vm.changeSpeed(1) },
+                    onAutoListen = vm::setAutoListen,
+                    onDemoMode = vm::setDemoMode,
+                    onHealthCheck = vm::runHealthCheck,
+                ),
+            )
+        }
+
+        composable(Routes.SETTINGS_MODEL) {
+            val vm = settingsViewModel(container)
+            val state by vm.state.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.loadModels() }
+            ChoiceScreen(
+                title = "Model",
+                defaultLabel = "Server default",
+                options = state.models.map { it to it },
+                selected = state.settings.modelOverride,
+                loading = state.modelsLoading,
+                onSelect = { vm.setModel(it); navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.SETTINGS_VOICE) {
+            val vm = settingsViewModel(container)
+            val state by vm.state.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.loadVoices() }
+            ChoiceScreen(
+                title = "Voice",
+                defaultLabel = "System default",
+                options = state.voices.map { it.name to it.label },
+                selected = state.settings.ttsVoice,
+                loading = state.voices.isEmpty(),
+                onSelect = { vm.setVoice(it); navController.popBackStack() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun settingsViewModel(container: AppContainer): SettingsViewModel =
+    viewModel { SettingsViewModel(container.settings, container.tokens, container.connection, container.speechOutput) }
+
+/** Keeps the gateway connected while the calling screen is started. */
+@Composable
+private fun HoldConnection(container: AppContainer) {
+    LifecycleStartEffect(container) {
+        container.connection.acquire()
+        onStopOrDispose { container.connection.release() }
+    }
+}
+
+@Composable
+private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
+    val context = LocalContext.current
+    val vm = viewModel {
+        ConversationViewModel(
+            args = args,
+            connection = container.connection,
+            settings = container.settings,
+            sessionCache = container.sessionCache,
+            speechInput = container.newSpeechInput(),
+            speechOutput = container.speechOutput,
+            earcons = container.earcons,
+            haptics = container.haptics,
+            micPermission = container.micPermission,
+        )
+    }
+    val state by vm.state.collectAsStateWithLifecycle()
+    HoldConnection(container)
+
+    var purpose by remember { mutableStateOf(ListenPurpose.PROMPT) }
+    val keyboardFallback = rememberTextInput { text -> vm.onExternalTranscript(purpose, text) }
+    val systemRecognizer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        vm.onExternalTranscript(purpose, text)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.onMicPermissionResult(purpose, granted)
+    }
+
+    LaunchedEffect(vm) {
+        vm.effects.collect { effect ->
+            when (effect) {
+                is ConversationEffect.RequestMicPermission -> {
+                    purpose = effect.purpose
+                    permission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                is ConversationEffect.LaunchSystemRecognizer -> {
+                    purpose = effect.purpose
+                    val prompt = if (effect.purpose == ListenPurpose.APPROVAL) "Yes, always, or no?" else "Ask Hermes"
+                    try {
+                        systemRecognizer.launch(AndroidSpeechInput.recognizerIntent(context, prompt))
+                    } catch (_: ActivityNotFoundException) {
+                        keyboardFallback(prompt)
+                    }
+                }
+            }
+        }
+    }
+
+    val approval = state.pendingApproval
+    if (approval != null) {
+        ApprovalScreen(
+            request = approval,
+            detailsExpanded = state.approvalDetailsExpanded,
+            listeningForAnswer = state.listeningForApprovalAnswer,
+            statusLine = state.statusLine.takeIf { state.listeningForApprovalAnswer || it == "Say yes, always, or no" },
+            onDecision = vm::respondToApproval,
+            onToggleDetails = vm::toggleApprovalDetails,
+            onAnswerByVoice = vm::listenForApprovalAnswer,
+            onDismiss = vm::dismissApproval,
+        )
+    } else {
+        ConversationScreen(
+            state = state,
+            actions = ConversationActions(
+                onTalk = vm::startListening,
+                onFinishListening = vm::finishListening,
+                onCancelTurn = vm::cancelTurn,
+                onStopSpeaking = vm::stopSpeaking,
+                onToggleMute = vm::toggleMute,
+                onResume = vm::resumeSpeaking,
+                onRetry = { vm.submit(state.userText) },
+            ),
+        )
+    }
+}
