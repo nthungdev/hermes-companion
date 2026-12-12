@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-// Assumed `hermes-gateway-v1` payloads. The protocol is undocumented, so every field the client
-// reads is optional and unknown fields are ignored.
+// Experimental WebSocket payloads used by the mock gateway. See the README for differences
+// from the upstream `hermes-gateway-v1` contract.
 
 @Serializable
 data class GatewayReadyParams(

@@ -16,10 +16,10 @@ It targets the Pixel Watch 5: 41mm (408×408) and 45mm (456×456) round screens.
 
 `:core:protocol` holds the `HermesGatewayClient` interface and two transports:
 
-1. **WebSocket JSON-RPC (`hermes-gateway-v1`).** The app connects to `/api/ws` with a bearer header or with a single-use ticket from the ticket endpoint. After the server sends `gateway.ready`, the client sends `client.capabilities {"server_requests": true}` and then `runtime.describe`. Prompts go out as `prompt.submit`, and the reply streams back as `turn.event` notifications. Tool approvals arrive as server-to-client `approval.request` calls. After a reconnect, the client sends `session.resume` with the last sequence number it received, so the turn picks up again without duplicate text.
+1. **Experimental WebSocket JSON-RPC (`hermes-gateway-v1`).** The client targets `/api/ws` with a bearer header or a single-use ticket. Ticket exchange requires a direct response and rejects redirects. The WebSocket implementation was tested against a mock gateway and is incompatible with the upstream contract described below.
 2. **HTTP/SSE fallback.** If `/api/ws` is not available, the client uses the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`). If those are missing too, it uses `/v1/chat/completions`. Approval requests still appear, but you cannot answer them in this mode, and the home screen shows "HTTP · approvals off".
 
-The HTTP/SSE endpoints and event names match Hermes 0.21.5. No public spec of the `hermes-gateway-v1` frame schema was available, so the JSON-RPC shapes are a best guess. They live only in `core/protocol/.../rpc/RpcMethods.kt` and `dto/GatewayDtos.kt`, so you can correct them without touching the app.
+The HTTP/SSE endpoints and event names match Hermes 0.21.5. For that integration, use the HTTP API server URL. The upstream WebSocket contract returns a list of method names in `client.capabilities.server_requests`, sends approvals as `approval` requests with a `choice` result, and uses `session.events.since` for replay after reconnect. Hermes Watch currently expects a boolean, an `approval.request` call with a `decision` result, and replay in `session.resume`. [Upstream OpenRPC contract](https://github.com/NousResearch/hermes-agent/blob/bbcbd50992a7b14be9588c797fa9ce390ad12c71/apps/shared/src/gateway-contract.openrpc.json)
 
 ## Prerequisites
 
