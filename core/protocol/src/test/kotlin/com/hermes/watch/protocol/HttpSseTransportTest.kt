@@ -56,6 +56,77 @@ class HttpSseTransportTest {
         .setBody(events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" } + ": keepalive\n\n")
 
     @Test
+    fun transcriptGetsOnlyVisibleMessagesInGatewayOrder() = runBlocking {
+        val id = "existing / inbox"
+        val path = "/api/sessions/existing%20%2F%20inbox/messages"
+        gateway.routes["GET $path"] = { request ->
+            requests += request
+            MockResponse().setBody("""
+                {
+                  "object": "list",
+                  "session_id": "existing / inbox",
+                  "data": [
+                    {"role":"system","content":"Internal instructions"},
+                    {"role":"user","content":"What needs a reply?"},
+                    {"role":"assistant","content":null,"tool_calls":[{}]},
+                    {"role":"tool","content":"Mailbox data"},
+                    {"role":"assistant","display_kind":"hidden","content":"Hidden handoff"},
+                    {"role":"assistant","content":"Three emails.","reasoning":"Private reasoning"},
+                    {"role":"user","content":[{"type":"text","text":"Read this."},{"type":"image_url","image_url":{}}]}
+                  ],
+                  "pagination":{"order":"latest","has_more":true}
+                }
+            """.trimIndent())
+        }
+        client.connect(config()).getOrThrow()
+        assertEquals(
+            SessionTranscript.Available(
+                listOf(
+                    TranscriptMessage(TranscriptMessage.Speaker.USER, "What needs a reply?"),
+                    TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Three emails."),
+                    TranscriptMessage(TranscriptMessage.Speaker.USER, "Read this."),
+                ),
+                hasOlderMessages = true,
+            ),
+            client.getTranscript(id),
+        )
+        assertNull(client.activeTurn.value)
+        val request = requests.single { it.path.orEmpty().startsWith(path) }
+        assertEquals("Bearer secret-token-123", request.getHeader("Authorization"))
+        assertEquals("latest", request.requestUrl?.queryParameter("order"))
+        assertEquals("true", request.requestUrl?.queryParameter("include_compacted"))
+        assertEquals(4, gateway.server.requestCount)
+
+        gateway.routes["POST /api/sessions/existing%20%2F%20inbox/chat/stream"] = { request ->
+            requests += request
+            sse("assistant.completed" to """{"content":"Read."}""", "done" to "{}")
+        }
+        client.submitPrompt(id, "Read it now.")
+        assertEquals(TurnPhase.COMPLETED, client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }?.phase)
+        assertEquals(5, gateway.server.requestCount)
+        assertTrue(requests.last().path.orEmpty().endsWith("/chat/stream"))
+    }
+
+    @Test
+    fun transcriptDistinguishesEmptyUnsupportedAndFailedResponses() = runBlocking {
+        gateway.routes["GET /api/sessions/empty/messages"] = {
+            MockResponse().setBody("""{"object":"list","data":[]}""")
+        }
+        gateway.routes["GET /api/sessions/forbidden/messages"] = {
+            MockResponse().setResponseCode(403)
+        }
+        gateway.routes["GET /api/sessions/malformed/messages"] = {
+            MockResponse().setBody("""{"messages":[]}""")
+        }
+        client.connect(config()).getOrThrow()
+        assertEquals(SessionTranscript.Available(emptyList()), client.getTranscript("empty"))
+        assertEquals(SessionTranscript.Unavailable, client.getTranscript("missing"))
+        val forbidden = runCatching { client.getTranscript("forbidden") }.exceptionOrNull() as GatewayException
+        assertEquals(403, forbidden.httpCode)
+        assertTrue(runCatching { client.getTranscript("malformed") }.exceptionOrNull() is GatewayException)
+    }
+
+    @Test
     fun webSocket404FallsBackToHttpSseAndAssemblesStream() = runBlocking {
         gateway.routes["POST /api/sessions"] = { request -> requests += request; MockResponse().setResponseCode(201).setBody("{}") }
         gateway.routes["POST /api/sessions/watch-id1/chat/stream"] = { request ->

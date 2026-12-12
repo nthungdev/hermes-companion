@@ -7,6 +7,10 @@ import com.hermes.watch.data.fake.FakeHermesGatewayClient
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.SessionTranscript
+import com.hermes.watch.protocol.TranscriptMessage
+import com.hermes.watch.protocol.TranscriptMessage.Speaker.HERMES
+import com.hermes.watch.protocol.TranscriptMessage.Speaker.USER
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.testing.FakeMicPermission
 import com.hermes.watch.testing.FakeSpeechInput
@@ -69,9 +73,11 @@ class ConversationViewModelTest {
         speechScripts: List<List<SpeechEvent>> = listOf(listOf(SpeechEvent.Partial("check the"), SpeechEvent.Final("Check homelab"))),
         micGranted: Boolean = true,
         speechAvailable: Boolean = true,
+        existingDemo: FakeHermesGatewayClient? = null,
     ): Harness {
         val scope = foregroundScope()
-        val client = FakeHermesGatewayClient(scope, stepDelayMs = 100, approvalsSupported = approvalsSupported)
+        val client = existingDemo
+            ?: FakeHermesGatewayClient(scope, stepDelayMs = 100, approvalsSupported = approvalsSupported)
         val settingsRepo = InMemorySettingsRepository(settings)
         val connection = GatewayConnection(client, settingsRepo, InMemoryTokenStore(), scope, graceMs = 1_000)
         val input = FakeSpeechInput(available = speechAvailable).apply { speechScripts.forEach { scripts.addLast(it) } }
@@ -310,16 +316,94 @@ class ConversationViewModelTest {
     }
 
     @Test
-    fun recentSessionArg_loadsHistoryAndContinuesSameSession() = runTest {
+    fun recentSession_readsChronologicalMessagesWithoutReplayingEvents() = runTest {
         val h = harness(args = ConversationArgs(sessionId = "demo-homelab"))
+        assertEquals(TranscriptState.Loading, h.vm.state.value.transcript)
+        testScheduler.runCurrent()
+
+        val oldTurn = "old-turn"
+        h.client.inject(TurnEvent.ApprovalRequested(
+            "demo-homelab",
+            oldTurn,
+            ApprovalRequest("old-approval", "demo-homelab", oldTurn, "terminal", "Old command", "{}", true),
+        ))
+        h.client.inject(TurnEvent.TextDelta("demo-homelab", oldTurn, "Old speech."))
+        h.client.inject(TurnEvent.TurnCompleted("demo-homelab", oldTurn, "Old speech."))
         advanceUntilIdle()
+
+        val state = h.vm.state.value
+        val messages = (state.transcript as TranscriptState.Loaded).transcript.messages
+        assertEquals(listOf(USER, HERMES, USER, HERMES), messages.map { it.speaker })
+        assertEquals("Are the containers running?", messages.first().text)
+        assertEquals("The NAS is at 61 percent.", messages.last().text)
+        assertEquals(ConversationPhase.IDLE, state.phase)
+        assertNull(state.pendingApproval)
+        assertEquals(0, h.haptics.approvals)
+        assertTrue(h.output.spoken.isEmpty())
+        assertEquals(0, h.input.listenCount)
+        assertTrue(h.client.submittedPrompts.isEmpty())
         assertTrue(h.client.resumedSessions.isEmpty())
-        assertTrue(h.vm.state.value.transcript is TranscriptState.Loaded)
-        assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
-        h.vm.submit("Anything new?")
-        advanceUntilIdle()
-        assertEquals("demo-homelab", h.client.submittedPrompts.single().sessionId)
         h.close()
+    }
+
+    @Test
+    fun recentSession_talkContinuesDuringLoadAndReopeningShowsNewDemoTurn() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-inbox"),
+            speechScripts = listOf(listOf(SpeechEvent.Final("Anything new?"))),
+        )
+        testScheduler.runCurrent()
+        h.vm.startListening()
+        testScheduler.runCurrent()
+        assertEquals(ConversationPhase.THINKING, h.vm.state.value.phase)
+        assertEquals(FakeHermesGatewayClient.SubmittedPrompt("demo-inbox", "Anything new?", "local-llama"),
+            h.client.submittedPrompts.single())
+
+        h.client.inject(TurnEvent.TurnCompleted("demo-inbox", "old-turn", "Stale reply."))
+        testScheduler.advanceTimeBy(150)
+        testScheduler.runCurrent()
+        assertEquals(ConversationPhase.THINKING, h.vm.state.value.phase)
+        assertEquals("Anything new?", h.vm.state.value.userText)
+        assertTrue(h.vm.state.value.responseText.isEmpty())
+        val inboxSeed = SessionTranscript.Available(listOf(
+            TranscriptMessage(USER, "What needs a reply?"),
+            TranscriptMessage(HERMES, "Three emails need a reply."),
+        ))
+        assertEquals(TranscriptState.Loaded(inboxSeed), h.vm.state.value.transcript)
+
+        advanceUntilIdle()
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.DECLINE)
+        advanceUntilIdle()
+        val reply = h.vm.state.value.responseText
+        assertTrue(reply.startsWith("Okay, I skipped the command."))
+        h.vm.viewModelScope.cancel()
+
+        val reopened = harness(args = ConversationArgs(sessionId = "demo-inbox"), existingDemo = h.client)
+        advanceUntilIdle()
+        val messages = (reopened.vm.state.value.transcript as TranscriptState.Loaded).transcript.messages
+        assertEquals(inboxSeed.messages + listOf(TranscriptMessage(USER, "Anything new?"), TranscriptMessage(HERMES, reply)), messages)
+        assertTrue(reopened.output.spoken.isEmpty())
+        assertEquals(1, h.client.submittedPrompts.size)
+        reopened.close()
+        h.close()
+    }
+
+    @Test
+    fun recentSession_distinguishesEmptyUnavailableAndFailedHistory() = runTest {
+        val empty = harness(args = ConversationArgs(sessionId = "demo-session-1"))
+        assertEquals("demo-session-1", empty.client.createSession())
+        val unavailable = harness(args = ConversationArgs(sessionId = "unknown"))
+        val failed = harness(args = ConversationArgs(sessionId = "demo-homelab"))
+        failed.client.failConnect = true
+        advanceUntilIdle()
+        assertEquals(TranscriptState.Loaded(SessionTranscript.Available(emptyList())), empty.vm.state.value.transcript)
+        assertEquals(TranscriptState.Unavailable, unavailable.vm.state.value.transcript)
+        assertEquals(TranscriptState.Error, failed.vm.state.value.transcript)
+        for (h in listOf(empty, unavailable, failed)) {
+            assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
+            assertTrue(h.client.submittedPrompts.isEmpty())
+            h.close()
+        }
     }
 
     @Test
