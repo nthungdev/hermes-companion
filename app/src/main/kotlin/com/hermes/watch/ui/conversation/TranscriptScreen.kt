@@ -23,6 +23,7 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.R
+import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TranscriptMessage.Speaker
 import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.roundSafeItem
@@ -30,13 +31,7 @@ import com.hermes.watch.ui.common.roundSafeItem
 @Composable
 internal fun TranscriptScreen(state: TranscriptState, statusLine: String?, onTalk: () -> Unit) {
     val transcript = (state as? TranscriptState.Loaded)?.transcript
-    val rows = remember(transcript) {
-        transcript?.messages.orEmpty().flatMap { message ->
-            ReplyChunks.split(message.text).mapIndexed { index, text ->
-                TranscriptRow(message.speaker.takeIf { index == 0 }, text)
-            }
-        }
-    }
+    val rows = remember(transcript) { transcriptRows(transcript?.messages.orEmpty()) }
     val status = when (state) {
         TranscriptState.Loading -> "Loading transcript…"
         TranscriptState.Unavailable -> "Transcript unavailable"
@@ -84,6 +79,16 @@ internal fun TranscriptScreen(state: TranscriptState, statusLine: String?, onTal
                 }
                 Text(row.text, style = MaterialTheme.typography.bodyMedium)
             }
+        }
+    }
+}
+
+private fun transcriptRows(messages: List<TranscriptMessage>): List<TranscriptRow> = buildList {
+    for (message in messages) {
+        val chunks = ReplyChunks.split(message.text)
+        for ((index, chunk) in chunks.withIndex()) {
+            val speaker = if (index == 0) message.speaker else null
+            add(TranscriptRow(speaker, chunk))
         }
     }
 }
