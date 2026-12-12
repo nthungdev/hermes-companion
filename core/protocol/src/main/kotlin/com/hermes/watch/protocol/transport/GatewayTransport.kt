@@ -1,0 +1,64 @@
+package com.hermes.watch.protocol.transport
+
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.RuntimeInfo
+import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnEvent
+
+/** Callbacks a transport uses to report events and state changes after [GatewayTransport.connect]. */
+interface TransportListener {
+    /** Called in arrival order from a single coroutine per transport. */
+    fun onEvent(event: TurnEvent)
+
+    /** Reconnecting, Connected (after a reconnect) or Failed. */
+    fun onStateChanged(state: ConnectionState)
+}
+
+/** One way of talking to a Hermes gateway. [com.hermes.watch.protocol.DefaultHermesGatewayClient] picks one. */
+interface GatewayTransport {
+    val mode: TransportMode
+
+    /** Opens the connection and completes the handshake. Throws [com.hermes.watch.protocol.GatewayException]. */
+    suspend fun connect(): ConnectionState.Connected
+
+    suspend fun close()
+
+    suspend fun describeRuntime(): RuntimeInfo
+
+    suspend fun listSessions(limit: Int): List<SessionSummary>
+
+    suspend fun createSession(title: String?): String
+
+    suspend fun submitPrompt(sessionId: String, text: String, model: String?): String
+
+    suspend fun resumeSession(sessionId: String)
+
+    suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
+
+    suspend fun cancelTurn(sessionId: String)
+}
+
+/** Client identity sent in `client.capabilities`. */
+data class ClientIdentity(
+    val name: String = "hermes-watch",
+    val platform: String = "wear-os",
+    val version: String = "0.1.0",
+)
+
+/** Timing knobs. Tests shrink them; production uses the defaults. */
+data class TransportTimings(
+    val requestTimeoutMs: Long = 15_000,
+    val handshakeTimeoutMs: Long = 10_000,
+    val reconnectBaseDelayMs: Long = 1_000,
+    val reconnectMaxDelayMs: Long = 30_000,
+    val maxReconnectAttempts: Int = Int.MAX_VALUE,
+) {
+    /** Exponential backoff: base, 2x base, 4x base, ... capped at [reconnectMaxDelayMs]. */
+    fun backoffDelay(attempt: Int): Long {
+        val shift = (attempt - 1).coerceIn(0, 30)
+        val raw = reconnectBaseDelayMs.toDouble() * (1L shl shift)
+        return raw.coerceAtMost(reconnectMaxDelayMs.toDouble()).toLong()
+    }
+}

@@ -1,0 +1,486 @@
+package com.hermes.watch.protocol.transport
+
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayUrls
+import com.hermes.watch.protocol.Redaction
+import com.hermes.watch.protocol.RuntimeInfo
+import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.dto.ApprovalRequestParams
+import com.hermes.watch.protocol.dto.ApprovalResultPayload
+import com.hermes.watch.protocol.dto.ClientCapabilitiesParams
+import com.hermes.watch.protocol.dto.ClientCapabilitiesResult
+import com.hermes.watch.protocol.dto.ClientInfo
+import com.hermes.watch.protocol.dto.GatewayReadyParams
+import com.hermes.watch.protocol.dto.PromptSubmitParams
+import com.hermes.watch.protocol.dto.PromptSubmitResult
+import com.hermes.watch.protocol.dto.RuntimeDescribeResult
+import com.hermes.watch.protocol.dto.SessionCreateParams
+import com.hermes.watch.protocol.dto.SessionCreateResult
+import com.hermes.watch.protocol.dto.SessionListParams
+import com.hermes.watch.protocol.dto.SessionListResult
+import com.hermes.watch.protocol.dto.SessionResumeParams
+import com.hermes.watch.protocol.dto.SessionResumeResult
+import com.hermes.watch.protocol.dto.TicketResponse
+import com.hermes.watch.protocol.dto.TurnCancelParams
+import com.hermes.watch.protocol.dto.TurnEventParams
+import com.hermes.watch.protocol.rpc.JsonRpcCodec
+import com.hermes.watch.protocol.rpc.RpcInbound
+import com.hermes.watch.protocol.rpc.RpcMethods
+import com.hermes.watch.protocol.sse.HermesEventMapper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * `hermes-gateway-v1` JSON-RPC 2.0 over an OkHttp WebSocket.
+ *
+ * - Handshake: wait for `gateway.ready`, send `client.capabilities` with `server_requests: true`,
+ *   then `runtime.describe`.
+ * - `turn.event` notifications become [TurnEvent]s, de-duplicated per session by `seq`.
+ * - `approval.request` server requests become [TurnEvent.ApprovalRequested]; [respondToApproval]
+ *   sends the JSON-RPC result.
+ * - When the socket drops after a successful handshake, it reconnects with exponential backoff,
+ *   re-runs the handshake and calls `session.resume` with the last seen `seq` for the in-flight
+ *   session.
+ */
+class WebSocketRpcTransport(
+    private val config: GatewayConfig,
+    private val client: OkHttpClient,
+    private val scope: CoroutineScope,
+    private val listener: TransportListener,
+    private val timings: TransportTimings = TransportTimings(),
+    private val identity: ClientIdentity = ClientIdentity(),
+) : GatewayTransport {
+    override val mode: TransportMode = TransportMode.WEBSOCKET_RPC
+
+    private val json = JsonRpcCodec.json
+    private val base = GatewayUrls.normalizeBase(config.baseUrl)
+    private val nextId = AtomicLong(1)
+    private val lastSeqBySession = ConcurrentHashMap<String, Long>()
+    private val pendingApprovals = ConcurrentHashMap<String, Pair<JsonElement, ApprovalRequest>>()
+    private val emitLock = Any()
+
+    @Volatile private var conn: Connection? = null
+    @Volatile private var closedByUser = false
+    @Volatile private var inFlightSession: String? = null
+    @Volatile private var runtime = RuntimeInfo()
+    @Volatile private var approvalsSupported = false
+    private var reconnectJob: Job? = null
+
+    private class Pending(val result: CompletableDeferred<JsonElement?>, val inline: ((JsonElement?) -> Unit)?)
+
+    private sealed interface Inbound {
+        data class Text(val text: String) : Inbound
+        data class Closed(val reason: String) : Inbound
+    }
+
+    private inner class Connection {
+        lateinit var ws: WebSocket
+        val inbound = Channel<Inbound>(Channel.UNLIMITED)
+        val opened = CompletableDeferred<Unit>()
+        val ready = CompletableDeferred<GatewayReadyParams>()
+        val pending = ConcurrentHashMap<Long, Pending>()
+        @Volatile var handshakeDone = false
+        var processor: Job? = null
+
+        val socketListener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened.complete(Unit)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                inbound.trySend(Inbound.Text(text))
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                inbound.trySend(Inbound.Closed("Closed by server ($code)"))
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val code = response?.code
+                response?.close()
+                if (!opened.isCompleted) {
+                    val message = if (code != null) {
+                        "WebSocket upgrade failed with HTTP $code"
+                    } else {
+                        "WebSocket connection failed: " + redact(t.message ?: t.javaClass.simpleName)
+                    }
+                    opened.completeExceptionally(
+                        GatewayException(message, httpCode = code, fallbackEligible = code != null && code in FALLBACK_CODES),
+                    )
+                }
+                inbound.trySend(Inbound.Closed(redact(t.message ?: t.javaClass.simpleName)))
+            }
+        }
+    }
+
+    override suspend fun connect(): ConnectionState.Connected {
+        closedByUser = false
+        return establish()
+    }
+
+    /** Opens a socket, runs the handshake and installs it as the current connection. */
+    private suspend fun establish(): ConnectionState.Connected {
+        val c = Connection()
+        val request = buildUpgradeRequest()
+        c.ws = client.newWebSocket(request, c.socketListener)
+        try {
+            withTimeoutOrNull(timings.handshakeTimeoutMs) { c.opened.await() }
+                ?: throw GatewayException("WebSocket upgrade timed out")
+            conn = c
+            c.processor = scope.launch { process(c) }
+            val ready = withTimeoutOrNull(timings.handshakeTimeoutMs) { c.ready.await() }
+                ?: throw GatewayException("No ${RpcMethods.GATEWAY_READY} from server", fallbackEligible = true)
+            val caps = call(
+                c, RpcMethods.CLIENT_CAPABILITIES,
+                encode(
+                    ClientCapabilitiesParams.serializer(),
+                    ClientCapabilitiesParams(true, ClientInfo(identity.name, identity.platform, identity.version)),
+                ),
+                ClientCapabilitiesResult.serializer(),
+            )
+            val describe = call(c, RpcMethods.RUNTIME_DESCRIBE, null, RuntimeDescribeResult.serializer())
+            runtime = RuntimeInfo(
+                serverVersion = describe.version ?: ready.serverVersion,
+                protocol = ready.protocol ?: RpcMethods.SUBPROTOCOL,
+                models = describe.models.mapNotNull { modelId(it) },
+                defaultModel = describe.defaultModel,
+            )
+            approvalsSupported = caps.serverRequests
+            c.handshakeDone = true
+            return ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, runtime, approvalsSupported)
+        } catch (e: Throwable) {
+            if (conn === c) conn = null
+            c.processor?.cancel()
+            c.ws.cancel()
+            throw e
+        }
+    }
+
+    private suspend fun buildUpgradeRequest(): Request {
+        val builder = Request.Builder().header("Sec-WebSocket-Protocol", RpcMethods.SUBPROTOCOL)
+        var url = GatewayUrls.toWebSocketUrl(base, GatewayUrls.WEBSOCKET_PATH)
+        val ticketEndpoint = config.ticketEndpoint
+        if (!ticketEndpoint.isNullOrBlank()) {
+            val ticket = fetchTicket(ticketEndpoint)
+            url += "?ticket=" + java.net.URLEncoder.encode(ticket, Charsets.UTF_8)
+        } else if (!config.token.isNullOrEmpty()) {
+            builder.header("Authorization", "Bearer ${config.token}")
+        }
+        return builder.url(url).build()
+    }
+
+    private suspend fun fetchTicket(endpoint: String): String = redactingIo("Ticket exchange", config.token) {
+        val request = Request.Builder()
+            .url(GatewayUrls.httpUrl(base, endpoint))
+            .apply { config.token?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") } }
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+        client.newCall(request).await().use { response ->
+            if (!response.isSuccessful) {
+                throw GatewayException(
+                    "Ticket exchange failed with HTTP ${response.code}",
+                    httpCode = response.code,
+                    fallbackEligible = response.code in FALLBACK_CODES,
+                )
+            }
+            val body = response.body.string()
+            val ticket = runCatching { json.decodeFromString(TicketResponse.serializer(), body).ticket }.getOrNull()
+            if (ticket.isNullOrEmpty()) throw GatewayException("Ticket exchange returned no ticket")
+            ticket
+        }
+    }
+
+    /** Single consumer for one connection's frames, so events keep their order. */
+    private suspend fun process(c: Connection) {
+        for (item in c.inbound) {
+            when (item) {
+                is Inbound.Text -> handleFrame(c, item.text)
+                is Inbound.Closed -> {
+                    onConnectionLost(c, item.reason)
+                    return
+                }
+            }
+        }
+    }
+
+    private fun handleFrame(c: Connection, text: String) {
+        when (val frame = JsonRpcCodec.decode(text)) {
+            is RpcInbound.Response -> {
+                val id = (frame.id as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return
+                val pending = c.pending.remove(id) ?: return
+                if (frame.error != null) {
+                    pending.result.completeExceptionally(
+                        GatewayException("RPC error ${frame.error.code}: ${redact(frame.error.message)}"),
+                    )
+                } else {
+                    try {
+                        pending.inline?.invoke(frame.result)
+                    } catch (_: Exception) {
+                        // A malformed replay must not break the frame loop.
+                    }
+                    pending.result.complete(frame.result)
+                }
+            }
+            is RpcInbound.Notification -> when (frame.method) {
+                RpcMethods.GATEWAY_READY -> c.ready.complete(
+                    frame.params?.let { decodeOrNull(GatewayReadyParams.serializer(), it) } ?: GatewayReadyParams(),
+                )
+                RpcMethods.TURN_EVENT -> frame.params
+                    ?.let { decodeOrNull(TurnEventParams.serializer(), it) }
+                    ?.let { handleTurnEvent(it) }
+                else -> Unit
+            }
+            is RpcInbound.Request -> when (frame.method) {
+                RpcMethods.APPROVAL_REQUEST -> handleApprovalRequest(frame.id, frame.params)
+                else -> c.ws.send(JsonRpcCodec.encodeError(frame.id, -32601, "Method not found"))
+            }
+            is RpcInbound.Malformed -> Unit
+        }
+    }
+
+    private fun handleTurnEvent(p: TurnEventParams) {
+        synchronized(emitLock) {
+            val seq = p.seq
+            val session = p.sessionId
+            if (seq != null && session != null) {
+                val last = lastSeqBySession[session]
+                if (last != null && seq <= last) return
+                lastSeqBySession[session] = seq
+            }
+            val event = HermesEventMapper.map(p.type, p.data, session, p.turnId, seq, approvalsSupported) ?: return
+            if (event is TurnEvent.ApprovalRequested) {
+                // Approvals the server announces as events (not as requests) cannot be answered here.
+                if (!pendingApprovals.containsKey(event.request.requestId)) {
+                    listener.onEvent(event.copy(request = event.request.copy(actionable = false)))
+                    return
+                }
+            }
+            if ((event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed) && session == inFlightSession) {
+                inFlightSession = null
+            }
+            listener.onEvent(event)
+        }
+    }
+
+    private fun handleApprovalRequest(rpcId: JsonElement, params: JsonElement?) {
+        val p = params?.let { decodeOrNull(ApprovalRequestParams.serializer(), it) } ?: ApprovalRequestParams()
+        val requestId = p.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString()
+        val request = ApprovalRequest(
+            requestId = requestId,
+            sessionId = p.sessionId,
+            turnId = p.turnId,
+            toolName = p.tool ?: "tool",
+            summary = p.summary ?: p.tool ?: "Tool action",
+            argumentsJson = HermesEventMapper.prettyJson(p.arguments ?: JsonNull),
+            actionable = true,
+        )
+        synchronized(emitLock) {
+            pendingApprovals[requestId] = rpcId to request
+            listener.onEvent(TurnEvent.ApprovalRequested(p.sessionId, p.turnId, request))
+        }
+    }
+
+    private fun onConnectionLost(c: Connection, reason: String) {
+        val error = GatewayException("Connection lost: $reason")
+        c.pending.values.forEach { it.result.completeExceptionally(error) }
+        c.pending.clear()
+        if (conn !== c) return
+        conn = null
+        if (closedByUser || !c.handshakeDone) return
+        reconnectJob = scope.launch { reconnectLoop(reason) }
+    }
+
+    private suspend fun reconnectLoop(initialError: String) {
+        var lastError: String? = initialError
+        var attempt = 0
+        while (scope.isActive && !closedByUser && attempt < timings.maxReconnectAttempts) {
+            attempt++
+            listener.onStateChanged(ConnectionState.Reconnecting(attempt, lastError))
+            delay(timings.backoffDelay(attempt))
+            if (closedByUser) return
+            try {
+                val connected = establish()
+                inFlightSession?.let { resume(it) }
+                listener.onStateChanged(connected)
+                return
+            } catch (e: GatewayException) {
+                if (e.httpCode == 401 || e.httpCode == 403) {
+                    listener.onStateChanged(ConnectionState.Failed(e.message ?: "Unauthorized"))
+                    return
+                }
+                lastError = e.message
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = redact(e.message ?: e.javaClass.simpleName)
+            }
+        }
+        if (!closedByUser) listener.onStateChanged(ConnectionState.Failed("Gave up reconnecting: ${lastError.orEmpty()}"))
+    }
+
+    override suspend fun close() {
+        closedByUser = true
+        reconnectJob?.cancel()
+        val c = conn
+        conn = null
+        c?.ws?.close(1000, "client closing")
+        c?.processor?.cancel()
+        c?.pending?.values?.forEach { it.result.completeExceptionally(GatewayException("Closed")) }
+    }
+
+    override suspend fun describeRuntime(): RuntimeInfo {
+        val c = current()
+        val describe = call(c, RpcMethods.RUNTIME_DESCRIBE, null, RuntimeDescribeResult.serializer())
+        runtime = runtime.copy(
+            serverVersion = describe.version ?: runtime.serverVersion,
+            models = describe.models.mapNotNull { modelId(it) },
+            defaultModel = describe.defaultModel,
+        )
+        return runtime
+    }
+
+    override suspend fun listSessions(limit: Int): List<SessionSummary> {
+        val result = call(current(), RpcMethods.SESSION_LIST, encode(SessionListParams.serializer(), SessionListParams(limit)), SessionListResult.serializer())
+        return result.sessions.mapNotNull { s ->
+            val id = s.id ?: s.sessionId ?: return@mapNotNull null
+            SessionSummary(id, s.title, epochMs(s.updatedAt), s.preview ?: s.lastMessage)
+        }
+    }
+
+    override suspend fun createSession(title: String?): String {
+        val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())
+        return result.sessionId ?: result.id ?: throw GatewayException("session.create returned no session_id")
+    }
+
+    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
+        inFlightSession = sessionId
+        val result = call(
+            current(), RpcMethods.PROMPT_SUBMIT,
+            encode(PromptSubmitParams.serializer(), PromptSubmitParams(sessionId, text, model)),
+            PromptSubmitResult.serializer(),
+        )
+        return result.turnId ?: throw GatewayException("prompt.submit returned no turn_id")
+    }
+
+    override suspend fun resumeSession(sessionId: String) {
+        inFlightSession = sessionId
+        resume(sessionId)
+    }
+
+    private suspend fun resume(sessionId: String) {
+        val afterSeq = lastSeqBySession[sessionId] ?: 0L
+        // Replayed events are applied inside the frame processor, before any later live frame.
+        rawCall(
+            current(), RpcMethods.SESSION_RESUME,
+            encode(SessionResumeParams.serializer(), SessionResumeParams(sessionId, afterSeq)),
+        ) { result ->
+            val replay = result?.let { decodeOrNull(SessionResumeResult.serializer(), it) } ?: return@rawCall
+            replay.events.forEach { e -> handleTurnEvent(if (e.sessionId == null) e.copy(sessionId = sessionId) else e) }
+        }
+    }
+
+    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
+        val (rpcId, request) = pendingApprovals.remove(requestId)
+            ?: throw IllegalArgumentException("No pending approval with id $requestId")
+        val c = current()
+        val frame = JsonRpcCodec.encodeResult(rpcId, encode(ApprovalResultPayload.serializer(), ApprovalResultPayload(decision.wireValue)))
+        if (!c.ws.send(frame)) throw GatewayException("Could not send approval result")
+        synchronized(emitLock) {
+            listener.onEvent(TurnEvent.ApprovalResolved(request.sessionId, request.turnId, requestId, decision))
+        }
+    }
+
+    override suspend fun cancelTurn(sessionId: String) {
+        rawCall(current(), RpcMethods.TURN_CANCEL, encode(TurnCancelParams.serializer(), TurnCancelParams(sessionId)), null)
+    }
+
+    private fun current(): Connection = conn?.takeIf { it.handshakeDone }
+        ?: throw GatewayException("Not connected")
+
+    private suspend fun <T> call(c: Connection, method: String, params: JsonElement?, serializer: KSerializer<T>): T {
+        val result = rawCall(c, method, params, null)
+        return try {
+            json.decodeFromJsonElement(serializer, result ?: JsonNull)
+        } catch (e: Exception) {
+            throw GatewayException("Malformed $method result")
+        }
+    }
+
+    private suspend fun rawCall(c: Connection, method: String, params: JsonElement?, inline: ((JsonElement?) -> Unit)?): JsonElement? {
+        val id = nextId.getAndIncrement()
+        val deferred = CompletableDeferred<JsonElement?>()
+        c.pending[id] = Pending(deferred, inline)
+        try {
+            if (!c.ws.send(JsonRpcCodec.encodeRequest(id, method, params))) {
+                throw GatewayException("Could not send $method: socket closed")
+            }
+            val outcome = withTimeoutOrNull(timings.requestTimeoutMs) {
+                try {
+                    Result.success(deferred.await())
+                } catch (e: GatewayException) {
+                    Result.failure(e)
+                }
+            }
+                ?: throw GatewayException("$method timed out")
+            return outcome.getOrThrow()
+        } finally {
+            c.pending.remove(id)
+        }
+    }
+
+    private fun <T> encode(serializer: KSerializer<T>, value: T): JsonElement = json.encodeToJsonElement(serializer, value)
+
+    private fun <T> decodeOrNull(serializer: KSerializer<T>, element: JsonElement): T? =
+        runCatching { json.decodeFromJsonElement(serializer, element) }.getOrNull()
+
+    private fun redact(text: String): String = Redaction.redact(text, config.token)
+
+    private fun modelId(element: JsonElement): String? = when (element) {
+        is JsonPrimitive -> element.contentOrNull
+        is kotlinx.serialization.json.JsonObject -> (element["id"] as? JsonPrimitive)?.contentOrNull
+        else -> null
+    }
+
+    private fun epochMs(element: JsonElement?): Long? {
+        val p = element as? JsonPrimitive ?: return null
+        val n = p.contentOrNull?.toDoubleOrNull() ?: return null
+        // Values below 10^11 are seconds.
+        return if (n < 1e11) (n * 1000).toLong() else n.toLong()
+    }
+
+    companion object {
+        /** Upgrade responses that suggest the WebSocket endpoint does not exist on this server. */
+        val FALLBACK_CODES = setOf(400, 404, 405, 426, 501)
+        private val JSON_MEDIA = "application/json".toMediaType()
+    }
+}

@@ -63,7 +63,12 @@ data class GatewayConfig(
     val model: String? = null,
     /** Force a transport instead of auto-detecting. */
     val forceMode: TransportMode? = null,
-)
+) {
+    /** Never prints the token, so configs are safe to log. */
+    override fun toString(): String =
+        "GatewayConfig(baseUrl=$baseUrl, token=${if (token.isNullOrEmpty()) "null" else Redaction.MASK}, " +
+            "ticketEndpoint=$ticketEndpoint, model=$model, forceMode=$forceMode)"
+}
 
 enum class TransportMode { WEBSOCKET_RPC, HTTP_SSE }
 
@@ -126,14 +131,18 @@ sealed interface TurnEvent {
     val sessionId: String?
     val turnId: String?
 
-    data class TurnStarted(override val sessionId: String?, override val turnId: String?) : TurnEvent
-    data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String) : TurnEvent
+    /** Server sequence number when the transport provides one (WebSocket `turn.event`), else null. */
+    val seq: Long?
+
+    data class TurnStarted(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null) : TurnEvent
+    data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null) : TurnEvent
     data class ToolStarted(
         override val sessionId: String?,
         override val turnId: String?,
         val callId: String,
         val toolName: String,
         val summary: String?,
+        override val seq: Long? = null,
     ) : TurnEvent
     data class ToolFinished(
         override val sessionId: String?,
@@ -142,17 +151,19 @@ sealed interface TurnEvent {
         val toolName: String?,
         val success: Boolean,
         val summary: String?,
+        override val seq: Long? = null,
     ) : TurnEvent
-    data class TextDelta(override val sessionId: String?, override val turnId: String?, val text: String) : TurnEvent
-    data class ApprovalRequested(override val sessionId: String?, override val turnId: String?, val request: ApprovalRequest) : TurnEvent
+    data class TextDelta(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null) : TurnEvent
+    data class ApprovalRequested(override val sessionId: String?, override val turnId: String?, val request: ApprovalRequest, override val seq: Long? = null) : TurnEvent
     data class ApprovalResolved(
         override val sessionId: String?,
         override val turnId: String?,
         val requestId: String,
         val decision: ApprovalDecision?,
+        override val seq: Long? = null,
     ) : TurnEvent
-    data class TurnCompleted(override val sessionId: String?, override val turnId: String?, val finalText: String?) : TurnEvent
-    data class TurnFailed(override val sessionId: String?, override val turnId: String?, val message: String) : TurnEvent
+    data class TurnCompleted(override val sessionId: String?, override val turnId: String?, val finalText: String?, override val seq: Long? = null) : TurnEvent
+    data class TurnFailed(override val sessionId: String?, override val turnId: String?, val message: String, val cancelled: Boolean = false, override val seq: Long? = null) : TurnEvent
 }
 
 enum class TurnPhase { THINKING, RUNNING_TOOL, AWAITING_APPROVAL, RESPONDING, COMPLETED, FAILED, CANCELLED }
@@ -170,4 +181,6 @@ data class TurnSnapshot(
     val tools: List<ToolStatus> = emptyList(),
     val pendingApproval: ApprovalRequest? = null,
     val error: String? = null,
+    /** Highest server sequence number folded into this snapshot, used to drop replayed events. */
+    val lastSeq: Long? = null,
 )

@@ -1,0 +1,156 @@
+package com.hermes.watch.protocol
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+class HttpSseTransportTest {
+    private lateinit var gateway: FakeGateway
+    private lateinit var test: TestClient
+    private val client get() = test.client
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
+
+    @Before
+    fun setUp() {
+        gateway = FakeGateway()
+        gateway.upgradeStatus = 404
+        gateway.routes["GET /health"] = {
+            MockResponse().setBody("""{"status":"ok","platform":"hermes-agent","version":"0.21.5"}""")
+        }
+        gateway.routes["GET /v1/models"] = { request ->
+            requests += request
+            MockResponse().setBody("""{"object":"list","data":[{"id":"hermes-agent","object":"model"}]}""")
+        }
+        test = TestClient()
+    }
+
+    @After
+    fun tearDown() {
+        runBlocking { client.disconnect() }
+        test.scope.cancel()
+        gateway.shutdown()
+    }
+
+    private fun config() = GatewayConfig(baseUrl = gateway.baseUrl + "//", token = "secret-token-123")
+
+    private fun sse(vararg events: Pair<String, String>): MockResponse = MockResponse()
+        .setHeader("Content-Type", "text/event-stream")
+        .setBody(events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" } + ": keepalive\n\n")
+
+    @Test
+    fun webSocket404FallsBackToHttpSseAndAssemblesStream() = runBlocking {
+        gateway.routes["POST /api/sessions"] = { request -> requests += request; MockResponse().setResponseCode(201).setBody("{}") }
+        gateway.routes["POST /api/sessions/watch-id1/chat/stream"] = { request ->
+            requests += request
+            sse(
+                "run.started" to "{}",
+                "assistant.commentary" to """{"text":"Looking"}""",
+                "tool.started" to """{"tool_name":"terminal","preview":"rm -rf /tmp/x"}""",
+                "approval.request" to """{"command":"rm -rf /tmp/x","description":"dangerous"}""",
+                "tool.completed" to """{"tool_name":"terminal","preview":"rm -rf /tmp/x"}""",
+                "assistant.delta" to """{"delta":"Done "}""",
+                "assistant.delta" to """{"delta":"now"}""",
+                "assistant.completed" to """{"content":"Done now."}""",
+                "done" to "{}",
+            )
+        }
+
+        val connected = client.connect(config()).getOrThrow()
+        assertEquals(TransportMode.HTTP_SSE, connected.mode)
+        assertFalse(connected.approvalsSupported)
+        assertEquals("0.21.5", connected.runtime.serverVersion)
+        assertEquals(listOf("hermes-agent"), connected.runtime.models)
+        assertEquals(1, gateway.upgradeRequests.size)
+
+        val approval = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000) { client.events.filterIsInstance<TurnEvent.ApprovalRequested>().first() }
+        }
+        val sessionId = client.createSession("Watch chat")
+        assertEquals("watch-id1", sessionId)
+        client.submitPrompt(sessionId, "clean tmp")
+
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Done now.", done.text)
+        assertEquals(TurnPhase.COMPLETED, done.phase)
+        assertEquals(ToolStatus.State.SUCCEEDED, done.tools.single().state)
+        assertNull(done.pendingApproval)
+
+        val request = approval.await().request
+        assertFalse(request.actionable)
+        assertEquals("rm -rf /tmp/x", request.summary)
+        val failure = runCatching { client.respondToApproval(request.requestId, ApprovalDecision.ALLOW_ONCE) }.exceptionOrNull()
+        assertTrue(failure is UnsupportedOperationException)
+
+        val create = requests.first { it.path == "/api/sessions" }
+        val createBody = Json.parseToJsonElement(create.body.readUtf8()).jsonObject
+        assertEquals("watch-id1", createBody["id"]!!.jsonPrimitive.content)
+        assertEquals("api_server", createBody["source"]!!.jsonPrimitive.content)
+        val stream = requests.first { it.path!!.endsWith("/chat/stream") }
+        assertEquals("Bearer secret-token-123", stream.getHeader("Authorization"))
+        assertEquals("clean tmp", Json.parseToJsonElement(stream.body.readUtf8()).jsonObject["message"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun missingSessionApiFallsBackToChatCompletions() = runBlocking {
+        gateway.routes["POST /v1/chat/completions"] = { request ->
+            requests += request
+            MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{\"content\":\" there\"}}]}\n\n" +
+                    "data: [DONE]\n\n",
+            )
+        }
+        client.connect(config()).getOrThrow()
+
+        val sessionId = client.createSession(null)
+        client.submitPrompt(sessionId, "hello")
+
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hi there", done.text)
+        val body = Json.parseToJsonElement(requests.first { it.path == "/v1/chat/completions" }.body.readUtf8()).jsonObject
+        assertEquals("true", body["stream"]!!.jsonPrimitive.content)
+        assertEquals("hello", body["messages"]!!.jsonArray.last().jsonObject["content"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun streamErrorFailsTurn() = runBlocking {
+        gateway.routes["POST /api/sessions"] = { MockResponse().setResponseCode(409).setBody("{}") }
+        gateway.routes["POST /api/sessions/s9/chat/stream"] = {
+            sse("run.started" to "{}", "error" to """{"message":"model overloaded"}""")
+        }
+        client.connect(config()).getOrThrow()
+
+        client.submitPrompt("s9", "hi")
+
+        val failed = client.activeTurn.awaitFirst { it?.phase == TurnPhase.FAILED }!!
+        assertEquals("model overloaded", failed.error)
+    }
+
+    @Test
+    fun healthCheckReportsHttpModeWhenWebSocketMissing() = runBlocking {
+        val health = client.healthCheck(config())
+        assertTrue(health.ok)
+        assertEquals(TransportMode.HTTP_SSE, health.mode)
+        assertEquals("0.21.5", health.serverVersion)
+        assertEquals(0L, health.latencyMs)
+        assertEquals(ConnectionState.Disconnected, client.connectionState.value)
+    }
+}
