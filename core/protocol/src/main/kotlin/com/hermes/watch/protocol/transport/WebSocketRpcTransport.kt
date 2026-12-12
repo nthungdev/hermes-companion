@@ -82,6 +82,7 @@ class WebSocketRpcTransport(
 
     private val json = JsonRpcCodec.json
     private val base = GatewayUrls.normalizeBase(config.baseUrl)
+    private val ticketClient = client.newBuilder().followRedirects(false).build()
     private val nextId = AtomicLong(1)
     /** Last seen `seq` per session, least recently used first. Guarded by [emitLock]. */
     private val lastSeqBySession = BoundedLruMap<String, Long>(limits.maxTrackedSessions)
@@ -250,7 +251,7 @@ class WebSocketRpcTransport(
             .apply { config.token?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") } }
             .post("{}".toRequestBody(JSON_MEDIA))
             .build()
-        client.newCall(request).await().use { response ->
+        ticketClient.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
                 throw GatewayException(
                     "Ticket exchange failed with HTTP ${response.code}",

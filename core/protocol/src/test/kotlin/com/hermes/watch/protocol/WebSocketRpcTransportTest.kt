@@ -90,6 +90,22 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun ticketExchangeRejectsRedirects() = runBlocking {
+        gateway.routes["POST /api/ws/ticket"] = {
+            MockResponse().setResponseCode(307).setHeader("Location", "/redirected-ticket")
+        }
+        gateway.routes["POST /redirected-ticket"] = {
+            MockResponse().setBody("""{"ticket":"redirected"}""")
+        }
+
+        val result = client.connect(config(ticket = "/api/ws/ticket"))
+
+        assertEquals(307, (result.exceptionOrNull() as? GatewayException)?.httpCode)
+        assertEquals(1, gateway.server.requestCount)
+        assertTrue(gateway.upgradeRequests.isEmpty())
+    }
+
+    @Test
     fun serverWithoutServerRequestsDisablesApprovals() = runBlocking {
         gateway.serverRequests = false
         val connected = client.connect(config()).getOrThrow()
