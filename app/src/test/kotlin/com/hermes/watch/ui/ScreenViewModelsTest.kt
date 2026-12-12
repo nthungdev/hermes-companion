@@ -214,7 +214,7 @@ class ScreenViewModelsTest {
         assertEquals(ConnectionBadge.NotConfigured, ConnectionBadge.from(ConnectionState.Disconnected, false))
         assertEquals(ConnectionBadge.Offline("boom"), ConnectionBadge.from(ConnectionState.Failed("boom"), true))
         assertEquals(ConnectionBadge.Connecting, ConnectionBadge.from(ConnectionState.Reconnecting(2, null), true))
-        assertEquals("HTTP · Approvals off", ConnectionBadge.HttpApprovalsOff.label)
+        assertEquals("HTTP · approvals off", ConnectionBadge.HttpApprovalsOff.label)
     }
 
     @Test

@@ -16,12 +16,12 @@ sealed interface ConnectionBadge {
     }
 
     data object WebSocket : ConnectionBadge {
-        override val label = "Connected via WebSocket"
+        override val label = "Live via WebSocket"
     }
 
     /** HTTP/SSE fallback: works, but tool approvals cannot be answered from the watch. */
     data object HttpApprovalsOff : ConnectionBadge {
-        override val label = "HTTP · Approvals off"
+        override val label = "HTTP · approvals off"
     }
 
     data class Offline(val reason: String?) : ConnectionBadge {

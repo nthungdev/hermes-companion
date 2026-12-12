@@ -150,7 +150,7 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
         checkTag(HomeTags.STATUS, Shape.TEXT)
         checkTag(HomeTags.STATUS_PILL)
         checkTag(HomeTags.NEW_SESSION)
-        checkText("Connected via WebSocket")
+        checkText("Live via WebSocket")
         checkText("New session")
         checkText("Recent sessions")
         screenshot("home")

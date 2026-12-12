@@ -96,8 +96,8 @@ fun HomeScreen(
 }
 
 /**
- * Connection status pill. It wraps to two centered lines so the long "Connected via WebSocket"
- * label fits the narrow top of a round screen. Tapping retries the connection (or opens setup).
+ * Connection status pill. Labels stay on one line so the pill clears the time text on a real
+ * round screen, where the list opens centered on its second item. Tapping retries the connection (or opens setup).
  */
 @Composable
 private fun StatusChip(badge: ConnectionBadge, onClick: () -> Unit) {
@@ -112,7 +112,7 @@ private fun StatusChip(badge: ConnectionBadge, onClick: () -> Unit) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .widthIn(max = 120.dp)
+                .widthIn(max = 156.dp)
                 .clip(RoundedCornerShape(50))
                 .background(container)
                 .clickable(
@@ -128,7 +128,7 @@ private fun StatusChip(badge: ConnectionBadge, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelSmall,
                 color = content,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(HomeTags.STATUS),
             )
