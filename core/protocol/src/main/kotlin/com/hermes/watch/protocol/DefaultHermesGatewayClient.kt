@@ -5,6 +5,7 @@ import com.hermes.watch.protocol.rpc.JsonRpcCodec
 import com.hermes.watch.protocol.transport.ClientIdentity
 import com.hermes.watch.protocol.transport.GatewayTransport
 import com.hermes.watch.protocol.transport.HttpSseTransport
+import com.hermes.watch.protocol.transport.TransportLimits
 import com.hermes.watch.protocol.transport.TransportListener
 import com.hermes.watch.protocol.transport.TransportTimings
 import com.hermes.watch.protocol.transport.WebSocketRpcTransport
@@ -42,6 +43,7 @@ class DefaultHermesGatewayClient(
     private val timings: TransportTimings = TransportTimings(),
     private val identity: ClientIdentity = ClientIdentity(),
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+    private val limits: TransportLimits = TransportLimits(),
 ) : HermesGatewayClient {
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -87,7 +89,7 @@ class DefaultHermesGatewayClient(
     ): ConnectionState.Connected {
         if (config.forceMode != TransportMode.HTTP_SSE) {
             val wsListener = listener ?: BoundListener()
-            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity)
+            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits)
             (wsListener as? BoundListener)?.bound = ws
             install(ws)
             try {
@@ -98,7 +100,7 @@ class DefaultHermesGatewayClient(
             }
         }
         val httpListener = listener ?: BoundListener()
-        val http = HttpSseTransport(config, httpClient, scope, httpListener, ioDispatcher, idGenerator)
+        val http = HttpSseTransport(config, httpClient, scope, httpListener, ioDispatcher, idGenerator, limits)
         (httpListener as? BoundListener)?.bound = http
         install(http)
         return http.connect()

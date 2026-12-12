@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.utf8Size
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -75,14 +76,21 @@ class WebSocketRpcTransport(
     private val listener: TransportListener,
     private val timings: TransportTimings = TransportTimings(),
     private val identity: ClientIdentity = ClientIdentity(),
+    private val limits: TransportLimits = TransportLimits(),
 ) : GatewayTransport {
     override val mode: TransportMode = TransportMode.WEBSOCKET_RPC
 
     private val json = JsonRpcCodec.json
     private val base = GatewayUrls.normalizeBase(config.baseUrl)
     private val nextId = AtomicLong(1)
-    private val lastSeqBySession = ConcurrentHashMap<String, Long>()
-    private val pendingApprovals = ConcurrentHashMap<String, Pair<JsonElement, ApprovalRequest>>()
+    /** Last seen `seq` per session, least recently used first. Guarded by [emitLock]. */
+    private val lastSeqBySession = BoundedLruMap<String, Long>(limits.maxTrackedSessions)
+
+    /** Approvals awaiting an answer, each tied to the socket whose rpc id it must be answered on. */
+    private val pendingApprovals = ConcurrentHashMap<String, PendingApproval>()
+
+    /** Request ids dropped when their socket closed, so a late answer gets a clear error. Guarded by [emitLock]. */
+    private val expiredApprovals = BoundedLruMap<String, Unit>(64)
     private val emitLock = Any()
 
     @Volatile private var conn: Connection? = null
@@ -92,16 +100,16 @@ class WebSocketRpcTransport(
     @Volatile private var approvalsSupported = false
     private var reconnectJob: Job? = null
 
-    private class Pending(val result: CompletableDeferred<JsonElement?>, val inline: ((JsonElement?) -> Unit)?)
+    private class PendingApproval(val conn: Connection, val rpcId: JsonElement, val request: ApprovalRequest)
 
-    private sealed interface Inbound {
-        data class Text(val text: String) : Inbound
-        data class Closed(val reason: String) : Inbound
-    }
+    private class Pending(val result: CompletableDeferred<JsonElement?>, val inline: ((JsonElement?) -> Unit)?)
 
     private inner class Connection {
         lateinit var ws: WebSocket
-        val inbound = Channel<Inbound>(Channel.UNLIMITED)
+        /** Bounded frame queue. Closing it (with [closeReason]) ends the processor. */
+        val inbound = Channel<String>(limits.inboundQueueCapacity)
+        @Volatile var closeReason: String = "closed"
+        @Volatile private var inboundEnded = false
         val opened = CompletableDeferred<Unit>()
         val ready = CompletableDeferred<GatewayReadyParams>()
         val pending = ConcurrentHashMap<Long, Pending>()
@@ -114,7 +122,15 @@ class WebSocketRpcTransport(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                inbound.trySend(Inbound.Text(text))
+                if (text.length > limits.maxInboundFrameBytes || text.utf8Size() > limits.maxInboundFrameBytes) {
+                    webSocket.close(CLOSE_TOO_BIG, "Frame too large")
+                    endInbound("Frame larger than ${limits.maxInboundFrameBytes} bytes")
+                    return
+                }
+                if (inbound.trySend(text).isFailure && !inboundEnded) {
+                    webSocket.close(CLOSE_POLICY, "Too many queued frames")
+                    endInbound("More than ${limits.inboundQueueCapacity} queued frames")
+                }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -122,7 +138,7 @@ class WebSocketRpcTransport(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                inbound.trySend(Inbound.Closed("Closed by server ($code)"))
+                endInbound("Closed by server ($code)")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -138,7 +154,17 @@ class WebSocketRpcTransport(
                         GatewayException(message, httpCode = code, fallbackEligible = code != null && code in FALLBACK_CODES),
                     )
                 }
-                inbound.trySend(Inbound.Closed(redact(t.message ?: t.javaClass.simpleName)))
+                endInbound(redact(t.message ?: t.javaClass.simpleName))
+            }
+        }
+
+        /** Stops accepting frames. The first reason wins; queued frames are still processed. */
+        fun endInbound(reason: String) {
+            synchronized(this) {
+                if (inboundEnded) return
+                inboundEnded = true
+                closeReason = reason
+                inbound.close()
             }
         }
     }
@@ -222,15 +248,8 @@ class WebSocketRpcTransport(
 
     /** Single consumer for one connection's frames, so events keep their order. */
     private suspend fun process(c: Connection) {
-        for (item in c.inbound) {
-            when (item) {
-                is Inbound.Text -> handleFrame(c, item.text)
-                is Inbound.Closed -> {
-                    onConnectionLost(c, item.reason)
-                    return
-                }
-            }
-        }
+        for (text in c.inbound) handleFrame(c, text)
+        onConnectionLost(c, c.closeReason)
     }
 
     private fun handleFrame(c: Connection, text: String) {
@@ -261,7 +280,7 @@ class WebSocketRpcTransport(
                 else -> Unit
             }
             is RpcInbound.Request -> when (frame.method) {
-                RpcMethods.APPROVAL_REQUEST -> handleApprovalRequest(frame.id, frame.params)
+                RpcMethods.APPROVAL_REQUEST -> handleApprovalRequest(c, frame.id, frame.params)
                 else -> c.ws.send(JsonRpcCodec.encodeError(frame.id, -32601, "Method not found"))
             }
             is RpcInbound.Malformed -> Unit
@@ -273,9 +292,9 @@ class WebSocketRpcTransport(
             val seq = p.seq
             val session = p.sessionId
             if (seq != null && session != null) {
-                val last = lastSeqBySession[session]
+                val last = lastSeqBySession.get(session)
                 if (last != null && seq <= last) return
-                lastSeqBySession[session] = seq
+                lastSeqBySession.put(session, seq)
             }
             val event = HermesEventMapper.map(p.type, p.data, session, p.turnId, seq, approvalsSupported) ?: return
             if (event is TurnEvent.ApprovalRequested) {
@@ -292,7 +311,7 @@ class WebSocketRpcTransport(
         }
     }
 
-    private fun handleApprovalRequest(rpcId: JsonElement, params: JsonElement?) {
+    private fun handleApprovalRequest(c: Connection, rpcId: JsonElement, params: JsonElement?) {
         val p = params?.let { decodeOrNull(ApprovalRequestParams.serializer(), it) } ?: ApprovalRequestParams()
         val requestId = p.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString()
         val request = ApprovalRequest(
@@ -305,7 +324,11 @@ class WebSocketRpcTransport(
             actionable = true,
         )
         synchronized(emitLock) {
-            pendingApprovals[requestId] = rpcId to request
+            if (pendingApprovals.putIfAbsent(requestId, PendingApproval(c, rpcId, request)) != null) {
+                // Never let a second request overwrite the rpc id the user's answer goes to.
+                c.ws.send(JsonRpcCodec.encodeError(rpcId, -32600, "Duplicate approval request_id"))
+                return
+            }
             listener.onEvent(TurnEvent.ApprovalRequested(p.sessionId, p.turnId, request))
         }
     }
@@ -314,10 +337,26 @@ class WebSocketRpcTransport(
         val error = GatewayException("Connection lost: $reason")
         c.pending.values.forEach { it.result.completeExceptionally(error) }
         c.pending.clear()
+        expireApprovals(c)
         if (conn !== c) return
         conn = null
         if (closedByUser || !c.handshakeDone) return
         reconnectJob = scope.launch { reconnectLoop(reason) }
+    }
+
+    /**
+     * Drops approvals that belong to [c]. Their rpc ids mean nothing on a new socket (the server may
+     * reuse them), so the UI gets [TurnEvent.ApprovalResolved] with a null decision and disables the card.
+     */
+    private fun expireApprovals(c: Connection) {
+        synchronized(emitLock) {
+            val stale = pendingApprovals.entries.filter { it.value.conn === c }
+            for ((requestId, entry) in stale) {
+                if (!pendingApprovals.remove(requestId, entry)) continue
+                expiredApprovals.put(requestId, Unit)
+                listener.onEvent(TurnEvent.ApprovalResolved(entry.request.sessionId, entry.request.turnId, requestId, null))
+            }
+        }
     }
 
     private suspend fun reconnectLoop(initialError: String) {
@@ -398,7 +437,7 @@ class WebSocketRpcTransport(
     }
 
     private suspend fun resume(sessionId: String) {
-        val afterSeq = lastSeqBySession[sessionId] ?: 0L
+        val afterSeq = synchronized(emitLock) { lastSeqBySession.get(sessionId) } ?: 0L
         // Replayed events are applied inside the frame processor, before any later live frame.
         rawCall(
             current(), RpcMethods.SESSION_RESUME,
@@ -410,11 +449,25 @@ class WebSocketRpcTransport(
     }
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
-        val (rpcId, request) = pendingApprovals.remove(requestId)
-            ?: throw IllegalArgumentException("No pending approval with id $requestId")
+        // Validate everything before consuming the entry, so a failed call can be retried.
+        val entry = pendingApprovals[requestId]
+        if (entry == null) {
+            val expired = synchronized(emitLock) { expiredApprovals.get(requestId) != null }
+            if (expired) throw GatewayException(APPROVAL_EXPIRED)
+            throw IllegalArgumentException("No pending approval with id $requestId")
+        }
         val c = current()
-        val frame = JsonRpcCodec.encodeResult(rpcId, encode(ApprovalResultPayload.serializer(), ApprovalResultPayload(decision.wireValue)))
-        if (!c.ws.send(frame)) throw GatewayException("Could not send approval result")
+        if (entry.conn !== c) {
+            if (pendingApprovals.remove(requestId, entry)) synchronized(emitLock) { expiredApprovals.put(requestId, Unit) }
+            throw GatewayException(APPROVAL_EXPIRED)
+        }
+        if (!pendingApprovals.remove(requestId, entry)) throw IllegalArgumentException("Approval $requestId was already answered")
+        val frame = JsonRpcCodec.encodeResult(entry.rpcId, encode(ApprovalResultPayload.serializer(), ApprovalResultPayload(decision.wireValue)))
+        if (!c.ws.send(frame)) {
+            pendingApprovals.putIfAbsent(requestId, entry)
+            throw GatewayException("Could not send approval result")
+        }
+        val request = entry.request
         synchronized(emitLock) {
             listener.onEvent(TurnEvent.ApprovalResolved(request.sessionId, request.turnId, requestId, decision))
         }
@@ -478,7 +531,14 @@ class WebSocketRpcTransport(
         return if (n < 1e11) (n * 1000).toLong() else n.toLong()
     }
 
+    /** Test hook: whether [requestId] can still be answered. */
+    internal fun hasPendingApproval(requestId: String): Boolean = pendingApprovals.containsKey(requestId)
+
     companion object {
+        const val APPROVAL_EXPIRED = "Approval expired after reconnect"
+        private const val CLOSE_TOO_BIG = 1009
+        private const val CLOSE_POLICY = 1008
+
         /** Upgrade responses that suggest the WebSocket endpoint does not exist on this server. */
         val FALLBACK_CODES = setOf(400, 404, 405, 426, 501)
         private val JSON_MEDIA = "application/json".toMediaType()

@@ -62,6 +62,7 @@ class HttpSseTransport(
     private val listener: TransportListener,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+    private val limits: TransportLimits = TransportLimits(),
 ) : GatewayTransport {
     override val mode: TransportMode = TransportMode.HTTP_SSE
 
@@ -234,13 +235,7 @@ class HttpSseTransport(
     }
 
     private suspend fun readSse(response: Response, onEvent: (SseEvent) -> Unit) = withContext(ioDispatcher) {
-        val parser = SseParser(onEvent)
-        val source = response.body.source()
-        while (true) {
-            val line = source.readUtf8Line() ?: break
-            parser.feedLine(line)
-        }
-        parser.finish()
+        SseParser(limits.maxSseLineBytes, limits.maxSseEventBytes, onEvent).readAll(response.body.source())
     }
 
     private inner class TurnEmitter(val sessionId: String, val turnId: String) {

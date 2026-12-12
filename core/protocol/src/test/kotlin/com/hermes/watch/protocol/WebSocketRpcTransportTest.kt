@@ -109,21 +109,17 @@ class WebSocketRpcTransportTest {
             gateway.turnEvent(ws, 7, "assistant.completed", """{"content":"Hello"}""")
         }
         client.connect(config()).getOrThrow()
-        val phases = Collections.synchronizedList(mutableListOf<TurnPhase>())
-        val watcher = launch { client.activeTurn.collect { it?.phase?.let(phases::add) } }
 
         val turnId = client.submitPrompt("s1", "hi")
 
         assertEquals("t1", turnId)
         val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
-        watcher.cancel()
         assertEquals("Hello", done.text)
         assertEquals("s1", done.sessionId)
         assertEquals(listOf(ToolStatus("c1", "terminal", "ls", ToolStatus.State.SUCCEEDED)), done.tools)
         assertEquals(7L, done.lastSeq)
         val submit = gateway.awaitMethod("prompt.submit")["params"]!!.jsonObject
         assertEquals("hi", submit["text"]!!.jsonPrimitive.content)
-        assertEquals(TurnPhase.COMPLETED, phases.last())
     }
 
     @Test

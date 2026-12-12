@@ -62,8 +62,12 @@ class FakeGateway {
 
     private val openSockets = CopyOnWriteArrayList<WebSocket>()
 
+    /** Close codes the client sent, in order. */
+    val closeCodes = LinkedBlockingQueue<Int>()
+
     private val serverListener = object : WebSocketListener() {
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            closeCodes += code
             webSocket.close(1000, null)
         }
 
@@ -100,6 +104,13 @@ class FakeGateway {
     fun turnEvent(ws: WebSocket, seq: Long, type: String, data: String = "{}", session: String = "s1", turn: String = "t1") {
         ws.send(
             """{"jsonrpc":"2.0","method":"turn.event","params":{"session_id":"$session","turn_id":"$turn","seq":$seq,"type":"$type","data":$data}}""",
+        )
+    }
+
+    fun approvalRequest(ws: WebSocket, rpcId: String, requestId: String, turn: String = "t1") {
+        ws.send(
+            """{"jsonrpc":"2.0","id":$rpcId,"method":"approval.request","params":{"request_id":"$requestId",""" +
+                """"session_id":"s1","turn_id":"$turn","tool":"terminal","summary":"rm $requestId","arguments":{}}}""",
         )
     }
 

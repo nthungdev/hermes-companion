@@ -62,3 +62,17 @@ data class TransportTimings(
         return raw.coerceAtMost(reconnectMaxDelayMs.toDouble()).toLong()
     }
 }
+
+/** Memory caps that protect the watch from a misbehaving or hostile server. */
+data class TransportLimits(
+    /** Largest inbound WebSocket text frame, in UTF-8 bytes. Larger frames close the socket with 1009. */
+    val maxInboundFrameBytes: Long = 1L shl 20,
+    /** Frames queued for processing before the socket is closed with 1008. */
+    val inboundQueueCapacity: Int = 1024,
+    /** Sessions whose last `seq` is remembered for de-duplication (least recently used are dropped). */
+    val maxTrackedSessions: Int = 32,
+    /** Longest SSE line. */
+    val maxSseLineBytes: Int = 1 shl 20,
+    /** Largest SSE event payload. */
+    val maxSseEventBytes: Int = 4 shl 20,
+)
