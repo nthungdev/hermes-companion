@@ -1,0 +1,190 @@
+package com.hermes.watch.ui.approval
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.OutlinedButton
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.transformedHeight
+import com.hermes.watch.R
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.ui.common.ScreenList
+
+object ApprovalTags {
+    const val TOOL = "approval_tool"
+    const val SUMMARY = "approval_summary"
+    const val ALLOW_ONCE = "approval_allow_once"
+    const val ALWAYS = "approval_always"
+    const val DECLINE = "approval_decline"
+    const val DETAILS = "approval_details"
+    const val READ_ONLY_BADGE = "approval_read_only"
+    const val DISMISS = "approval_dismiss"
+    const val VOICE = "approval_voice"
+}
+
+/**
+ * Tool approval prompt. Decision buttons come first so they are reachable without scrolling;
+ * the full JSON arguments sit behind "Show details". Read-only in HTTP mode.
+ */
+@Composable
+fun ApprovalScreen(
+    request: ApprovalRequest,
+    detailsExpanded: Boolean,
+    listeningForAnswer: Boolean,
+    statusLine: String?,
+    onDecision: (ApprovalDecision) -> Unit,
+    onToggleDetails: () -> Unit,
+    onAnswerByVoice: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ScreenList { spec ->
+        item {
+            Text(
+                request.toolName,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .semantics { heading() }
+                    .testTag(ApprovalTags.TOOL),
+            )
+        }
+        item {
+            Text(
+                request.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag(ApprovalTags.SUMMARY),
+            )
+        }
+        if (!request.actionable) {
+            item {
+                Card(
+                    onClick = {},
+                    enabled = false,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.READ_ONLY_BADGE),
+                    transformation = SurfaceTransformation(spec),
+                ) {
+                    Text(
+                        "Approvals unavailable in HTTP mode",
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            item {
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DISMISS),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Filled.Done, contentDescription = null) },
+                    label = { Text("Dismiss") },
+                )
+            }
+        } else {
+            item {
+                Button(
+                    onClick = { onDecision(ApprovalDecision.ALLOW_ONCE) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ALLOW_ONCE),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Filled.Check, contentDescription = null) },
+                    label = { Text("Allow once") },
+                )
+            }
+            item {
+                FilledTonalButton(
+                    onClick = { onDecision(ApprovalDecision.ALWAYS_ALLOW_SESSION) },
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ALWAYS),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Filled.Done, contentDescription = null) },
+                    label = { Text("Always allow") },
+                )
+            }
+            item {
+                Button(
+                    onClick = { onDecision(ApprovalDecision.DECLINE) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        iconColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DECLINE),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                    label = { Text("Decline") },
+                )
+            }
+            item {
+                OutlinedButton(
+                    onClick = onAnswerByVoice,
+                    enabled = !listeningForAnswer,
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.VOICE),
+                    transformation = SurfaceTransformation(spec),
+                    icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
+                    secondaryLabel = { Text("Yes, always, or no", maxLines = 1) },
+                    label = { Text(if (listeningForAnswer) "Listening…" else "Answer by voice", maxLines = 1) },
+                )
+            }
+        }
+        statusLine?.let { line ->
+            item {
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = onToggleDetails,
+                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DETAILS),
+                transformation = SurfaceTransformation(spec),
+                icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+                label = { Text(if (detailsExpanded) "Hide details" else "Show details") },
+            )
+        }
+        if (detailsExpanded) {
+            item {
+                Text(
+                    request.argumentsJson,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tile picker preview: round tile with the title, two prompt chips and the edge button. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#FF000000" android:pathData="M96,0a96,96 0,1 1,0 192a96,96 0,1 1,0 -192z" />
+    <path android:fillColor="#FFA8C7FF" android:pathData="M78,22h36v8h-36z" />
+    <path android:fillColor="#FF1F3A66" android:pathData="M42,52h108a18,18 0,0 1,0 36h-108a18,18 0,0 1,0 -36z" />
+    <path android:fillColor="#FF1F3A66" android:pathData="M42,94h108a18,18 0,0 1,0 36h-108a18,18 0,0 1,0 -36z" />
+    <path android:fillColor="#FFA8C7FF" android:pathData="M50,142h92a26,26 0,0 1,-92 0z" />
+</vector>
