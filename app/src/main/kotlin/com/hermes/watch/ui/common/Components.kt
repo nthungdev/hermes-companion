@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.constrainWidth
@@ -31,9 +34,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScrollProgress
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.lazy.ResponsiveTransformationSpec
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -51,7 +56,13 @@ fun ScreenList(
     content: TransformingLazyColumnScope.(TransformationSpec) -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
-    val spec = rememberTransformationSpec()
+    val defaultSpec = rememberTransformationSpec()
+    // Wear Material uses its own no-op spec when Reduce motion is enabled.
+    val spec = if (defaultSpec is ResponsiveTransformationSpec) {
+        remember(defaultSpec) { ScreenListTransformationSpec(defaultSpec) }
+    } else {
+        defaultSpec
+    }
     if (edgeButton != null) {
         ScreenScaffold(scrollState = listState, modifier = modifier, edgeButton = edgeButton) { padding ->
             TransformingLazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
@@ -63,6 +74,32 @@ fun ScreenList(
             TransformingLazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
                 content(spec)
             }
+        }
+    }
+}
+
+internal class ScreenListTransformationSpec(
+    private val delegate: TransformationSpec,
+) : TransformationSpec by delegate {
+    override fun GraphicsLayerScope.applyContainerTransformation(
+        scrollProgress: TransformingLazyColumnItemScrollProgress,
+    ) {
+        with(delegate) { applyContainerTransformation(scrollProgress) }
+        skipOpaqueOffscreenBuffer()
+    }
+
+    override fun GraphicsLayerScope.applyContentTransformation(
+        scrollProgress: TransformingLazyColumnItemScrollProgress,
+    ) {
+        with(delegate) { applyContentTransformation(scrollProgress) }
+        skipOpaqueOffscreenBuffer()
+    }
+
+    private fun GraphicsLayerScope.skipOpaqueOffscreenBuffer() {
+        if (alpha == 1f && compositingStrategy == CompositingStrategy.Offscreen) {
+            // Offscreen also clips to the layer bounds. Keep that clip when drawing directly.
+            clip = true
+            compositingStrategy = CompositingStrategy.Auto
         }
     }
 }
