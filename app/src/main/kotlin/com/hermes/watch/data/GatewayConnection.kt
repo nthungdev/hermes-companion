@@ -3,6 +3,7 @@ package com.hermes.watch.data
 import com.hermes.watch.config.ConfigIntentParser
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.HermesGatewayClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -58,7 +59,10 @@ class GatewayConnection(
             baseUrl = baseUrl,
             token = tokens.read(),
             // Defense in depth: never send the token to a ticket endpoint off the gateway origin.
-            ticketEndpoint = s.ticketEndpoint?.takeIf { ConfigIntentParser.validateTicketEndpoint(it, baseUrl) == null },
+            ticketEndpoint = s.ticketEndpoint?.takeIf {
+                ConfigIntentParser.validateTicketEndpoint(it, baseUrl) == null &&
+                    GatewayUrls.sameOriginUrl(baseUrl, it) != null
+            },
             model = s.modelOverride,
         )
     }

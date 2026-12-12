@@ -192,6 +192,38 @@ class ConfigIntentParserTest {
     }
 
     @Test
+    fun ticketEndpointTricksCannotLeaveTheGateway() {
+        val base = "https://gw.example"
+        val tricks = listOf(
+            "/evil.com?x=://",
+            "//evil.com/t",
+            "/\\evil.com",
+            "https:evil.com",
+            "%2F%2Fevil.com",
+            "/%2F%2Fevil.com",
+            "https://gw.example@evil.com/t",
+            "https://gw@evil.com/t",
+        )
+        for (trick in tricks) {
+            val reason = ConfigIntentParser.validateTicketEndpoint(trick, base)
+            if (reason == null) {
+                // Accepted only when the request really goes to the gateway host.
+                val target = com.hermes.watch.protocol.GatewayUrls.httpUrl(base, trick)
+                assertEquals("$trick -> $target", "gw.example", target.host)
+            }
+        }
+        listOf("//evil.com/t", "/\\evil.com", "https:evil.com", "%2F%2Fevil.com", "https://gw@evil.com/t").forEach {
+            assertTrue("$it must be rejected", ConfigIntentParser.validateTicketEndpoint(it, base) != null)
+        }
+        // Deep link with the original bypass payload.
+        val result = ConfigIntentParser.parse(link("hermes-watch://configure?url=https://gw.example&ticket_endpoint=%2Fevil.com%3Fx%3D%3A%2F%2F"))
+        if (result is ConfigParseResult.Valid) {
+            val target = com.hermes.watch.protocol.GatewayUrls.httpUrl(result.config.url, result.config.ticketEndpoint!!)
+            assertEquals("gw.example", target.host)
+        }
+    }
+
+    @Test
     fun deepLinksAndOtherAppsAlwaysConfirm() {
         val config = cfg("https://a.example.com")
         assertTrue(confirm(config, source = ConfigSource.DEEP_LINK))

@@ -114,6 +114,9 @@ class WebSocketRpcTransport(
         val ready = CompletableDeferred<GatewayReadyParams>()
         val pending = ConcurrentHashMap<Long, Pending>()
         @Volatile var handshakeDone = false
+
+        /** Set under emitLock when the socket's approvals have been expired. */
+        @Volatile var lost = false
         var processor: Job? = null
 
         val socketListener = object : WebSocketListener() {
@@ -226,8 +229,11 @@ class WebSocketRpcTransport(
     }
 
     private suspend fun fetchTicket(endpoint: String): String = redactingIo("Ticket exchange", config.token) {
+        // Defense in depth: the bearer token goes only to the gateway's own scheme, host and port.
+        val ticketUrl = GatewayUrls.sameOriginUrl(base, endpoint)
+            ?: throw GatewayException("Ticket endpoint is not on the gateway origin; the token was not sent")
         val request = Request.Builder()
-            .url(GatewayUrls.httpUrl(base, endpoint))
+            .url(ticketUrl)
             .apply { config.token?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") } }
             .post("{}".toRequestBody(JSON_MEDIA))
             .build()
@@ -350,6 +356,7 @@ class WebSocketRpcTransport(
      */
     private fun expireApprovals(c: Connection) {
         synchronized(emitLock) {
+            c.lost = true
             val stale = pendingApprovals.entries.filter { it.value.conn === c }
             for ((requestId, entry) in stale) {
                 if (!pendingApprovals.remove(requestId, entry)) continue
@@ -464,7 +471,10 @@ class WebSocketRpcTransport(
         if (!pendingApprovals.remove(requestId, entry)) throw IllegalArgumentException("Approval $requestId was already answered")
         val frame = JsonRpcCodec.encodeResult(entry.rpcId, encode(ApprovalResultPayload.serializer(), ApprovalResultPayload(decision.wireValue)))
         if (!c.ws.send(frame)) {
-            pendingApprovals.putIfAbsent(requestId, entry)
+            // Restore only while this socket is still live; once expireApprovals ran the entry is stale.
+            synchronized(emitLock) {
+                if (!c.lost && conn === c) pendingApprovals.putIfAbsent(requestId, entry)
+            }
             throw GatewayException("Could not send approval result")
         }
         val request = entry.request
