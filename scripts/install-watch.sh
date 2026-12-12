@@ -82,7 +82,7 @@ if [[ -n "$URL" ]]; then
     read -r -s -p "Hermes API token (leave empty for none): " TOKEN
     echo
   fi
-  CMD="am start -a $ACTION -n $PACKAGE/.config.ConfigureActivity --es url $(remote_quote "$URL")"
+  CMD="am start -a $ACTION -n $PACKAGE/.ConfigureActivity --es url $(remote_quote "$URL")"
   [[ -n "$TOKEN" ]] && CMD+=" --es token $(remote_quote "$TOKEN")"
   [[ -n "$TICKET" ]] && CMD+=" --es ticket_endpoint $(remote_quote "$TICKET")"
   [[ -n "$MODEL" ]] && CMD+=" --es model $(remote_quote "$MODEL")"
