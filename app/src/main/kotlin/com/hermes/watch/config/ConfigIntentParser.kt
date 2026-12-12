@@ -1,5 +1,6 @@
 package com.hermes.watch.config
 
+import com.hermes.watch.protocol.GatewayUrls
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLDecoder
@@ -113,20 +114,29 @@ object ConfigIntentParser {
      * The ticket endpoint receives the bearer token, so it must stay on the gateway: either a
      * base-relative path (`/api/ws/ticket`) or an absolute URL with the same origin (scheme, host
      * and port) as [baseUrl]. Anything else could hand the token to a third party.
+     *
+     * The final check runs on the URL the transport will actually request
+     * ([GatewayUrls.sameOriginUrl]), so string tricks such as `/evil.com?x=://` cannot pass.
      */
     fun validateTicketEndpoint(ticket: String?, baseUrl: String?): String? {
         if (ticket == null) return null
         if (ticket.length > UrlPolicy.MAX_URL_LENGTH) return "Ticket endpoint is too long"
-        if (ticket.startsWith("/")) {
-            val badPath = ticket.startsWith("//") || ticket.contains('\\') ||
+        val relative = !GatewayUrls.isAbsolute(ticket)
+        if (relative) {
+            val badPath = !ticket.startsWith("/") || ticket.startsWith("//") || ticket.contains('\\') ||
                 ticket.any { it.isWhitespace() || it.isISOControl() }
-            return if (badPath) "Ticket endpoint path is invalid" else null
+            if (badPath) return "Ticket endpoint path is invalid"
+            if (baseUrl.isNullOrBlank()) return null
+        } else {
+            if (ticket.any { it.isWhitespace() || it.isISOControl() } || UrlPolicy.origin(ticket) == null) {
+                return "Ticket endpoint is malformed"
+            }
+            if (UrlPolicy.origin(baseUrl) == null) return "Set the gateway URL before an absolute ticket endpoint"
         }
-        if (ticket.any { it.isWhitespace() || it.isISOControl() } || UrlPolicy.origin(ticket) == null) {
-            return "Ticket endpoint is malformed"
+        val baseOrigin = UrlPolicy.origin(baseUrl) ?: return "Gateway URL is invalid"
+        if (GatewayUrls.sameOriginUrl(baseUrl!!, ticket) == null) {
+            return "Ticket endpoint must be on the gateway origin $baseOrigin"
         }
-        val baseOrigin = UrlPolicy.origin(baseUrl) ?: return "Set the gateway URL before an absolute ticket endpoint"
-        if (UrlPolicy.origin(ticket) != baseOrigin) return "Ticket endpoint must be on the gateway origin $baseOrigin"
         return null
     }
 

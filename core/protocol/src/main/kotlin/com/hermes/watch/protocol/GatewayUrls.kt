@@ -34,13 +34,35 @@ object GatewayUrls {
         }
     }
 
-    /** Resolves [pathOrUrl] against [base]. Absolute URLs are returned normalized. */
+    private val absoluteUrl = Regex("^(https?|wss?)://", RegexOption.IGNORE_CASE)
+
+    /** Whether [value] is an absolute `http`, `https`, `ws` or `wss` URL. Anything else is a path. */
+    fun isAbsolute(value: String): Boolean = absoluteUrl.containsMatchIn(value.trim())
+
+    /**
+     * Resolves [pathOrUrl] against [base]. Only a value starting with `http://`, `https://`,
+     * `ws://` or `wss://` counts as absolute and is returned normalized. Everything else, including
+     * `//host`, `https:host` or `/x?y=://`, is joined onto the base as a path, so it cannot change
+     * the host.
+     */
     fun resolve(base: String, pathOrUrl: String): String {
         val trimmed = pathOrUrl.trim()
-        if (trimmed.contains("://")) return normalizeBase(trimmed)
+        if (isAbsolute(trimmed)) return normalizeBase(trimmed)
         val root = normalizeBase(base)
-        return if (trimmed.isEmpty()) root else root + "/" + trimmed.trimStart('/')
+        return if (trimmed.isEmpty()) root else root + "/" + trimmed.trimStart('/', '\\')
     }
 
-    internal fun httpUrl(base: String, pathOrUrl: String): HttpUrl = resolve(base, pathOrUrl).toHttpUrl()
+    /** Parsed form of [resolve]. Throws [IllegalArgumentException] when the result is not a valid URL. */
+    fun httpUrl(base: String, pathOrUrl: String): HttpUrl = resolve(base, pathOrUrl).toHttpUrl()
+
+    /**
+     * The URL a request to [pathOrUrl] would actually go to, or null when it is malformed or leaves
+     * the gateway origin (scheme, host and port of [base]). Use it before sending the bearer token.
+     */
+    fun sameOriginUrl(base: String, pathOrUrl: String): HttpUrl? {
+        val target = runCatching { httpUrl(base, pathOrUrl) }.getOrNull() ?: return null
+        val origin = runCatching { normalizeBase(base).toHttpUrl() }.getOrNull() ?: return null
+        val same = target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port
+        return if (same) target else null
+    }
 }
