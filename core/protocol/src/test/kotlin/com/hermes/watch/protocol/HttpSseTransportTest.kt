@@ -131,6 +131,41 @@ class HttpSseTransportTest {
     }
 
     @Test
+    fun completionsHistoryKeepsOnlyCleanlyFinishedTurns() = runBlocking {
+        var call = 0
+        gateway.routes["POST /v1/chat/completions"] = { request ->
+            requests += request
+            call++
+            val body = if (call == 1) {
+                // Cut off mid-reply: no [DONE] and no finish_reason.
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Partial\"}}]}\n\n"
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Reply $call\"},\"finish_reason\":\"stop\"}]}\n\n"
+            }
+            MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body)
+        }
+        client.connect(config()).getOrThrow()
+        val sessionId = client.createSession(null)
+
+        client.submitPrompt(sessionId, "first")
+        val failed = client.activeTurn.awaitFirst { it?.phase == TurnPhase.FAILED }!!
+        assertEquals("Reply stream ended early", failed.error)
+
+        client.submitPrompt(sessionId, "second")
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED && it.text == "Reply 2" }
+        client.submitPrompt(sessionId, "third")
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED && it.text == "Reply 3" }
+
+        fun messages(i: Int) = Json.parseToJsonElement(requests.filter { it.path == "/v1/chat/completions" }[i].body.readUtf8())
+            .jsonObject["messages"]!!.jsonArray.map {
+                it.jsonObject["role"]!!.jsonPrimitive.content + ":" + it.jsonObject["content"]!!.jsonPrimitive.content
+            }
+        // The failed first turn left nothing behind.
+        assertEquals(listOf("user:second"), messages(1))
+        assertEquals(listOf("user:second", "assistant:Reply 2", "user:third"), messages(2))
+    }
+
+    @Test
     fun streamErrorFailsTurn() = runBlocking {
         gateway.routes["POST /api/sessions"] = { MockResponse().setResponseCode(409).setBody("{}") }
         gateway.routes["POST /api/sessions/s9/chat/stream"] = {

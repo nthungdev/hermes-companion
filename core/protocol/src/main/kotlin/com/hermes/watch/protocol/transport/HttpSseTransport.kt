@@ -199,7 +199,7 @@ class HttpSseTransport(
                     emitter.emit(TurnEvent.TurnFailed(sessionId, turnId, redact(message)))
                     return
                 }
-                if (isCompletions) readCompletions(it, emitter, sessionId) else readSessionStream(it, emitter)
+                if (isCompletions) readCompletions(it, emitter, sessionId, text) else readSessionStream(it, emitter)
             }
             if (!emitter.terminated) emitter.emit(TurnEvent.TurnCompleted(sessionId, turnId, null))
         } catch (e: CancellationException) {
@@ -219,18 +219,37 @@ class HttpSseTransport(
         }
     }
 
-    private suspend fun readCompletions(response: Response, emitter: TurnEmitter, sessionId: String) {
+    /**
+     * Streams a `/v1/chat/completions` reply. The user and assistant messages join the local history
+     * together, and only when the stream ends cleanly (`[DONE]` or a `finish_reason`), so failed or
+     * cut-off turns never leave a dangling user message or a truncated answer behind.
+     */
+    private suspend fun readCompletions(response: Response, emitter: TurnEmitter, sessionId: String, userText: String) {
         val text = StringBuilder()
+        var finished = false
         readSse(response) { sse ->
-            if (sse.data.trim() == "[DONE]") return@readSse
+            if (sse.data.trim() == "[DONE]") {
+                finished = true
+                return@readSse
+            }
             val chunk = decodeOrNull(ChatCompletionChunk.serializer(), sse.data) ?: return@readSse
-            val delta = chunk.choices.firstOrNull()?.delta?.content
+            val choice = chunk.choices.firstOrNull()
+            val delta = choice?.delta?.content
             if (!delta.isNullOrEmpty()) {
                 text.append(delta)
                 emitter.emit(TurnEvent.TextDelta(emitter.sessionId, emitter.turnId, delta))
             }
+            if (choice?.finishReason != null) finished = true
         }
-        histories.getOrPut(sessionId) { mutableListOf() }.add(ChatMessage("assistant", text.toString()))
+        if (!finished) {
+            emitter.emit(TurnEvent.TurnFailed(emitter.sessionId, emitter.turnId, "Reply stream ended early"))
+            return
+        }
+        val history = histories.getOrPut(sessionId) { mutableListOf() }
+        synchronized(history) {
+            history.add(ChatMessage("user", userText))
+            history.add(ChatMessage("assistant", text.toString()))
+        }
         emitter.emit(TurnEvent.TurnCompleted(emitter.sessionId, emitter.turnId, text.toString()))
     }
 
@@ -255,11 +274,12 @@ class HttpSseTransport(
     }
 
     private fun completionsCall(sessionId: String, text: String, model: String?): Call {
+        // History is committed in readCompletions after a clean finish; this request only reads it.
         val history = histories.getOrPut(sessionId) { mutableListOf() }
-        history.add(ChatMessage("user", text))
+        val messages = synchronized(history) { history.toList() } + ChatMessage("user", text)
         val request = ChatCompletionRequest(
             model = model ?: runtime.defaultModel ?: "hermes-agent",
-            messages = history.toList(),
+            messages = messages,
             stream = true,
         )
         return streamClient.newCall(postRequest("/v1/chat/completions", json.encodeToString(ChatCompletionRequest.serializer(), request), sse = true))
