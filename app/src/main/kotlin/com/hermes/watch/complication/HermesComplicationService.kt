@@ -43,7 +43,7 @@ object HermesComplication {
         val tap = PendingIntent.getActivity(
             context,
             REQUEST_CODE,
-            MainActivity.newVoiceSessionIntent(context),
+            MainActivity.newVoiceSessionIntent(context, context.appContainer.launchGuard.token),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return when (type) {

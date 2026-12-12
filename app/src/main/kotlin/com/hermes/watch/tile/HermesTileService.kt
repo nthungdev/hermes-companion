@@ -42,7 +42,12 @@ class HermesTileService : TileService() {
                 .setResourcesVersion(RESOURCES_VERSION)
                 .setTileTimeline(
                     TimelineBuilders.Timeline.fromLayoutElement(
-                        HermesTileLayout.build(this@HermesTileService, requestParams.deviceConfiguration, prompts),
+                        HermesTileLayout.build(
+                            this@HermesTileService,
+                            requestParams.deviceConfiguration,
+                            prompts,
+                            appContainer.launchGuard.token,
+                        ),
                     ),
                 )
                 .build()
@@ -70,6 +75,7 @@ object HermesTileLayout {
         context: Context,
         device: DeviceParametersBuilders.DeviceParameters,
         prompts: List<String>,
+        launchToken: String,
     ): LayoutElementBuilders.LayoutElement {
         val chipCount = if (device.screenHeightDp >= 220) 3 else 2
         val shown = prompts.take(chipCount)
@@ -86,7 +92,7 @@ object HermesTileLayout {
                         }
                         column.addContent(
                             button(
-                                onClick = launchClickable(context, "prompt_$index", promptIndex = index),
+                                onClick = launchClickable(context, "prompt_$index", promptIndex = index, launchToken),
                                 labelContent = { text(LayoutString(prompt), maxLines = 1) },
                                 width = DimensionBuilders.expand(),
                                 height = DimensionBuilders.expand(),
@@ -98,7 +104,7 @@ object HermesTileLayout {
                 },
                 bottomSlot = {
                     textEdgeButton(
-                        onClick = launchClickable(context, TALK_ID, promptIndex = null),
+                        onClick = launchClickable(context, TALK_ID, promptIndex = null, launchToken),
                         modifier = LayoutModifier.contentDescription("Talk to Hermes"),
                         labelContent = { text(LayoutString("Talk")) },
                     )
@@ -107,7 +113,7 @@ object HermesTileLayout {
         }
     }
 
-    private fun launchClickable(context: Context, id: String, promptIndex: Int?): ModifiersBuilders.Clickable {
+    private fun launchClickable(context: Context, id: String, promptIndex: Int?, launchToken: String): ModifiersBuilders.Clickable {
         val activity = ActionBuilders.AndroidActivity.Builder()
             .setPackageName(context.packageName)
             .setClassName(MainActivity::class.java.name)
@@ -116,6 +122,10 @@ object HermesTileLayout {
                 ActionBuilders.AndroidStringExtra.Builder()
                     .setValue(if (promptIndex == null) MainActivity.ACTION_NEW_VOICE else MainActivity.ACTION_PROMPT)
                     .build(),
+            )
+            .addKeyToExtraMapping(
+                MainActivity.EXTRA_LAUNCH_TOKEN,
+                ActionBuilders.AndroidStringExtra.Builder().setValue(launchToken).build(),
             )
         if (promptIndex != null) {
             activity.addKeyToExtraMapping(

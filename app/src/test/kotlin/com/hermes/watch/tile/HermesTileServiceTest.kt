@@ -55,6 +55,8 @@ class HermesTileServiceTest {
         assertTrue(dump.contains("Status check"))
         assertTrue(dump.contains("Summarize inbox"))
         assertTrue(dump.contains("com.hermes.watch.MainActivity"))
+        val token = com.hermes.watch.LaunchGuard(ApplicationProvider.getApplicationContext()).token
+        assertTrue("launch token missing", dump.contains(token))
 
         val resources = client.requestTileResourcesAsync(
             RequestBuilders.ResourcesRequest.Builder().setVersion(tile.resourcesVersion).build(),
