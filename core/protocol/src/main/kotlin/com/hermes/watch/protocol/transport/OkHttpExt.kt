@@ -12,7 +12,7 @@ import kotlin.coroutines.resumeWithException
 
 /** Enqueues the call and suspends until headers arrive. Cancelling the coroutine cancels the call. */
 internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
-    cont.invokeOnCancellation { runCatching { cancel() } }
+    cont.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {
             cont.resume(response) { _, value, _ -> value.close() }

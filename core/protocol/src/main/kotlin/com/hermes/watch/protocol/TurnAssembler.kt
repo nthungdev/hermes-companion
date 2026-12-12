@@ -18,11 +18,11 @@ object TurnAssembler {
     fun reduce(previous: TurnSnapshot?, event: TurnEvent): TurnSnapshot? {
         val sameTurn = previous != null && (event.turnId == null || event.turnId == previous.turnId)
         if (sameTurn) {
-            val prev = previous!!
+            val prev: TurnSnapshot = previous
             val seq = event.seq
             if (seq != null && prev.lastSeq != null && seq <= prev.lastSeq) return prev
             if (isTerminal(prev.phase)) return prev
-            return apply(prev, event).withSeq(seq)
+            return apply(clearInformationalApproval(prev, event), event).withSeq(seq)
         }
         // A different (or first) turn. Events that only make sense inside a known turn are ignored.
         if (event is TurnEvent.ApprovalResolved) return previous
@@ -92,6 +92,17 @@ object TurnAssembler {
             pendingApproval = null,
             statusLine = null,
         )
+    }
+
+    /**
+     * A non-actionable approval (HTTP/SSE mode) is resolved elsewhere, so any later progress event
+     * means the agent moved on and the card can go.
+     */
+    private fun clearInformationalApproval(s: TurnSnapshot, e: TurnEvent): TurnSnapshot {
+        val pending = s.pendingApproval ?: return s
+        if (pending.actionable || e is TurnEvent.ApprovalRequested || e is TurnEvent.Commentary) return s
+        val cleared = s.copy(pendingApproval = null)
+        return cleared.copy(phase = idlePhase(cleared))
     }
 
     /** Phase to return to when nothing is blocking: tools still running, else responding or thinking. */

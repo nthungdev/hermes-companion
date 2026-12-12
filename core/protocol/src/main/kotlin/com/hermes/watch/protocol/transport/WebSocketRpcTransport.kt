@@ -154,9 +154,8 @@ class WebSocketRpcTransport(
         val request = buildUpgradeRequest()
         c.ws = client.newWebSocket(request, c.socketListener)
         try {
-            val opened = withTimeoutOrNull(timings.handshakeTimeoutMs) { c.opened.await() }
+            withTimeoutOrNull(timings.handshakeTimeoutMs) { c.opened.await() }
                 ?: throw GatewayException("WebSocket upgrade timed out")
-            check(opened == Unit)
             conn = c
             c.processor = scope.launch { process(c) }
             val ready = withTimeoutOrNull(timings.handshakeTimeoutMs) { c.ready.await() }
@@ -244,7 +243,11 @@ class WebSocketRpcTransport(
                         GatewayException("RPC error ${frame.error.code}: ${redact(frame.error.message)}"),
                     )
                 } else {
-                    runCatching { pending.inline?.invoke(frame.result) }
+                    try {
+                        pending.inline?.invoke(frame.result)
+                    } catch (_: Exception) {
+                        // A malformed replay must not break the frame loop.
+                    }
                     pending.result.complete(frame.result)
                 }
             }
