@@ -8,6 +8,10 @@ import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.SessionTranscript
+import com.hermes.watch.protocol.TranscriptMessage
+import com.hermes.watch.protocol.TranscriptMessage.Speaker.HERMES
+import com.hermes.watch.protocol.TranscriptMessage.Speaker.USER
 import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnEvent
@@ -77,8 +81,22 @@ class FakeHermesGatewayClient(
 
     private val sessions = CopyOnWriteArrayList(
         listOf(
-            SessionSummary("demo-homelab", "Homelab check", clock() - 3_600_000L, "All six containers are running."),
+            SessionSummary("demo-homelab", "Homelab check", clock() - 3_600_000L, "The NAS is at 61 percent."),
             SessionSummary("demo-inbox", "Inbox summary", clock() - 86_400_000L, "Three emails need a reply."),
+        ),
+    )
+    private val transcripts = ConcurrentHashMap(
+        mapOf(
+            "demo-homelab" to listOf(
+                TranscriptMessage(USER, "Are the containers running?"),
+                TranscriptMessage(HERMES, "All six containers are running."),
+                TranscriptMessage(USER, "How much disk space is used?"),
+                TranscriptMessage(HERMES, "The NAS is at 61 percent."),
+            ),
+            "demo-inbox" to listOf(
+                TranscriptMessage(USER, "What needs a reply?"),
+                TranscriptMessage(HERMES, "Three emails need a reply."),
+            ),
         ),
     )
     private val pendingApprovals = ConcurrentHashMap<String, CompletableDeferred<ApprovalDecision>>()
@@ -121,6 +139,12 @@ class FakeHermesGatewayClient(
         return sessions.sortedByDescending { it.updatedAtEpochMs ?: 0L }.take(limit)
     }
 
+    override suspend fun getTranscript(sessionId: String): SessionTranscript {
+        if (sessions.none { it.id == sessionId }) return SessionTranscript.Unavailable
+        delay(stepDelayMs)
+        return SessionTranscript.Available(transcripts[sessionId].orEmpty())
+    }
+
     override suspend fun createSession(title: String?): String {
         val id = "demo-session-${++sessionCounter}"
         sessions.add(0, SessionSummary(id, title, clock(), null))
@@ -131,7 +155,7 @@ class FakeHermesGatewayClient(
         submittedPrompts += SubmittedPrompt(sessionId, text, model)
         val turnId = "turn-${++turnCounter}"
         turnJob?.cancel()
-        turnJob = scope.launch { runScript(sessionId, turnId) }
+        turnJob = scope.launch { runScript(sessionId, turnId, text) }
         return turnId
     }
 
@@ -157,7 +181,7 @@ class FakeHermesGatewayClient(
     /** Emits [event] as if the gateway sent it. Used by tests and previews. */
     suspend fun inject(event: TurnEvent) = emit(event)
 
-    private suspend fun runScript(sessionId: String, turnId: String) {
+    private suspend fun runScript(sessionId: String, turnId: String, prompt: String) {
         val actionable = approvalsSupported && mode == TransportMode.WEBSOCKET_RPC
         emit(TurnEvent.TurnStarted(sessionId, turnId))
         delay(stepDelayMs)
@@ -209,9 +233,12 @@ class FakeHermesGatewayClient(
             emit(TurnEvent.TextDelta(sessionId, turnId, piece))
             delay(stepDelayMs / 6)
         }
-        emit(TurnEvent.TurnCompleted(sessionId, turnId, answer))
+        transcripts.compute(sessionId) { _, previous ->
+            previous.orEmpty() + listOf(TranscriptMessage(USER, prompt), TranscriptMessage(HERMES, answer))
+        }
         val index = sessions.indexOfFirst { it.id == sessionId }
         if (index >= 0) sessions[index] = sessions[index].copy(updatedAtEpochMs = clock(), preview = answer.take(80))
+        emit(TurnEvent.TurnCompleted(sessionId, turnId, answer))
     }
 
     private suspend fun emit(event: TurnEvent) {
