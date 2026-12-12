@@ -1,6 +1,7 @@
 package com.hermes.watch.protocol
 
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterIsInstance
@@ -165,8 +166,13 @@ class WebSocketRpcTransportTest {
         val firstSocket = gateway.awaitSocket()
         val deltas = Collections.synchronizedList(mutableListOf<String>())
         val states = Collections.synchronizedList(mutableListOf<ConnectionState>())
-        val collector = launch { client.events.filterIsInstance<TurnEvent.TextDelta>().collect { deltas += it.text } }
-        val stateWatcher = launch { client.connectionState.collect { states += it } }
+        // Observe callbacks as they arrive so StateFlow cannot conflate the short reconnect state.
+        val collector = launch(Dispatchers.Unconfined) {
+            client.events.filterIsInstance<TurnEvent.TextDelta>().collect { deltas += it.text }
+        }
+        val stateWatcher = launch(Dispatchers.Unconfined) {
+            client.connectionState.collect { states += it }
+        }
 
         client.submitPrompt("s1", "hi")
         client.activeTurn.awaitFirst { it?.text == "Hello " }
@@ -174,6 +180,7 @@ class WebSocketRpcTransportTest {
         firstSocket.close(1001, "going away")
 
         val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        client.connectionState.awaitFirst { it is ConnectionState.Connected }
         collector.cancel()
         stateWatcher.cancel()
 
