@@ -23,7 +23,7 @@ The HTTP/SSE endpoints and event names match Hermes 0.21.5. For that integration
 
 ## Prerequisites
 
-- JDK 17
+- JDK 21. The phone Compose tests load the Markdown renderer, which targets Java 21.
 - Android SDK with `platforms;android-37.1` and `platform-tools`. OkHttp 5.5 and Compose 1.13 need compileSdk 37.1; the app still targets API 36.
 - A Hermes gateway the watch can reach: a LAN address, a Tailscale address (`100.64.0.0/10` or `*.ts.net`), or a public HTTPS URL.
 
@@ -34,12 +34,60 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 ## Build and test
 
 ```sh
-./gradlew testDebugUnitTest   # protocol tests plus Robolectric app tests, including 408 px and 456 px round-screen layout checks
-./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease     # minified with R8, signed with the debug key so you can sideload it
+./gradlew testDebugUnitTest   # :core:protocol tests plus Robolectric unit and Compose UI tests for :app and :mobile
+./gradlew assembleDebug       # debug APKs for :app and :mobile
+./gradlew assembleRelease     # R8-minified release APKs (needs release signing props or -PallowDebugSigning=true)
+./gradlew lintDebug           # Android lint checks
 ```
 
-CI runs the same tasks on each pull request (`.github/workflows/android.yml`) and uploads both APKs as build artifacts.
+CI runs `testDebugUnitTest` and `assembleDebug assembleRelease` on each pull request (`.github/workflows/android.yml`) and uploads the watch APKs as build artifacts. The phone Compose UI tests in `:mobile` run headless under Robolectric inside `:mobile:testDebugUnitTest`.
+
+## Release builds and signing
+
+`:app` and `:mobile` share the same `applicationId` (`app.hungnguyen.hermes`), version properties (`VERSION_CODE` and `VERSION_NAME` in `gradle.properties`), and release signing key so the Wear OS Data Layer can deliver messages between the phone and watch.
+
+To build release APKs signed with a release keystore:
+
+1. Generate a keystore outside the repository (never commit keystores or passwords):
+
+```sh
+keytool -genkeypair -v -keystore ~/hermes-release.jks -storetype PKCS12 \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias hermes-release
+```
+
+2. Provide the signing properties via environment variables or `~/.gradle/gradle.properties`:
+
+```sh
+export HERMES_RELEASE_STORE_FILE="$HOME/hermes-release.jks"
+export HERMES_RELEASE_STORE_PASSWORD="..."
+export HERMES_RELEASE_KEY_ALIAS="hermes-release"
+export HERMES_RELEASE_KEY_PASSWORD="..."
+./gradlew :app:assembleRelease :mobile:assembleRelease
+```
+
+Release builds fail closed. If all four signing properties are absent, `assembleRelease`, `bundleRelease`, and `packageRelease` stop with an error instead of producing a debug-signed release APK. Partial signing configuration also fails the build.
+
+For local smoke tests or CI runs that have no keystore, opt in to debug signing explicitly:
+
+```sh
+./gradlew assembleRelease -PallowDebugSigning=true   # or HERMES_ALLOW_DEBUG_SIGNING=true in the environment
+```
+
+Gradle logs a warning for each module. A debug-signed release APK is only for testing: never distribute it. CI passes this flag because it has no keystore, so APKs in the CI artifact are debug-signed. Debug builds, tests, and lint do not need signing properties or the flag.
+
+`VERSION_CODE` (positive integer) and `VERSION_NAME` must be set in the root `gradle.properties` or passed with `-P`. A missing or invalid value fails configuration with a message naming the property.
+
+### R8 keep rules
+
+The `kotlinx-serialization-core` AAR ships consumer rules that keep `Companion` and `serializer()` for every `@Serializable` class, so `proguard-rules.pro` has no package-wide serialization keeps. Follow-up PRs need these additions:
+
+- #8 / #9 (Room): none expected. Room generates its DAOs and ships consumer rules. Add a rule only if an entity or converter is loaded by reflection or by name.
+- #12 / #13 (Glance widgets): none expected. Glance and WorkManager ship consumer rules. Keep `GlanceAppWidgetReceiver` subclasses only if they are not declared in the manifest.
+- Any new `@Serializable` class needs no rule. A class looked up by name at runtime (`Class.forName`) needs a class-specific `-keep`.
+
+### Cleartext HTTP policy
+
+Release builds enforce HTTPS-only traffic via `src/main/res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`). Use HTTPS (for example Tailscale Serve or a TLS reverse proxy) for release installs. Debug builds include `src/debug/res/xml/network_security_config.xml` with `cleartextTrafficPermitted="true"` so local, LAN, and Tailscale `http://` gateways work during development.
 
 ## Install on a Pixel Watch 5
 
@@ -90,7 +138,7 @@ The phone exposes session summaries and the latest completed reply as profile-sc
 
 | Path | Contents |
 | :--- | :--- |
-| `app/` | Compose screens, view models, voice and TTS, DataStore and Tink storage, `ConfigureActivity`, Tile, complication. See `app/README.md` for the configure and launch rules. |
-| `mobile/` | Phone companion, gateway profiles, watch sync, chat and session history |
+| `app/` | Wear OS app, Compose screens, voice and TTS, settings, Tile, and complication. See [app/README.md](app/README.md) for configuration and launch rules. |
+| `mobile/` | Phone companion, gateway profiles, QR setup, watch sync, chat and session history |
 | `core/protocol/` | `HermesGatewayClient`, WebSocket JSON-RPC and HTTP/SSE transports, `TurnAssembler`, DTOs, tests against MockWebServer |
 | `scripts/install-watch.sh` | Wireless ADB pairing, install and config push |

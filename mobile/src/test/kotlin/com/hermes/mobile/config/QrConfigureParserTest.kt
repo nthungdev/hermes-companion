@@ -62,4 +62,37 @@ class QrConfigureParserTest {
         assertTrue(firstWins is QrConfigureParseResult.Valid)
         assertEquals("https://trusted.example.com", (firstWins as QrConfigureParseResult.Valid).config.url)
     }
+
+    @Test
+    fun rejectsMalformedUrlsUserinfoQueriesTokensAndLengthLimits() {
+        assertTrue(QrConfigureParser.parse("   ") is QrConfigureParseResult.Invalid)
+        assertTrue(
+            QrConfigureParser.parse("hermes-watch://configure?url=https%3A%2F%2Fh.example.com&token=%ZZ")
+                is QrConfigureParseResult.Invalid,
+        )
+        assertTrue(
+            QrConfigureParser.parse("hermes-watch://configure?url=https%3A%2F%2Fuser%3Apass%40h.example.com")
+                is QrConfigureParseResult.Invalid,
+        )
+        assertTrue(
+            QrConfigureParser.parse("hermes-watch://configure?url=https%3A%2F%2Fh.example.com%3Fx%3D1")
+                is QrConfigureParseResult.Invalid,
+        )
+        assertTrue(
+            QrConfigureParser.parse("hermes-watch://configure?url=https%3A%2F%2Fh.example.com&token=bad%20token")
+                is QrConfigureParseResult.Invalid,
+        )
+        assertTrue(
+            QrConfigureParser.parse(
+                "hermes-watch://configure?url=https%3A%2F%2Fh.example.com&model=" +
+                    "m".repeat(MobileConfigValidator.MAX_MODEL_LENGTH + 1),
+            ) is QrConfigureParseResult.Invalid,
+        )
+        assertTrue(
+            QrConfigureParser.parse(
+                "hermes-watch://configure?url=https%3A%2F%2Fh.example.com&token=" +
+                    "a".repeat(QrConfigureParser.MAX_DEEP_LINK_LENGTH),
+            ) is QrConfigureParseResult.Invalid,
+        )
+    }
 }
