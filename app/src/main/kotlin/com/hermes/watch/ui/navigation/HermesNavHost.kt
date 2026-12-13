@@ -2,6 +2,8 @@ package com.hermes.watch.ui.navigation
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,8 +12,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.concurrent.futures.await
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -21,6 +25,8 @@ import androidx.navigation.navArgument
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import androidx.wear.remote.interactions.RemoteActivityHelper
+import com.hermes.watch.protocol.WatchSyncContract
 import com.hermes.watch.AppContainer
 import com.hermes.watch.ui.approval.ApprovalScreen
 import com.hermes.watch.ui.common.rememberTextInput
@@ -32,6 +38,7 @@ import com.hermes.watch.ui.conversation.ConversationViewModel
 import com.hermes.watch.ui.conversation.ListenPurpose
 import com.hermes.watch.ui.home.HomeScreen
 import com.hermes.watch.ui.home.HomeViewModel
+import com.hermes.watch.ui.pairing.PhoneLinkScreen
 import com.hermes.watch.ui.prompts.EditPromptsScreen
 import com.hermes.watch.ui.prompts.QuickPromptsScreen
 import com.hermes.watch.ui.prompts.QuickPromptsViewModel
@@ -42,8 +49,10 @@ import com.hermes.watch.ui.settings.SettingsActions
 import com.hermes.watch.ui.settings.SettingsScreen
 import com.hermes.watch.ui.settings.SettingsViewModel
 import com.hermes.watch.voice.AndroidSpeechInput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** A request from outside the nav graph (tile, complication, launcher intent) to open a screen. */
 sealed interface LaunchRequest {
@@ -59,6 +68,7 @@ object Routes {
     const val PROMPTS = "prompts"
     const val PROMPTS_EDIT = "prompts/edit"
     const val SETTINGS = "settings"
+    const val SETTINGS_PAIR = "settings/pair"
     const val SETTINGS_MODEL = "settings/model"
     const val SETTINGS_VOICE = "settings/voice"
 
@@ -175,6 +185,7 @@ fun HermesNavHost(
             SettingsScreen(
                 state = state,
                 actions = SettingsActions(
+                    onLinkPhone = { navController.navigate(Routes.SETTINGS_PAIR) },
                     onEditUrl = { field = "url"; textInput("Gateway URL (https://…)") },
                     onEditToken = { field = "token"; textInput("API token") },
                     onEditTicket = { field = "ticket"; textInput("Ticket endpoint, e.g. /api/ws/ticket") },
@@ -186,6 +197,31 @@ fun HermesNavHost(
                     onDemoMode = vm::setDemoMode,
                     onHealthCheck = vm::runHealthCheck,
                 ),
+            )
+        }
+
+        composable(Routes.SETTINGS_PAIR) {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            var openedOnPhone by remember { mutableStateOf<Boolean?>(null) }
+            PhoneLinkScreen(
+                openedOnPhone = openedOnPhone,
+                onOpenPhoneApp = {
+                    scope.launch {
+                        openedOnPhone = try {
+                            RemoteActivityHelper(context).startRemoteActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(WatchSyncContract.LINK_WATCH_URI))
+                                    .addCategory(Intent.CATEGORY_BROWSABLE),
+                            ).await()
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                },
+                onBack = { navController.popBackStack() },
             )
         }
 

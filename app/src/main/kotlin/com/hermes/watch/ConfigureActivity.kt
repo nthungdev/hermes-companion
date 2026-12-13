@@ -1,5 +1,6 @@
 package com.hermes.watch
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -7,17 +8,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.material3.AppScaffold
-import android.content.Intent
+import com.google.android.gms.wearable.Wearable
 import com.hermes.watch.config.CallerClassifier
 import com.hermes.watch.config.ConfigIntentParser
-import com.hermes.watch.config.ExistingConfig
 import com.hermes.watch.config.ConfigParseResult
 import com.hermes.watch.config.ConfigRequest
+import com.hermes.watch.config.ExistingConfig
 import com.hermes.watch.config.ParsedConfig
 import com.hermes.watch.data.current
+import com.hermes.watch.protocol.WatchSyncContract
 import com.hermes.watch.ui.configure.ConfirmConfigScreen
 import com.hermes.watch.ui.theme.HermesTheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 /**
  * Exported entry point that writes gateway credentials.
@@ -42,6 +45,18 @@ class ConfigureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.filterTouchesWhenObscured = true
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val fromCompanion = intent?.getBooleanExtra(EXTRA_FROM_COMPANION, false) == true
+        val sourceNodeId = intent?.getStringExtra(EXTRA_SOURCE_NODE_ID)?.takeIf { it.isNotBlank() }
         val caller = CallerClassifier.classify(
             referrerPackage = referrer?.takeIf { it.scheme == "android-app" }?.host,
             hasReferrerExtra = intent?.hasExtra(Intent.EXTRA_REFERRER) == true ||
@@ -61,8 +76,16 @@ class ConfigureActivity : ComponentActivity() {
         when (val result = ConfigIntentParser.parse(request)) {
             is ConfigParseResult.Invalid -> {
                 Log.w(TAG, "Rejected configure intent: ${result.reason}")
-                toast("Hermes config rejected: ${result.reason}")
-                finish()
+                if (fromCompanion && sourceNodeId != null) {
+                    lifecycleScope.launch {
+                        sendAck(sourceNodeId, WatchSyncContract.ConfigAckPayload(accepted = false, reason = result.reason))
+                        toast("Hermes config rejected: ${result.reason}")
+                        finish()
+                    }
+                } else {
+                    toast("Hermes config rejected: ${result.reason}")
+                    finish()
+                }
             }
             is ConfigParseResult.Valid -> lifecycleScope.launch {
                 val settings = appContainer.settings.current()
@@ -71,16 +94,22 @@ class ConfigureActivity : ComponentActivity() {
                     ticketEndpoint = settings.ticketEndpoint,
                     token = if (result.config.token != null) appContainer.tokens.read() else null,
                 )
-                if (ConfigIntentParser.requiresConfirmation(result.source, caller, existing, result.config)) {
-                    showConfirmation(result.config)
+                val needsConfirmation = fromCompanion ||
+                    ConfigIntentParser.requiresConfirmation(result.source, caller, existing, result.config)
+                if (needsConfirmation) {
+                    showConfirmation(result.config, fromCompanion = fromCompanion, sourceNodeId = sourceNodeId)
                 } else {
-                    save(result.config)
+                    save(result.config, fromCompanion = false, sourceNodeId = null)
                 }
             }
         }
     }
 
-    private fun showConfirmation(config: ParsedConfig) {
+    private fun showConfirmation(
+        config: ParsedConfig,
+        fromCompanion: Boolean,
+        sourceNodeId: String?,
+    ) {
         setContent {
             HermesTheme {
                 AppScaffold {
@@ -88,33 +117,74 @@ class ConfigureActivity : ComponentActivity() {
                         origin = config.origin,
                         ticketEndpoint = config.ticketEndpoint,
                         hasToken = config.token != null,
-                        onConfirm = { lifecycleScope.launch { save(config) } },
-                        onCancel = { finish() },
+                        onConfirm = {
+                            lifecycleScope.launch {
+                                save(config, fromCompanion = fromCompanion, sourceNodeId = sourceNodeId)
+                            }
+                        },
+                        onCancel = {
+                            if (fromCompanion && sourceNodeId != null) {
+                                lifecycleScope.launch {
+                                    sendAck(
+                                        sourceNodeId,
+                                        WatchSyncContract.ConfigAckPayload(accepted = false, reason = "Cancelled on watch"),
+                                    )
+                                    finish()
+                                }
+                            } else {
+                                finish()
+                            }
+                        },
                     )
                 }
             }
         }
     }
 
-    private suspend fun save(config: ParsedConfig) {
+    private suspend fun save(
+        config: ParsedConfig,
+        fromCompanion: Boolean,
+        sourceNodeId: String?,
+    ) {
         val container = appContainer
+        var wasDemoMode = false
         container.settings.update {
+            wasDemoMode = it.demoMode
             it.copy(
                 gatewayUrl = config.url,
                 ticketEndpoint = ConfigIntentParser.mergedTicketEndpoint(it.gatewayUrl, it.ticketEndpoint, config),
                 modelOverride = config.model ?: it.modelOverride,
+                demoMode = if (fromCompanion) false else it.demoMode,
             )
         }
         if (config.token != null) container.tokens.write(config.token)
         Log.i(TAG, "Gateway configured for host ${config.host}")
-        toast("Hermes configured: ${config.host}")
+        if (fromCompanion && sourceNodeId != null) {
+            sendAck(sourceNodeId, WatchSyncContract.ConfigAckPayload(accepted = true, host = config.host))
+        }
+        val notice = when {
+            fromCompanion && wasDemoMode -> "Hermes linked: ${config.host}. Restart app to leave demo mode"
+            fromCompanion -> "Hermes linked: ${config.host}"
+            else -> "Hermes configured: ${config.host}"
+        }
+        toast(notice)
         container.appScope.launch { container.connection.reconnect() }
         finish()
     }
 
+    private suspend fun sendAck(nodeId: String, ack: WatchSyncContract.ConfigAckPayload) {
+        runCatching {
+            Wearable.getMessageClient(this)
+                .sendMessage(nodeId, WatchSyncContract.CONFIG_ACK_PATH, WatchSyncContract.encodeAck(ack))
+                .await()
+        }
+    }
+
     private fun toast(text: String) = Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
 
-    private companion object {
-        const val TAG = "HermesConfigure"
+    companion object {
+        const val EXTRA_FROM_COMPANION = "com.hermes.watch.extra.FROM_COMPANION"
+        const val EXTRA_SOURCE_NODE_ID = "com.hermes.watch.extra.SOURCE_NODE_ID"
+        private const val TAG = "HermesConfigure"
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import com.hermes.watch.ui.common.roundSafeItem
 
 object SettingsTags {
     const val HEADER = "settings_header"
+    const val LINK_PHONE = "settings_link_phone"
     const val URL = "settings_url"
     const val TOKEN = "settings_token"
     const val TICKET = "settings_ticket"
@@ -46,6 +48,7 @@ object SettingsTags {
 }
 
 data class SettingsActions(
+    val onLinkPhone: () -> Unit = {},
     val onEditUrl: () -> Unit = {},
     val onEditToken: () -> Unit = {},
     val onEditTicket: () -> Unit = {},
@@ -82,6 +85,17 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                     modifier = Modifier.roundSafeItem(this, spec),
                 )
             }
+        }
+        item(key = "link_phone", contentType = "action_button") {
+            Button(
+                onClick = actions.onLinkPhone,
+                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(SettingsTags.LINK_PHONE),
+                transformation = rememberSurfaceTransformation(spec),
+                contentPadding = buttonPadding,
+                icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                secondaryLabel = { Text("Sync from companion app", maxLines = 1) },
+                label = { Text("Link from phone", maxLines = 1) },
+            )
         }
         item(key = "url", contentType = "setting_button") {
             SettingButton(spec, "Gateway URL", s.gatewayUrl.ifBlank { "Not set" }, SettingsTags.URL, buttonPadding, actions.onEditUrl)

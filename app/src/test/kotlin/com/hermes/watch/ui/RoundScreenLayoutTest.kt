@@ -35,6 +35,8 @@ import com.hermes.watch.ui.conversation.ConversationUiState
 import com.hermes.watch.ui.home.HomeScreen
 import com.hermes.watch.ui.home.HomeTags
 import com.hermes.watch.ui.home.HomeUiState
+import com.hermes.watch.ui.pairing.PhoneLinkScreen
+import com.hermes.watch.ui.pairing.PhoneLinkTags
 import com.hermes.watch.ui.settings.SettingsActions
 import com.hermes.watch.ui.settings.SettingsScreen
 import com.hermes.watch.ui.settings.SettingsTags
@@ -282,10 +284,23 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
             )
         }
         checkText("Settings")
-        checkTag(SettingsTags.URL)
-        checkText("Gateway URL")
-        rule.onNodeWithTag(SettingsTags.TOKEN).assertExists()
+        checkTag(SettingsTags.LINK_PHONE)
+        checkText("Link from phone")
         screenshot("settings")
+    }
+
+    @Test
+    fun phoneLink_staysInsideCircle() {
+        setScreen {
+            PhoneLinkScreen(
+                openedOnPhone = null,
+                onOpenPhoneApp = {},
+                onBack = {},
+            )
+        }
+        checkText("Link phone")
+        assertTextInsideCircleWhileScrolling("phone-link", listOf("Open Hermes", "Open phone app", "Back"))
+        screenshot("phone-link")
     }
 
     @Test
@@ -377,7 +392,7 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
                 actions = SettingsActions(),
             )
         }
-        assertTextInsideCircleWhileScrolling("settings", listOf("Speed", "Demo mode", "Test connection"))
+        assertTextInsideCircleWhileScrolling("settings", listOf("Gateway URL", "Speed", "Demo mode", "Test connection"))
         screenshot("settings-scrolled-end")
     }
 
