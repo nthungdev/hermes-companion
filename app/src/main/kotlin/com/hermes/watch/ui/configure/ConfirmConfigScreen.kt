@@ -16,10 +16,10 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.rememberSurfaceTransformation
 
 /**
  * Asks before an external link or app changes the gateway. Shows the full origin (so an https to
@@ -35,8 +35,10 @@ fun ConfirmConfigScreen(
     onCancel: () -> Unit,
 ) {
     ScreenList { spec ->
-        item { ListHeader(transformation = SurfaceTransformation(spec)) { Text("Use this gateway?") } }
-        item {
+        item(key = "header", contentType = "header") {
+            ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Use this gateway?") }
+        }
+        item(key = "origin", contentType = "origin") {
             Text(
                 origin,
                 fontWeight = FontWeight.Bold,
@@ -46,7 +48,7 @@ fun ConfirmConfigScreen(
             )
         }
         if (origin.startsWith("http://")) {
-            item {
+            item(key = "http_warning", contentType = "warning") {
                 Text(
                     "Unencrypted http",
                     color = MaterialTheme.colorScheme.error,
@@ -56,7 +58,7 @@ fun ConfirmConfigScreen(
                 )
             }
         }
-        item {
+        item(key = "ticket", contentType = "body") {
             Text(
                 "Ticket: " + (ticketEndpoint?.let { ticketLabel(origin, it) } ?: "none (header auth)"),
                 style = MaterialTheme.typography.bodySmall,
@@ -64,7 +66,7 @@ fun ConfirmConfigScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("configure_ticket"),
             )
         }
-        item {
+        item(key = "token_note", contentType = "body") {
             Text(
                 if (hasToken) "Includes a new token" else "Keeps the current token",
                 style = MaterialTheme.typography.bodySmall,
@@ -72,20 +74,20 @@ fun ConfirmConfigScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        item {
+        item(key = "save", contentType = "button") {
             Button(
                 onClick = onConfirm,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag("configure_save"),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Check, contentDescription = null) },
                 label = { Text("Save") },
             )
         }
-        item {
+        item(key = "cancel", contentType = "tonal_button") {
             FilledTonalButton(
                 onClick = onCancel,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Close, contentDescription = null) },
                 label = { Text("Cancel") },
             )

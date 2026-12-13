@@ -26,13 +26,13 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.R
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.rememberSurfaceTransformation
 
 object ApprovalTags {
     const val TOOL = "approval_tool"
@@ -67,7 +67,7 @@ fun ApprovalScreen(
     // Every answer names the request this card rendered, so a replaced card never receives it.
     val requestId = request.requestId
     ScreenList { spec ->
-        item {
+        item(key = "tool", contentType = "heading") {
             Text(
                 request.toolName,
                 style = MaterialTheme.typography.titleMedium,
@@ -81,7 +81,7 @@ fun ApprovalScreen(
                     .testTag(ApprovalTags.TOOL),
             )
         }
-        item {
+        item(key = "summary", contentType = "summary") {
             Text(
                 request.summary,
                 style = MaterialTheme.typography.bodyMedium,
@@ -91,13 +91,13 @@ fun ApprovalScreen(
             )
         }
         if (expired) {
-            item {
+            item(key = "expired_badge", contentType = "badge_card") {
                 Card(
                     onClick = {},
                     enabled = false,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.EXPIRED_BADGE),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                 ) {
                     Text(
                         "Approval expired",
@@ -108,23 +108,23 @@ fun ApprovalScreen(
                     )
                 }
             }
-            item {
+            item(key = "dismiss_expired", contentType = "button") {
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DISMISS),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Done, contentDescription = null) },
                     label = { Text("Dismiss") },
                 )
             }
         } else if (!request.actionable) {
-            item {
+            item(key = "read_only_badge", contentType = "badge_card") {
                 Card(
                     onClick = {},
                     enabled = false,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.READ_ONLY_BADGE),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                 ) {
                     Text(
                         "Approvals unavailable in HTTP mode",
@@ -135,35 +135,35 @@ fun ApprovalScreen(
                     )
                 }
             }
-            item {
+            item(key = "dismiss_readonly", contentType = "button") {
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DISMISS),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Done, contentDescription = null) },
                     label = { Text("Dismiss") },
                 )
             }
         } else {
-            item {
+            item(key = "allow_once", contentType = "button") {
                 Button(
                     onClick = { onDecision(requestId, ApprovalDecision.ALLOW_ONCE) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ALLOW_ONCE),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Check, contentDescription = null) },
                     label = { Text("Allow once") },
                 )
             }
-            item {
+            item(key = "always_allow", contentType = "tonal_button") {
                 FilledTonalButton(
                     onClick = { onDecision(requestId, ApprovalDecision.ALWAYS_ALLOW_SESSION) },
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ALWAYS),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Done, contentDescription = null) },
                     label = { Text("Always allow") },
                 )
             }
-            item {
+            item(key = "decline", contentType = "button") {
                 Button(
                     onClick = { onDecision(requestId, ApprovalDecision.DECLINE) },
                     colors = ButtonDefaults.buttonColors(
@@ -172,17 +172,17 @@ fun ApprovalScreen(
                         iconColor = MaterialTheme.colorScheme.onErrorContainer,
                     ),
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DECLINE),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                     icon = { Icon(Icons.Filled.Close, contentDescription = null) },
                     label = { Text("Decline") },
                 )
             }
-            item {
+            item(key = "voice", contentType = "outlined_button") {
                 OutlinedButton(
                     onClick = { onAnswerByVoice(requestId) },
                     enabled = !listeningForAnswer,
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.VOICE),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                     icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
                     secondaryLabel = { Text("Yes, always, or no", maxLines = 1) },
                     label = { Text(if (listeningForAnswer) "Listening…" else "Answer by voice", maxLines = 1) },
@@ -190,7 +190,7 @@ fun ApprovalScreen(
             }
         }
         statusLine?.let { line ->
-            item {
+            item(key = "status_line", contentType = "status_line") {
                 Text(
                     line,
                     style = MaterialTheme.typography.bodySmall,
@@ -199,11 +199,11 @@ fun ApprovalScreen(
                 )
             }
         }
-        item {
+        item(key = "details_toggle", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onToggleDetails,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.DETAILS),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Info, contentDescription = null) },
                 label = { Text(if (detailsExpanded) "Hide details" else "Show details") },
             )
@@ -211,12 +211,12 @@ fun ApprovalScreen(
         if (detailsExpanded) {
             // One card per JSON line group would break the code layout, so the arguments sit in one
             // card; the crown scrolls the list through it.
-            item {
+            item(key = "arguments", contentType = "arguments_card") {
                 Card(
                     onClick = {},
                     enabled = false,
                     modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ApprovalTags.ARGUMENTS),
-                    transformation = SurfaceTransformation(spec),
+                    transformation = rememberSurfaceTransformation(spec),
                 ) {
                     Text(
                         request.argumentsJson,

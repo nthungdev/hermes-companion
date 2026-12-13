@@ -26,12 +26,12 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.R
 import com.hermes.watch.ui.common.ConnectionBadge
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.rememberSurfaceTransformation
 
 object HomeTags {
     const val STATUS = "home_status"
@@ -52,42 +52,42 @@ fun HomeScreen(
     onStatusClick: () -> Unit,
 ) {
     ScreenList { spec ->
-        item {
+        item(key = "status", contentType = "status") {
             StatusChip(state.badge, onStatusClick)
         }
-        item {
+        item(key = "new_session", contentType = "button") {
             Button(
                 onClick = onNewSession,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(HomeTags.NEW_SESSION),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
                 secondaryLabel = { Text("Tap and speak", maxLines = 1) },
                 label = { Text("New session", maxLines = 1) },
             )
         }
-        item {
+        item(key = "recent", contentType = "tonal_button") {
             FilledTonalButton(
                 onClick = onRecentSessions,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(HomeTags.RECENT),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                 label = { Text("Recent sessions", maxLines = 1) },
             )
         }
-        item {
+        item(key = "prompts", contentType = "tonal_button") {
             FilledTonalButton(
                 onClick = onQuickPrompts,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(HomeTags.PROMPTS),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                 label = { Text("Quick prompts", maxLines = 1) },
             )
         }
-        item {
+        item(key = "settings", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onSettings,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(HomeTags.SETTINGS),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                 label = { Text("Settings", maxLines = 1) },
             )

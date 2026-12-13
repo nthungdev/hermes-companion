@@ -17,10 +17,10 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.rememberSurfaceTransformation
 
 /** Canned prompts plus free text entry (dictation, keyboard or handwriting through RemoteInput). */
 @Composable
@@ -31,29 +31,35 @@ fun QuickPromptsScreen(
     onEdit: () -> Unit,
 ) {
     ScreenList { spec ->
-        item { ListHeader(transformation = SurfaceTransformation(spec)) { Text("Quick prompts") } }
-        item {
+        item(key = "header", contentType = "header") {
+            ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Quick prompts") }
+        }
+        item(key = "type_or_dictate", contentType = "button") {
             Button(
                 onClick = onTypeOrDictate,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Create, contentDescription = null) },
                 label = { Text("Type or dictate") },
             )
         }
-        itemsIndexed(prompts) { _, prompt ->
+        itemsIndexed(
+            items = prompts,
+            key = { index, prompt -> "$index:$prompt" },
+            contentType = { _, _ -> "prompt" },
+        ) { _, prompt ->
             FilledTonalButton(
                 onClick = { onSend(prompt) },
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 label = { Text(prompt, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             )
         }
-        item {
+        item(key = "edit_prompts", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onEdit,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                 label = { Text("Edit prompts") },
             )
@@ -71,8 +77,10 @@ fun EditPromptsScreen(
     onReset: () -> Unit,
 ) {
     ScreenList { spec ->
-        item { ListHeader(transformation = SurfaceTransformation(spec)) { Text("Edit prompts") } }
-        item {
+        item(key = "header", contentType = "header") {
+            ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Edit prompts") }
+        }
+        item(key = "hint", contentType = "hint") {
             Text(
                 "Tap to edit, hold to delete",
                 style = MaterialTheme.typography.bodySmall,
@@ -80,30 +88,34 @@ fun EditPromptsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        itemsIndexed(prompts) { index, prompt ->
+        itemsIndexed(
+            items = prompts,
+            key = { index, prompt -> "$index:$prompt" },
+            contentType = { _, _ -> "prompt" },
+        ) { index, prompt ->
             FilledTonalButton(
                 onClick = { onEditPrompt(index) },
                 onLongClick = { onDeletePrompt(index) },
                 onLongClickLabel = "Delete",
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 label = { Text(prompt, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             )
         }
-        item {
+        item(key = "add_prompt", contentType = "button") {
             Button(
                 onClick = onAdd,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 label = { Text("Add prompt") },
             )
         }
-        item {
+        item(key = "reset_defaults", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onReset,
                 modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
                 label = { Text("Reset defaults") },
             )
