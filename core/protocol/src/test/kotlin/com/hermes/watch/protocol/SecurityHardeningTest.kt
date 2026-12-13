@@ -54,7 +54,9 @@ class SecurityHardeningTest {
             gateway.reply(ws, frame, """{"turn_id":"t1"}""")
             gateway.approvalRequest(ws, rpcId = "1", requestId = "ap-A")
         }
-        gateway.rpcHandlers["session.resume"] = { ws, frame -> gateway.reply(ws, frame, """{"events":[]}""") }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[]}""")
+        }
         client.connect(config()).getOrThrow()
         val first = gateway.awaitSocket()
         client.submitPrompt("s1", "go")
@@ -74,7 +76,7 @@ class SecurityHardeningTest {
 
         client.respondToApproval("ap-B", ApprovalDecision.DECLINE)
         val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "1" && "result" in it }
-        assertEquals("decline", reply["result"]!!.jsonObject["decision"]!!.jsonPrimitive.content)
+        assertEquals("deny", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
         // Exactly one answer for rpc id 1 was ever sent, and it is the one for ap-B.
         assertEquals(1, resultFrames().count { it["id"]?.jsonPrimitive?.contentOrNull == "1" })
     }
@@ -93,7 +95,7 @@ class SecurityHardeningTest {
         assertEquals(-32600, error["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
         client.respondToApproval("ap-1", ApprovalDecision.ALLOW_ONCE)
         val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "5" }
-        assertEquals("allow_once", reply["result"]!!.jsonObject["decision"]!!.jsonPrimitive.content)
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
     }
 
     @Test

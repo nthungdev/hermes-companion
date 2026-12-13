@@ -114,6 +114,16 @@ class DefaultHermesGatewayClient(
             if (bound != null && transport === bound) dispatchEvent(event)
         }
 
+        override fun onReplayCursorReset(sessionId: String?) {
+            synchronized(eventLock) {
+                if (bound == null || transport !== bound) return
+                val turn = _activeTurn.value ?: return
+                if (sessionId == null || sessionId == turn.sessionId) {
+                    _activeTurn.value = turn.copy(lastSeq = null)
+                }
+            }
+        }
+
         override fun onStateChanged(state: ConnectionState) {
             if (bound != null && transport === bound) _state.value = state
         }

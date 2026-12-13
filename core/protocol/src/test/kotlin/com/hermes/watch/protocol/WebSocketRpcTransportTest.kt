@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -61,7 +62,8 @@ class WebSocketRpcTransportTest {
         val caps = gateway.log[0]["params"]!!.jsonObject
         assertTrue(caps["server_requests"]!!.jsonPrimitive.boolean)
         assertEquals("hermes-watch", caps["client"]!!.jsonObject["name"]!!.jsonPrimitive.content)
-        assertEquals("wear-os", caps["client"]!!.jsonObject["platform"]!!.jsonPrimitive.content)
+        assertEquals("wear-os", caps["client"]!!.jsonObject["kind"]!!.jsonPrimitive.content)
+        assertEquals("0.1.0", caps["client"]!!.jsonObject["version"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -108,7 +110,14 @@ class WebSocketRpcTransportTest {
 
     @Test
     fun serverWithoutServerRequestsDisablesApprovals() = runBlocking {
-        gateway.serverRequests = false
+        gateway.serverRequests = emptyList()
+        val connected = client.connect(config()).getOrThrow()
+        assertEquals(false, connected.approvalsSupported)
+    }
+
+    @Test
+    fun serverRequestsWithoutApprovalDisablesApprovals() = runBlocking {
+        gateway.serverRequests = listOf("clarify")
         val connected = client.connect(config()).getOrThrow()
         assertEquals(false, connected.approvalsSupported)
     }
@@ -147,17 +156,17 @@ class WebSocketRpcTransportTest {
             gateway.turnEvent(ws, 2, "assistant.delta", """{"delta":"Hello"}""")
             gateway.turnEvent(ws, 3, "assistant.delta", """{"delta":" "}""")
         }
-        var resumeParams: kotlinx.serialization.json.JsonObject? = null
-        gateway.rpcHandlers["session.resume"] = { ws, frame ->
-            resumeParams = frame["params"]!!.jsonObject
-            // Replays seq 2 and 3 again, then continues.
+        var sinceParams: kotlinx.serialization.json.JsonObject? = null
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            sinceParams = frame["params"]!!.jsonObject
+            // Replays seq 2 and 3 again (using upstream `payload` field), then continues.
             gateway.reply(
                 ws, frame,
-                """{"turn_id":"t1","events":[
-                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","data":{"delta":"Hello"}},
-                  {"session_id":"s1","turn_id":"t1","seq":3,"type":"assistant.delta","data":{"delta":" "}},
-                  {"session_id":"s1","turn_id":"t1","seq":4,"type":"assistant.delta","data":{"delta":"world"}}
-                ]}""",
+                """{"events":[
+                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":"Hello"}},
+                  {"session_id":"s1","turn_id":"t1","seq":3,"type":"assistant.delta","payload":{"delta":" "}},
+                  {"session_id":"s1","turn_id":"t1","seq":4,"type":"assistant.delta","payload":{"delta":"world"}}
+                ],"latest_seq":9,"truncated":false,"count":3,"epoch":"ep-1","open_requests":[]}""",
             )
             gateway.turnEvent(ws, 3, "assistant.delta", """{"delta":" "}""")
             gateway.turnEvent(ws, 5, "done")
@@ -176,7 +185,7 @@ class WebSocketRpcTransportTest {
 
         client.submitPrompt("s1", "hi")
         client.activeTurn.awaitFirst { it?.text == "Hello " }
-        // Server-initiated close after a few deltas: the client must reconnect and resume.
+        // Server-initiated close after a few deltas: the client must reconnect and replay via session.events.since.
         firstSocket.close(1001, "going away")
 
         val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
@@ -186,11 +195,110 @@ class WebSocketRpcTransportTest {
 
         assertEquals("Hello world", done.text)
         assertEquals(listOf("Hello", " ", "world"), deltas.toList())
-        assertEquals("s1", resumeParams!!["session_id"]!!.jsonPrimitive.content)
-        assertEquals(3L, resumeParams!!["after_seq"]!!.jsonPrimitive.long)
+        assertEquals("s1", sinceParams!!["session_id"]!!.jsonPrimitive.content)
+        assertEquals(3L, sinceParams!!["last_seen"]!!.jsonPrimitive.long)
+        assertEquals("ep-1", sinceParams!!["replay_epoch"]!!.jsonPrimitive.content)
         assertTrue(states.any { it is ConnectionState.Reconnecting })
         assertTrue(client.connectionState.value is ConnectionState.Connected)
         assertEquals(2, gateway.upgradeRequests.size)
+    }
+
+    @Test
+    fun reconnectDropsTheOldCursorWhenGatewayReadyChangesEpoch() = reconnectWithNewEpoch(changedOnReady = true)
+
+    @Test
+    fun reconnectAcceptsLowerLiveSequencesWhenReplayResultChangesEpoch() = reconnectWithNewEpoch(changedOnReady = false)
+
+    private fun reconnectWithNewEpoch(changedOnReady: Boolean) = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 97, "assistant.delta", """{"delta":"Hello"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"epoch":"ep-2"}""")
+            gateway.turnEvent(ws, 1, "assistant.delta", """{"delta":" world"}""")
+            gateway.turnEvent(ws, 2, "done")
+        }
+        client.connect(config()).getOrThrow()
+        val first = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hello" }
+
+        if (changedOnReady) gateway.replayEpoch = "ep-2"
+        first.close(1001, "going away")
+
+        val params = gateway.awaitMethod("session.events.since")["params"]!!.jsonObject
+        assertEquals(if (changedOnReady) "ep-2" else "ep-1", params["replay_epoch"]!!.jsonPrimitive.content)
+        assertEquals(if (changedOnReady) null else 97L, params["last_seen"]?.jsonPrimitive?.contentOrNull?.toLong())
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hello world", done.text)
+        assertEquals(2L, done.lastSeq)
+    }
+
+    @Test
+    fun truncatedReplayFailsThePartialTurnWithoutDroppingLiveEvents() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 4, "assistant.delta", """{"delta":"partial"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws, frame,
+                """{"events":[{"session_id":"s1","turn_id":"t1","seq":8,"type":"assistant.delta","payload":{"delta":" tail"}}],
+                   "latest_seq":12,"truncated":true,"epoch":"ep-1"}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val first = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "partial" }
+        val failureEvent = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000) { client.events.filterIsInstance<TurnEvent.TurnFailed>().first() }
+        }
+
+        first.close(1001, "going away")
+
+        val failed = client.activeTurn.awaitFirst { it?.phase == TurnPhase.FAILED }!!
+        assertEquals("t1", failureEvent.await().turnId)
+        assertTrue(failed.error!!.contains("truncated"))
+        assertEquals("partial", failed.text)
+        client.connectionState.awaitFirst { it is ConnectionState.Connected }
+        val second = gateway.awaitSocket()
+        gateway.turnEvent(second, 10, "done", """{"text":"new turn"}""", turn = "t2")
+        val done = client.activeTurn.awaitFirst { it?.turnId == "t2" && it.phase == TurnPhase.COMPLETED }!!
+        assertEquals(10L, done.lastSeq)
+    }
+
+    @Test
+    fun reconnectReDeliversApprovalWithTheSameRequestIdOnTheNewSocket() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-old\"", "ap-reopen")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws, frame,
+                """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
+                  {"id":"srv-99","method":"approval","params":{"request_id":"ap-reopen","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls -la","description":"List files"}}
+                ]}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val firstSocket = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }
+
+        firstSocket.close(1001, "going away")
+
+        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.summary == "ls -la" }!!
+        assertEquals("ap-reopen", waiting.pendingApproval!!.requestId)
+        assertEquals("terminal", waiting.pendingApproval.toolName)
+        client.respondToApproval("ap-reopen", ApprovalDecision.ALLOW_ONCE)
+
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-99" }
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+        assertTrue(gateway.log.none { it["id"]?.jsonPrimitive?.contentOrNull == "srv-old" })
     }
 
     @Test
@@ -199,7 +307,7 @@ class WebSocketRpcTransportTest {
             gateway.reply(ws, frame, """{"turn_id":"t1"}""")
             gateway.turnEvent(ws, 1, "assistant.delta", """{"delta":"Hi"}""")
         }
-        gateway.rpcHandlers["session.resume"] = { ws, frame ->
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":-32004,"message":"unknown session"}}""")
         }
         client.connect(config()).getOrThrow()
@@ -218,39 +326,63 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
-    fun approvalDeliveredDuringAFailedHandshakeIsExpired() = runBlocking {
-        gateway.sendReady = false
-        gateway.beforeReady = { ws -> gateway.approvalRequest(ws, "\"r1\"", "early") }
-        val resolved = async(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(10_000) {
-                client.events.filterIsInstance<TurnEvent.ApprovalResolved>().first { it.requestId == "early" }
-            }
+    fun reconnectRejectsApprovalsWhenTheNewSocketDoesNotAdvertiseThem() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
         }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws, frame,
+                """{"events":[],"open_requests":[
+                  {"id":"replayed","method":"approval","params":{"request_id":"ap-replayed","session_id":"s1","turn_id":"t1"}}
+                ]}""",
+            )
+            gateway.approvalRequest(ws, "\"live\"", "ap-live")
+        }
+        client.connect(config()).getOrThrow()
+        val first = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.THINKING }
 
-        client.connect(config())
+        gateway.serverRequests = listOf("clarify")
+        first.close(1001, "going away")
 
-        assertNull(resolved.await().decision)
-        gateway.sendReady = true
-        gateway.beforeReady = null
+        for (id in listOf("replayed", "live")) {
+            val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == id }
+            assertEquals(-32601, reply["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        }
+        assertNull(client.activeTurn.value!!.pendingApproval)
     }
 
     @Test
-    fun approvalAllowOnceRoundTrip() = approvalRoundTrip(ApprovalDecision.ALLOW_ONCE)
+    fun approvalBeforeCapabilityNegotiationIsRejected() = runBlocking {
+        gateway.sendReady = false
+        gateway.beforeReady = { ws -> gateway.approvalRequest(ws, "\"r1\"", "early") }
+        val connected = async(Dispatchers.Default) { client.connect(config()) }
+
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "r1" }
+        assertEquals(-32601, reply["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        assertTrue(connected.await().isFailure)
+    }
 
     @Test
-    fun approvalAlwaysAllowRoundTrip() = approvalRoundTrip(ApprovalDecision.ALWAYS_ALLOW_SESSION)
+    fun approvalAllowOnceRoundTrip() = approvalRoundTrip(ApprovalDecision.ALLOW_ONCE, "once")
 
     @Test
-    fun approvalDeclineRoundTrip() = approvalRoundTrip(ApprovalDecision.DECLINE)
+    fun approvalAlwaysAllowRoundTrip() = approvalRoundTrip(ApprovalDecision.ALWAYS_ALLOW_SESSION, "session")
 
-    private fun approvalRoundTrip(decision: ApprovalDecision) = runBlocking {
+    @Test
+    fun approvalDeclineRoundTrip() = approvalRoundTrip(ApprovalDecision.DECLINE, "deny")
+
+    private fun approvalRoundTrip(decision: ApprovalDecision, expectedChoice: String) = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
             gateway.reply(ws, frame, """{"turn_id":"t1"}""")
             gateway.turnEvent(ws, 1, "run.started")
             ws.send(
-                """{"jsonrpc":"2.0","id":"srv-7","method":"approval.request","params":{"request_id":"ap-1",
-                  "session_id":"s1","turn_id":"t1","tool":"terminal","summary":"rm -rf build",
-                  "arguments":{"command":"rm -rf build"}}}""",
+                """{"jsonrpc":"2.0","id":"srv-7","method":"approval","params":{"request_id":"ap-1",
+                  "session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"rm -rf build",
+                  "description":"Clean build directory"}}""",
             )
         }
         client.connect(config()).getOrThrow()
@@ -271,10 +403,30 @@ class WebSocketRpcTransportTest {
         client.respondToApproval("ap-1", decision)
 
         val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-7" && "result" in it }
-        assertEquals(decision.wireValue, reply["result"]!!.jsonObject["decision"]!!.jsonPrimitive.content)
+        assertEquals(expectedChoice, reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
         val cleared = client.activeTurn.value!!
         assertNull(cleared.pendingApproval)
         assertEquals(TurnPhase.THINKING, cleared.phase)
+    }
+
+    @Test
+    fun approvalCancelledNotificationClearsPendingApproval() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-11\"", "ap-cancel")
+        }
+        client.connect(config()).getOrThrow()
+        val socket = gateway.awaitSocket()
+        client.submitPrompt("s1", "clean")
+        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-cancel" }
+
+        socket.send(
+            """{"jsonrpc":"2.0","method":"approval.cancelled","params":{"session_id":"s1","stored_session_id":"s1","reason":"interrupt","cancelled_count":1,"request_ids":["ap-cancel"]}}""",
+        )
+
+        val cleared = client.activeTurn.awaitFirst { it?.pendingApproval == null && it?.phase == TurnPhase.THINKING }!!
+        assertNull(cleared.pendingApproval)
     }
 
     @Test

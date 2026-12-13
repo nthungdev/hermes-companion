@@ -82,7 +82,7 @@ object JsonRpcCodec {
         json.encodeToString(RpcResponse.serializer(), RpcResponse(id = id, error = RpcError(code, message)))
 }
 
-/** Method names of the assumed `hermes-gateway-v1` schema. Kept in one place so they are easy to correct. */
+/** Method names of the `hermes-gateway-v1` schema, aligned with upstream Hermes OpenRPC where applicable. */
 object RpcMethods {
     const val SUBPROTOCOL = "hermes-gateway-v1"
     const val GATEWAY_READY = "gateway.ready"
@@ -91,8 +91,11 @@ object RpcMethods {
     const val SESSION_LIST = "session.list"
     const val SESSION_CREATE = "session.create"
     const val SESSION_RESUME = "session.resume"
+    const val SESSION_EVENTS_SINCE = "session.events.since"
     const val PROMPT_SUBMIT = "prompt.submit"
     const val TURN_CANCEL = "turn.cancel"
     const val TURN_EVENT = "turn.event"
+    const val APPROVAL = "approval"
     const val APPROVAL_REQUEST = "approval.request"
+    const val APPROVAL_CANCELLED = "approval.cancelled"
 }

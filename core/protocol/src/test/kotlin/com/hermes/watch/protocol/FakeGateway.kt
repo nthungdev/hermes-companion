@@ -1,6 +1,7 @@
 package com.hermes.watch.protocol
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -27,11 +28,12 @@ class FakeGateway {
 
     /** When set, `/api/ws` answers with this HTTP status instead of upgrading. */
     @Volatile var upgradeStatus: Int? = null
-    @Volatile var serverRequests = true
+    @Volatile var serverRequests: List<String> = listOf("approval")
 
     /** Runs on each new socket before `gateway.ready`; with [sendReady] false the handshake never completes. */
     @Volatile var beforeReady: ((WebSocket) -> Unit)? = null
     @Volatile var sendReady = true
+    @Volatile var replayEpoch = "ep-1"
 
     /** Handlers for client requests by method, after the handshake methods. */
     val rpcHandlers = mutableMapOf<String, (WebSocket, JsonObject) -> Unit>()
@@ -83,7 +85,7 @@ class FakeGateway {
             sockets += webSocket
             openSockets += webSocket
             beforeReady?.invoke(webSocket)
-            if (sendReady) webSocket.send("""{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"hermes-gateway-v1","server_version":"0.21.5"}}""")
+            if (sendReady) webSocket.send("""{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"hermes-gateway-v1","server_version":"0.21.5","replay_epoch":"$replayEpoch"}}""")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -92,7 +94,11 @@ class FakeGateway {
             frames += frame
             val method = (frame["method"] as? JsonPrimitive)?.contentOrNull ?: return
             when (method) {
-                "client.capabilities" -> reply(webSocket, frame, """{"server_requests":$serverRequests}""")
+                "client.capabilities" -> reply(
+                    webSocket,
+                    frame,
+                    """{"server_requests":${JsonArray(serverRequests.map(::JsonPrimitive))}}""",
+                )
                 "runtime.describe" -> reply(
                     webSocket, frame,
                     """{"version":"0.21.5","models":["hermes-agent","gpt-x"],"default_model":"hermes-agent"}""",
@@ -114,8 +120,8 @@ class FakeGateway {
 
     fun approvalRequest(ws: WebSocket, rpcId: String, requestId: String, turn: String = "t1") {
         ws.send(
-            """{"jsonrpc":"2.0","id":$rpcId,"method":"approval.request","params":{"request_id":"$requestId",""" +
-                """"session_id":"s1","turn_id":"$turn","tool":"terminal","summary":"rm $requestId","arguments":{}}}""",
+            """{"jsonrpc":"2.0","id":$rpcId,"method":"approval","params":{"request_id":"$requestId",""" +
+                """"session_id":"s1","turn_id":"$turn","tool_name":"terminal","command":"rm $requestId","description":"Remove $requestId"}}""",
         )
     }
 
