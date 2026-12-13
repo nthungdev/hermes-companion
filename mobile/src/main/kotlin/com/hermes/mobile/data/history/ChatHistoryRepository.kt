@@ -76,8 +76,11 @@ internal class RoomChatHistoryRepository(
         }
     }
 
-    override suspend fun activeChat(profileId: String): CachedChat? =
-        dao.activeChat(profileId)?.let { CachedChat(it.summary(), it.decodeHistory()) }
+    override suspend fun activeChat(profileId: String): CachedChat? = database.withTransaction {
+        val id = dao.activeChatId(profileId) ?: return@withTransaction null
+        val row = dao.session(profileId, id)
+        CachedChat(row?.summary() ?: SessionSummary(id, null, null, null), row?.decodeHistory())
+    }
 
     override suspend fun openChat(profileId: String, session: SessionSummary): CachedChat? =
         database.withTransaction {

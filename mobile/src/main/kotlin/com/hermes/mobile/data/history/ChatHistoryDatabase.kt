@@ -43,11 +43,8 @@ internal interface ChatHistoryDao {
     @Query("SELECT * FROM cached_session WHERE profileId = :profileId AND sessionId = :sessionId")
     suspend fun session(profileId: String, sessionId: String): CachedSessionEntity?
 
-    @Query("""
-        SELECT cached_session.* FROM cached_session INNER JOIN active_chat USING (profileId, sessionId)
-        WHERE cached_session.profileId = :profileId
-    """)
-    suspend fun activeChat(profileId: String): CachedSessionEntity?
+    @Query("SELECT sessionId FROM active_chat WHERE profileId = :profileId")
+    suspend fun activeChatId(profileId: String): String?
 
     @Upsert
     suspend fun putSessions(sessions: List<CachedSessionEntity>)

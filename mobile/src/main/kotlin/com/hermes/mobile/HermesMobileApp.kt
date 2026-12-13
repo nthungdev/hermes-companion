@@ -2,6 +2,8 @@ package com.hermes.mobile
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
@@ -17,7 +19,9 @@ import com.hermes.mobile.data.history.ChatHistoryRepository
 import com.hermes.mobile.data.history.RoomChatHistoryRepository
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
+import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.DefaultHermesGatewayClient
+import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.transport.ClientIdentity
 import kotlinx.coroutines.CoroutineScope
@@ -68,7 +72,26 @@ class MobileContainer(context: Context) {
             newRealClient = ::newGatewayClient,
             demoClient = demoClient,
             scope = appScope,
-        )
+        ).also(::reconnectWhenNetworkReturns)
+    }
+
+    private fun reconnectWhenNetworkReturns(gateway: MobileGateway) {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
+        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            // This container and registration live for the lifetime of the app process.
+            override fun onAvailable(network: Network) {
+                appScope.launch {
+                    if (gateway.isDemoMode.value) return@launch
+                    when (val state = gateway.connectionState.value) {
+                        ConnectionState.Disconnected, is ConnectionState.Failed -> gateway.ensureConnected()
+                        is ConnectionState.Connected -> {
+                            if (state.mode == TransportMode.HTTP_SSE) gateway.reconnectActiveProfile()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        })
     }
 
     val watchSync: WatchSyncGateway by lazy {
