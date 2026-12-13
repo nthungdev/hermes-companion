@@ -18,7 +18,9 @@ data class WatchNode(
 interface WatchSyncGateway {
     suspend fun connectedWatches(): List<WatchNode>
     suspend fun sendConfig(nodeId: String, payload: WatchSyncContract.ConfigSyncPayload)
+    suspend fun sendQuickPrompts(nodeId: String, payload: WatchSyncContract.QuickPromptsSyncPayload)
     val acks: Flow<WatchSyncContract.ConfigAckPayload>
+    val quickPromptsAcks: Flow<WatchSyncContract.QuickPromptsAckPayload>
 }
 
 class PlayServicesWatchSyncGateway(private val context: Context) : WatchSyncGateway {
@@ -40,10 +42,26 @@ class PlayServicesWatchSyncGateway(private val context: Context) : WatchSyncGate
         messageClient.sendMessage(nodeId, WatchSyncContract.CONFIG_SYNC_PATH, bytes).await()
     }
 
+    override suspend fun sendQuickPrompts(nodeId: String, payload: WatchSyncContract.QuickPromptsSyncPayload) {
+        val bytes = WatchSyncContract.encodeQuickPrompts(payload)
+        require(bytes.size <= WatchSyncContract.MAX_PAYLOAD_BYTES) { "Quick prompts payload exceeds limit" }
+        messageClient.sendMessage(nodeId, WatchSyncContract.QUICK_PROMPTS_SYNC_PATH, bytes).await()
+    }
+
     override val acks: Flow<WatchSyncContract.ConfigAckPayload> = callbackFlow {
         val listener = MessageClient.OnMessageReceivedListener { event ->
             if (event.path == WatchSyncContract.CONFIG_ACK_PATH) {
                 WatchSyncContract.decodeAck(event.data)?.let(::trySend)
+            }
+        }
+        messageClient.addListener(listener)
+        awaitClose { messageClient.removeListener(listener) }
+    }
+
+    override val quickPromptsAcks: Flow<WatchSyncContract.QuickPromptsAckPayload> = callbackFlow {
+        val listener = MessageClient.OnMessageReceivedListener { event ->
+            if (event.path == WatchSyncContract.QUICK_PROMPTS_ACK_PATH) {
+                WatchSyncContract.decodeQuickPromptsAck(event.data)?.let(::trySend)
             }
         }
         messageClient.addListener(listener)
