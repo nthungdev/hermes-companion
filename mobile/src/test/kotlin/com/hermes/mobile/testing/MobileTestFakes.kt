@@ -163,6 +163,8 @@ class FakeWatchSync(
 ) : WatchSyncGateway {
     val sentConfigs = mutableListOf<Pair<String, WatchSyncContract.ConfigSyncPayload>>()
     val sentPrompts = mutableListOf<Pair<String, WatchSyncContract.QuickPromptsSyncPayload>>()
+    val sentContinueOnWatch = mutableListOf<Pair<String, WatchSyncContract.ContinueOnWatchPayload>>()
+    var failSendContinueOnWatch: Boolean = false
     val acksFlow = MutableSharedFlow<WatchSyncContract.ConfigAckPayload>(extraBufferCapacity = 8)
     val promptsAcksFlow = MutableSharedFlow<WatchSyncContract.QuickPromptsAckPayload>(extraBufferCapacity = 8)
 
@@ -176,6 +178,11 @@ class FakeWatchSync(
 
     override suspend fun sendQuickPrompts(nodeId: String, payload: WatchSyncContract.QuickPromptsSyncPayload) {
         sentPrompts += nodeId to payload
+    }
+
+    override suspend fun sendContinueOnWatch(nodeId: String, payload: WatchSyncContract.ContinueOnWatchPayload) {
+        if (failSendContinueOnWatch) throw IOException("Watch unreachable")
+        sentContinueOnWatch += nodeId to payload
     }
 }
 
@@ -231,8 +238,10 @@ class FakeMobileGateway(
     val submittedPrompts = mutableListOf<Triple<String, String, String?>>()
     val approvalDecisions = mutableListOf<Pair<String, ApprovalDecision>>()
     val cancelledSessions = mutableListOf<String>()
+    val resumedSessions = mutableListOf<String>()
     var reconnectCount = 0
     var beforeSubmitReturns: suspend () -> Unit = {}
+    var onResumeSession: suspend (String) -> Unit = {}
 
     override suspend fun ensureConnected(): Result<ConnectionState.Connected> {
         if (failConnect) return Result.failure(IOException("Gateway unreachable"))
@@ -270,6 +279,11 @@ class FakeMobileGateway(
         val turnId = "turn-${submittedPrompts.size}"
         beforeSubmitReturns()
         return turnId
+    }
+
+    override suspend fun resumeSession(sessionId: String) {
+        resumedSessions += sessionId
+        onResumeSession(sessionId)
     }
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
