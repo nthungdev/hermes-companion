@@ -287,14 +287,17 @@ class WebSocketRpcTransportTest {
         client.connect(config()).getOrThrow()
         val firstSocket = gateway.awaitSocket()
         client.submitPrompt("s1", "hi")
-        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }
+        val oldRequest = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }!!
+            .pendingApproval!!
 
         firstSocket.close(1001, "going away")
 
         val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.summary == "ls -la" }!!
         assertEquals("ap-reopen", waiting.pendingApproval!!.requestId)
         assertEquals("terminal", waiting.pendingApproval.toolName)
-        client.respondToApproval("ap-reopen", ApprovalDecision.ALLOW_ONCE)
+        val failure = runCatching { client.respondToApproval(oldRequest, ApprovalDecision.ALLOW_ONCE) }
+        assertTrue(failure.exceptionOrNull() is GatewayException)
+        client.respondToApproval(waiting.pendingApproval, ApprovalDecision.ALLOW_ONCE)
 
         val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-99" }
         assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)

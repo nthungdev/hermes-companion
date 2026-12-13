@@ -1,13 +1,17 @@
 package com.hermes.mobile.ui
 
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.notifications.ChatDestination
+import com.hermes.mobile.notifications.ChatGateway
+import com.hermes.mobile.notifications.ChatTurnNotifications
+import com.hermes.mobile.notifications.TurnResult
 import com.hermes.mobile.testing.FakeMobileConfigStore
 import com.hermes.mobile.testing.FakeMobileGateway
-import com.hermes.mobile.testing.FakeRawGatewayClient
 import com.hermes.mobile.ui.chat.ChatAuthor
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.ToolStatus
@@ -106,7 +110,8 @@ class ChatViewModelTest {
     @Test
     fun readOnlyApprovalInHttpModeCannotBeAnswered() = runTest {
         val gateway = FakeMobileGateway()
-        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
         advanceUntilIdle()
 
         vm.sendPrompt("Test")
@@ -129,6 +134,12 @@ class ChatViewModelTest {
 
         assertTrue(gateway.approvalDecisions.isEmpty())
         assertFalse(vm.state.value.liveTurn?.pendingApproval?.actionable ?: true)
+        assertEquals(listOf(readOnly to "ls"), notifications.approvals)
+
+        gateway._events.emit(TurnEvent.TextDelta("session-1", "turn-1", "Continuing"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(readOnly to "ls", null to ""), notifications.approvals)
         vm.viewModelScope.cancel()
     }
 
@@ -145,7 +156,8 @@ class ChatViewModelTest {
                 ),
             ),
         )
-        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
         advanceUntilIdle()
 
         vm.sendPrompt("Retry me")
@@ -153,6 +165,7 @@ class ChatViewModelTest {
 
         assertNotNull(vm.state.value.errorMessage)
         assertEquals("Retry me", vm.state.value.lastFailedPrompt)
+        assertEquals(listOf(TurnResult.Failed), notifications.results)
 
         gateway.failSubmitPrompt = false
         vm.retryLast()
@@ -160,6 +173,7 @@ class ChatViewModelTest {
 
         assertNull(vm.state.value.errorMessage)
         assertEquals(1, gateway.submittedPrompts.size)
+        assertEquals(2, notifications.starts)
 
         vm.openSession(SessionSummary("s-old", "Old chat", 1000L, "Hello!"))
         advanceUntilIdle()
@@ -173,7 +187,8 @@ class ChatViewModelTest {
     @Test
     fun cancelTurnInvokesGatewayAndClearsLiveTurn() = runTest {
         val gateway = FakeMobileGateway()
-        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
         advanceUntilIdle()
 
         vm.sendPrompt("Long task")
@@ -195,6 +210,121 @@ class ChatViewModelTest {
 
         assertNull(vm.state.value.liveTurn)
         assertEquals(listOf("Long task", "Partial answer"), vm.state.value.messages.map { it.text })
+        assertEquals(listOf(TurnResult.Cancelled), notifications.results)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun acceptedPromptStartsNotificationBeforeAcknowledgementAndReportsRedactedReply() = runTest {
+        val gateway = FakeMobileGateway()
+        val acknowledgement = CompletableDeferred<Unit>()
+        gateway.beforeSubmitReturns = { acknowledgement.await() }
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(initialDemoMode = true), notifications)
+        advanceUntilIdle()
+
+        vm.sendPrompt("  ")
+        assertEquals(0, notifications.starts)
+
+        vm.sendPrompt("Check status")
+        vm.sendPrompt("Duplicate prompt")
+        assertEquals(1, notifications.starts)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.submitting)
+        assertEquals(
+            ChatDestination(ChatGateway(profileId = null, gatewayUrl = null, demo = true), "session-1"),
+            notifications.destinations.single(),
+        )
+        gateway._events.emit(TurnEvent.TextDelta("session-1", "turn-1", "Bearer fixture-token"))
+        gateway._events.emit(TurnEvent.TurnCompleted("session-1", "turn-1", null))
+        advanceUntilIdle()
+        assertTrue(notifications.results.isEmpty())
+
+        acknowledgement.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(TurnResult.Reply("Bearer ***")), notifications.results)
+        assertEquals("Bearer fixture-token", vm.state.value.messages.last().text)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun replayedApprovalDoesNotNotifyAgainBeforeOrAfterResolution() = runTest {
+        val gateway = FakeMobileGateway()
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
+        advanceUntilIdle()
+        vm.sendPrompt("Run a tool")
+        advanceUntilIdle()
+
+        val request = ApprovalRequest(
+            requestId = "req-1",
+            sessionId = "session-1",
+            turnId = "turn-1",
+            toolName = "terminal",
+            summary = "Bearer fixture-token",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+        val approval = TurnEvent.ApprovalRequested("session-1", "turn-1", request)
+        gateway._events.emit(approval)
+        gateway._events.emit(approval.copy(request = request.copy(summary = "Replay")))
+        advanceUntilIdle()
+
+        assertEquals(listOf(request to "Bearer ***"), notifications.approvals)
+        vm.respondToApproval("old-request", ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertTrue(gateway.approvalDecisions.isEmpty())
+
+        vm.respondToApproval(request.requestId, ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        gateway._events.emit(approval)
+        advanceUntilIdle()
+
+        assertEquals(listOf(request.requestId to ApprovalDecision.ALLOW_ONCE), gateway.approvalDecisions)
+        assertEquals(listOf(request to "Bearer ***", null to ""), notifications.approvals)
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun disconnectEndsNotificationOnceAndIgnoresLateTerminalEvents() = runTest {
+        val gateway = FakeMobileGateway()
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
+        advanceUntilIdle()
+        vm.sendPrompt("Check status")
+        advanceUntilIdle()
+
+        gateway._connectionState.value = ConnectionState.Disconnected
+        advanceUntilIdle()
+        gateway._events.emit(TurnEvent.TurnFailed("session-1", "turn-1", "Lost connection"))
+        gateway._events.emit(TurnEvent.TurnCompleted("session-1", "turn-1", "Late reply"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(TurnResult.Failed), notifications.results)
+        assertNull(vm.state.value.liveTurn)
+        assertEquals("Check status", vm.state.value.lastFailedPrompt)
+        assertEquals(listOf("Check status"), vm.state.value.messages.map { it.text })
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun gatewayTerminalFailureReportsGenericNotificationResult() = runTest {
+        val gateway = FakeMobileGateway()
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
+        advanceUntilIdle()
+        vm.sendPrompt("Check status")
+        advanceUntilIdle()
+
+        gateway._events.emit(TurnEvent.TurnFailed("session-1", "turn-1", "Gateway overloaded"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(TurnResult.Failed), notifications.results)
+        assertEquals("Gateway overloaded", vm.state.value.errorMessage)
+        assertNull(vm.state.value.liveTurn)
         vm.viewModelScope.cancel()
     }
 
@@ -248,5 +378,29 @@ class ChatViewModelTest {
         assertNull(vm.state.value.liveTurn)
         assertEquals(listOf("First prompt", "Second prompt", "New answer"), vm.state.value.messages.map { it.text })
         vm.viewModelScope.cancel()
+    }
+}
+
+private class RecordingTurnNotifications : ChatTurnNotifications {
+    var starts = 0
+        private set
+    val destinations = mutableListOf<ChatDestination>()
+    val approvals = mutableListOf<Pair<ApprovalRequest?, String>>()
+    val results = mutableListOf<TurnResult>()
+
+    override fun started() {
+        starts++
+    }
+
+    override fun sessionReady(destination: ChatDestination) {
+        destinations += destination
+    }
+
+    override fun approvalChanged(approval: ApprovalRequest?, safeSummary: String) {
+        approvals += approval to safeSummary
+    }
+
+    override fun finished(result: TurnResult) {
+        results += result
     }
 }
