@@ -239,7 +239,7 @@ class ChatViewModel internal constructor(
                 lastOrdinal = ordinal
                 if (delivery.gapBefore || (ordinal != null && previous != null && ordinal > previous + 1)) {
                     val buffer = pendingEvents
-                    if (buffer != null) buffer.markIncomplete() else interruptStream(forceTranscript = true)
+                    if (buffer != null) buffer.markIncomplete() else interruptStream()
                     return@collect
                 }
                 handleTurnEvent(delivery.event)
@@ -799,12 +799,12 @@ class ChatViewModel internal constructor(
         return !events.incomplete && !streamGap
     }
 
-    private fun interruptStream(forceTranscript: Boolean = false) {
+    private fun interruptStream() {
         val live = _state.value.liveTurn ?: return
         streamGap = true
         pendingEvents?.markIncomplete()
         _state.update { it.copy(liveTurn = live.copy(interrupted = true, pendingApproval = null), showingCached = true) }
-        syncSelectedChat(forceTranscript)
+        syncSelectedChat(forceTranscript = true)
     }
 
     private fun discardChatWork() {
@@ -850,19 +850,19 @@ class ChatViewModel internal constructor(
         val eventSeq = event.seq
         val cursor = live.cursor
         if (event is TurnEvent.TurnFailed && event.replayUnavailable && profile?.cacheId != null) {
-            interruptStream(forceTranscript = true)
+            interruptStream()
             return
         }
         if (cursor != null && eventSeq != null) {
             val epochChanged = cursor.epoch != null && event.replayEpoch != null && event.replayEpoch != cursor.epoch
             if (epochChanged) {
-                interruptStream(forceTranscript = true)
+                interruptStream()
                 return
             }
             if (eventSeq <= cursor.seq) return
             val seqGap = eventSeq > cursor.seq + 1
             if (seqGap && !(event is TurnEvent.TurnCompleted && event.finalText != null)) {
-                interruptStream(forceTranscript = true)
+                interruptStream()
                 return
             }
         }
