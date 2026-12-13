@@ -40,12 +40,24 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+}
+
+// A static shortcut cannot use manifest placeholders, so the target package comes from a generated
+// string resource. It follows the applicationId of each variant, including any suffix.
+androidComponents {
+    onVariants { variant ->
+        variant.resValues.put(
+            variant.makeResValueKey("string", "shortcut_target_package"),
+            com.android.build.api.variant.ResValue(variant.applicationId.get(), null),
+        )
     }
 }
 

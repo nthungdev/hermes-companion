@@ -10,7 +10,7 @@
         <intent
             android:action="com.hermes.mobile.launch.ROUTE"
             android:targetClass="com.hermes.mobile.launch.RouteActivity"
-            android:targetPackage="app.hungnguyen.hermes">
+            android:targetPackage="@string/shortcut_target_package">
             <extra
                 android:name="route"
                 android:value="new_chat" />
