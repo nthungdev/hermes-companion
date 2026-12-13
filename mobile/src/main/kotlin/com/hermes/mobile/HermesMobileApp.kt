@@ -11,6 +11,9 @@ import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.MobileGateway
 import com.hermes.mobile.data.MobileGatewayManager
 import com.hermes.mobile.data.MobileTinkAead
+import com.hermes.mobile.sync.MobileHandoffCoordinator
+import com.hermes.mobile.sync.MobilePairedNodeVerifier
+import com.hermes.mobile.sync.PlayServicesMobilePairedNodeVerifier
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.watch.protocol.DefaultHermesGatewayClient
@@ -50,6 +53,14 @@ class MobileContainer(context: Context) {
 
     val watchSync: WatchSyncGateway by lazy {
         PlayServicesWatchSyncGateway(context)
+    }
+
+    val pairedNodeVerifier: MobilePairedNodeVerifier by lazy {
+        PlayServicesMobilePairedNodeVerifier(context)
+    }
+
+    val handoffCoordinator: MobileHandoffCoordinator by lazy {
+        MobileHandoffCoordinator()
     }
 }
 

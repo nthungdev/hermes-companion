@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.sync.IncomingPhoneHandoff
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -39,6 +40,10 @@ fun HermesMobileRoot(
     sessionsViewModel: SessionsViewModel,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
+    incomingHandoffRequested: Boolean = false,
+    onIncomingHandoffRequestedHandled: () -> Unit = {},
+    pendingHandoff: IncomingPhoneHandoff? = null,
+    onPendingHandoffHandled: (Long) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
@@ -54,6 +59,22 @@ fun HermesMobileRoot(
             selectedTab = MobileTab.WATCH
             onIncomingConfigureHandled()
         }
+    }
+
+    LaunchedEffect(incomingHandoffRequested) {
+        if (incomingHandoffRequested) {
+            showQrScanner = false
+            selectedTab = MobileTab.CHAT
+            onIncomingHandoffRequestedHandled()
+        }
+    }
+
+    LaunchedEffect(pendingHandoff) {
+        val handoff = pendingHandoff ?: return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatViewModel.handleIncomingHandoff(handoff.sessionId, handoff.profileId)
+        onPendingHandoffHandled(handoff.id)
     }
 
     if (showQrScanner) {
@@ -127,6 +148,11 @@ fun HermesMobileRoot(
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
+                    onContinueOnWatch = chatViewModel::continueOnWatch,
+                    onDismissHandoffMessage = chatViewModel::clearHandoffMessage,
+                    onConfirmProfileSwitch = chatViewModel::confirmProfileSwitchAndOpen,
+                    onOpenHandoffOnCurrentProfile = chatViewModel::openHandoffOnCurrentProfile,
+                    onDismissHandoffPrompt = chatViewModel::dismissHandoffPrompt,
                 )
                 MobileTab.SESSIONS -> SessionsScreen(
                     state = sessionsState,

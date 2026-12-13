@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <application
         android:name=".HermesMobileApp"
@@ -41,6 +42,26 @@
                     android:host="configure"
                     android:scheme="hermes-watch" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="handoff"
+                    android:scheme="hermes-watch" />
+            </intent-filter>
         </activity>
+
+        <service
+            android:name=".sync.MobileHandoffListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/hermes/v1/handoff"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

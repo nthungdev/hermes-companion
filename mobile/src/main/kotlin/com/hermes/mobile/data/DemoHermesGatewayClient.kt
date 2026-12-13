@@ -160,11 +160,18 @@ class DemoHermesGatewayClient(
             sessions.add(0, SessionSummary(sessionId, text.take(40), clock(), null))
         }
         turnJob?.cancel()
+        pendingApprovals.clear()
         turnJob = scope.launch { runScript(sessionId, turnId, text, model) }
         return turnId
     }
 
-    override suspend fun resumeSession(sessionId: String) = Unit
+    override suspend fun resumeSession(sessionId: String) {
+        val current = _activeTurn.value ?: return
+        if (current.sessionId != sessionId) return
+        val pending = current.pendingApproval ?: return
+        if (!pendingApprovals.containsKey(pending.requestId)) return
+        _events.emit(TurnEvent.ApprovalRequested(sessionId, current.turnId, pending))
+    }
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
         if (!(approvalsSupported && mode == TransportMode.WEBSOCKET_RPC)) {

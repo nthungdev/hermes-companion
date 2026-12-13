@@ -38,6 +38,7 @@ interface MobileGateway {
     suspend fun getTranscript(sessionId: String): SessionTranscript
     suspend fun createSession(title: String? = null): String
     suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
+    suspend fun resumeSession(sessionId: String)
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
     suspend fun cancelTurn(sessionId: String)
 }
@@ -177,6 +178,11 @@ class MobileGatewayManager(
         ensureConnected().getOrThrow()
         val effectiveModel = model ?: configStore.settings.first().activeProfile?.modelOverride
         return activeClient.value.submitPrompt(sessionId, text, effectiveModel)
+    }
+
+    override suspend fun resumeSession(sessionId: String) {
+        ensureConnected().getOrThrow()
+        activeClient.value.resumeSession(sessionId)
     }
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {

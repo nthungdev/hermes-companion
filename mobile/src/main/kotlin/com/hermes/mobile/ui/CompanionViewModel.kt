@@ -311,7 +311,12 @@ class CompanionViewModel(
             val cleaned = normalizeQuickPrompts(_state.value.quickPrompts)
             configStore.setQuickPrompts(cleaned)
             val payload = WatchSyncContract.QuickPromptsSyncPayload(cleaned)
-            val bytes = WatchSyncContract.encodeQuickPrompts(payload)
+            val bytes = try {
+                WatchSyncContract.encodeQuickPrompts(payload)
+            } catch (_: IllegalArgumentException) {
+                _state.update { it.copy(promptsSyncStatus = "Quick prompts exceed ${WatchSyncContract.MAX_PAYLOAD_BYTES} byte limit") }
+                return@launch
+            }
             if (bytes.size > WatchSyncContract.MAX_PAYLOAD_BYTES) {
                 _state.update { it.copy(promptsSyncStatus = "Quick prompts exceed ${WatchSyncContract.MAX_PAYLOAD_BYTES} byte limit") }
                 return@launch
@@ -433,7 +438,7 @@ class CompanionViewModel(
     fun syncToWatch(nodeId: String? = null) {
         viewModelScope.launch {
             val validated = validateInputs() ?: return@launch
-            saveValidatedProfile(validated)
+            val savedProfile = saveValidatedProfile(validated)
 
             _state.update { it.copy(syncing = true, syncStatus = null, validationError = null) }
             val nodes = try {
@@ -464,6 +469,7 @@ class CompanionViewModel(
                 token = validated.token,
                 ticketEndpoint = validated.ticketEndpoint,
                 model = validated.model,
+                profileId = savedProfile.id,
             )
             try {
                 watchSync.sendConfig(target.id, payload)
@@ -501,7 +507,7 @@ class CompanionViewModel(
             ?: nodes.firstOrNull()
     }
 
-    private suspend fun saveValidatedProfile(validated: ValidatedInput) {
+    private suspend fun saveValidatedProfile(validated: ValidatedInput): GatewayProfile {
         val settings = configStore.settings.first()
         val active = settings.activeProfile
         val targetId = validated.profileId ?: active?.id ?: MobileSettingsState.DEFAULT_PROFILE_ID
@@ -517,7 +523,7 @@ class CompanionViewModel(
         val previousToken = if (activate) configStore.readToken(active?.id) else null
         val saved = if (settings.profiles.isEmpty() && validated.profileId == null) {
             configStore.save(MobileConfig(validated.url, validated.ticketEndpoint, validated.model), validated.token)
-            profile
+            configStore.settings.first().activeProfile ?: profile
         } else {
             configStore.saveProfile(profile, validated.token, activate)
         }
@@ -538,6 +544,7 @@ class CompanionViewModel(
         ) {
             gateway?.reconnectActiveProfile()
         }
+        return saved
     }
 
     private suspend fun validateInputs(): ValidatedInput? {
