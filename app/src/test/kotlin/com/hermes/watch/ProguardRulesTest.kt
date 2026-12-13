@@ -22,8 +22,16 @@ class ProguardRulesTest {
 
     @Test
     fun serializationKeepsComeFromLibraryConsumerRules() {
-        val text = rules().joinToString("\n")
-        assertFalse(text.contains("KSerializer"))
-        assertFalse(text.contains("serializer"))
+        // Only the removed blanket patterns are banned. Class-specific keep rules may still mention serializers.
+        val removedPatterns = listOf(
+            Regex("""[$]{2}serializer"""),
+            Regex("""KSerializer\s+serializer\(\.\.\.\)"""),
+            Regex("""-dontnote\s+kotlinx\.serialization"""),
+        )
+        val broadClass = Regex("""-keep\w*(,\w+)*\s+class\s+[\w.]*\*""")
+        rules().forEach { rule ->
+            removedPatterns.forEach { assertFalse("Removed serialization rule is back: $rule", it.containsMatchIn(rule)) }
+            assertFalse("Wildcard class keep rule: $rule", broadClass.containsMatchIn(rule))
+        }
     }
 }
