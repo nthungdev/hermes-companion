@@ -212,6 +212,9 @@ class DefaultHermesGatewayClient(
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) =
         requireTransport().respondToApproval(requestId, decision)
 
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        requireTransport().respondToApproval(request, decision)
+
     override suspend fun cancelTurn(sessionId: String) = requireTransport().cancelTurn(sessionId)
 
     private fun requireTransport(): GatewayTransport = transport ?: throw IllegalStateException("Not connected")
