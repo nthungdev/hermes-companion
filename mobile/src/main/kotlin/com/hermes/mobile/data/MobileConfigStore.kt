@@ -96,36 +96,16 @@ class DataStoreMobileConfigRepository(
     }.distinctUntilChanged()
 
     override val hasToken: Flow<Boolean> = store.data.map { prefs ->
-        val state = parseSettings(prefs)
-        val activeId = state.activeProfile?.id
-        val map = decodeTokenMap(prefs[Keys.PROFILE_TOKENS])
-        if (activeId != null && map.containsKey(activeId)) {
-            true
-        } else {
-            prefs[Keys.TOKEN_CIPHERTEXT] != null
-        }
+        tokenFor(prefs, parseSettings(prefs).activeProfile?.id) != null
     }.distinctUntilChanged()
 
-    override suspend fun hasTokenFor(profileId: String): Boolean {
-        val prefs = store.data.first()
-        val map = decodeTokenMap(prefs[Keys.PROFILE_TOKENS])
-        if (map.containsKey(profileId)) return true
-        val state = parseSettings(prefs)
-        return state.activeProfile?.id == profileId && prefs[Keys.TOKEN_CIPHERTEXT] != null
-    }
+    override suspend fun hasTokenFor(profileId: String): Boolean =
+        tokenFor(store.data.first(), profileId) != null
 
     override suspend fun readToken(profileId: String?): String? = withContext(Dispatchers.Default) {
         val prefs = store.data.first()
-        val state = parseSettings(prefs)
-        val targetId = profileId ?: state.activeProfile?.id
-        val map = decodeTokenMap(prefs[Keys.PROFILE_TOKENS])
-        val encoded = if (targetId != null && map.containsKey(targetId)) {
-            map[targetId]
-        } else if (profileId == null || targetId == state.activeProfile?.id) {
-            prefs[Keys.TOKEN_CIPHERTEXT]
-        } else {
-            null
-        } ?: return@withContext null
+        val targetId = profileId ?: parseSettings(prefs).activeProfile?.id
+        val encoded = tokenFor(prefs, targetId) ?: return@withContext null
 
         try {
             String(aead.decrypt(Base64.getDecoder().decode(encoded), ASSOCIATED_DATA), Charsets.UTF_8)
@@ -175,13 +155,7 @@ class DataStoreMobileConfigRepository(
             val idx = updatedProfiles.indexOfFirst { it.id == assignedId }
             if (idx >= 0) updatedProfiles[idx] = normalized else updatedProfiles += normalized
 
-            val tokenMap = decodeTokenMap(prefs[Keys.PROFILE_TOKENS]).toMutableMap()
-            // Preserve legacy single-profile token if migrating from Phase 1.
-            val legacyCipher = prefs[Keys.TOKEN_CIPHERTEXT]
-            val firstId = state.activeProfile?.id
-            if (legacyCipher != null && firstId != null && !tokenMap.containsKey(firstId)) {
-                tokenMap[firstId] = legacyCipher
-            }
+            val tokenMap = profileTokens(prefs).toMutableMap()
             if (ciphertext != null) {
                 tokenMap[assignedId] = ciphertext
             }
@@ -191,7 +165,8 @@ class DataStoreMobileConfigRepository(
                 MapSerializer(String.serializer(), String.serializer()),
                 tokenMap,
             )
-            if (activate || state.activeProfileId == null) {
+            prefs.remove(Keys.TOKEN_CIPHERTEXT)
+            if (activate || state.activeProfile == null) {
                 prefs[Keys.ACTIVE_PROFILE_ID] = assignedId
                 prefs[Keys.GATEWAY_URL] = normalized.gatewayUrl
                 if (normalized.ticketEndpoint == null) {
@@ -204,7 +179,6 @@ class DataStoreMobileConfigRepository(
                 } else {
                     prefs[Keys.MODEL] = normalized.modelOverride
                 }
-                if (ciphertext != null) prefs[Keys.TOKEN_CIPHERTEXT] = ciphertext
             }
         }
         return normalized
@@ -214,22 +188,10 @@ class DataStoreMobileConfigRepository(
         store.edit { prefs ->
             val state = parseSettings(prefs)
             val target = state.profiles.firstOrNull { it.id == profileId } ?: return@edit
-            val tokenMap = decodeTokenMap(prefs[Keys.PROFILE_TOKENS]).toMutableMap()
-            val legacyCipher = prefs[Keys.TOKEN_CIPHERTEXT]
-            val prevId = state.activeProfile?.id
-            if (legacyCipher != null && prevId != null && !tokenMap.containsKey(prevId)) {
-                tokenMap[prevId] = legacyCipher
-                prefs[Keys.PROFILE_TOKENS] = json.encodeToString(
-                    MapSerializer(String.serializer(), String.serializer()),
-                    tokenMap,
-                )
-            }
             prefs[Keys.ACTIVE_PROFILE_ID] = target.id
             prefs[Keys.GATEWAY_URL] = target.gatewayUrl
             if (target.ticketEndpoint == null) prefs.remove(Keys.TICKET_ENDPOINT) else prefs[Keys.TICKET_ENDPOINT] = target.ticketEndpoint
             if (target.modelOverride == null) prefs.remove(Keys.MODEL) else prefs[Keys.MODEL] = target.modelOverride
-            val targetCipher = tokenMap[target.id]
-            if (targetCipher == null) prefs.remove(Keys.TOKEN_CIPHERTEXT) else prefs[Keys.TOKEN_CIPHERTEXT] = targetCipher
         }
     }
 
@@ -237,27 +199,25 @@ class DataStoreMobileConfigRepository(
         store.edit { prefs ->
             val state = parseSettings(prefs)
             val remaining = state.profiles.filterNot { it.id == profileId }
-            val tokenMap = decodeTokenMap(prefs[Keys.PROFILE_TOKENS]).toMutableMap()
+            val tokenMap = profileTokens(prefs).toMutableMap()
             tokenMap.remove(profileId)
             prefs[Keys.PROFILES_JSON] = json.encodeToString(ListSerializer(GatewayProfile.serializer()), remaining)
             prefs[Keys.PROFILE_TOKENS] = json.encodeToString(
                 MapSerializer(String.serializer(), String.serializer()),
                 tokenMap,
             )
+            prefs.remove(Keys.TOKEN_CIPHERTEXT)
             val nextActive = if (state.activeProfile?.id == profileId) remaining.firstOrNull() else state.activeProfile
             if (nextActive == null) {
                 prefs.remove(Keys.ACTIVE_PROFILE_ID)
                 prefs.remove(Keys.GATEWAY_URL)
                 prefs.remove(Keys.TICKET_ENDPOINT)
                 prefs.remove(Keys.MODEL)
-                prefs.remove(Keys.TOKEN_CIPHERTEXT)
             } else {
                 prefs[Keys.ACTIVE_PROFILE_ID] = nextActive.id
                 prefs[Keys.GATEWAY_URL] = nextActive.gatewayUrl
                 if (nextActive.ticketEndpoint == null) prefs.remove(Keys.TICKET_ENDPOINT) else prefs[Keys.TICKET_ENDPOINT] = nextActive.ticketEndpoint
                 if (nextActive.modelOverride == null) prefs.remove(Keys.MODEL) else prefs[Keys.MODEL] = nextActive.modelOverride
-                val nextCipher = tokenMap[nextActive.id]
-                if (nextCipher == null) prefs.remove(Keys.TOKEN_CIPHERTEXT) else prefs[Keys.TOKEN_CIPHERTEXT] = nextCipher
             }
         }
     }
@@ -309,6 +269,19 @@ class DataStoreMobileConfigRepository(
             demoMode = prefs[Keys.DEMO_MODE] ?: false,
             quickPrompts = quickPrompts,
         )
+    }
+
+    private fun tokenFor(prefs: Preferences, profileId: String?): String? =
+        profileTokens(prefs)[profileId]
+
+    private fun profileTokens(prefs: Preferences): Map<String, String> {
+        if (prefs[Keys.PROFILES_JSON] == null) {
+            // Phase 1 stored one token, which belongs to the synthesized default profile.
+            return prefs[Keys.TOKEN_CIPHERTEXT]?.let {
+                mapOf(MobileSettingsState.DEFAULT_PROFILE_ID to it)
+            }.orEmpty()
+        }
+        return decodeTokenMap(prefs[Keys.PROFILE_TOKENS])
     }
 
     private fun decodeTokenMap(raw: String?): Map<String, String> {
