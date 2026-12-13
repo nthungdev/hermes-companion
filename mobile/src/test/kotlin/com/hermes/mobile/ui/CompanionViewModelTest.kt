@@ -1,31 +1,20 @@
 package com.hermes.mobile.ui
 
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.data.GatewayProfile
 import com.hermes.mobile.data.MobileConfig
-import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.sync.WatchNode
-import com.hermes.mobile.sync.WatchSyncGateway
-import com.hermes.watch.protocol.ConnectionState
-import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.mobile.testing.FakeMobileConfigStore
+import com.hermes.mobile.testing.FakeMobileGateway
+import com.hermes.mobile.testing.FakeRawGatewayClient
+import com.hermes.mobile.testing.FakeWatchSync
 import com.hermes.watch.protocol.HealthResult
-import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.RuntimeInfo
-import com.hermes.watch.protocol.SessionSummary
-import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
-import com.hermes.watch.protocol.TurnEvent
-import com.hermes.watch.protocol.TurnSnapshot
 import com.hermes.watch.protocol.WatchSyncContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -33,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,7 +45,7 @@ class CompanionViewModelTest {
 
     @Test
     fun rejectsPublicPlainHttpUrl() = runTest {
-        val vm = CompanionViewModel(FakeConfigStore(), FakeGatewayClient(), FakeWatchSync())
+        val vm = CompanionViewModel(FakeMobileConfigStore(), FakeRawGatewayClient(), FakeWatchSync())
         advanceUntilIdle()
 
         vm.onUrlChange("http://example.com")
@@ -69,8 +59,8 @@ class CompanionViewModelTest {
 
     @Test
     fun testConnectionRunsHealthCheckAndSavesConfig() = runTest {
-        val store = FakeConfigStore()
-        val gateway = FakeGatewayClient(
+        val store = FakeMobileConfigStore()
+        val gateway = FakeRawGatewayClient(
             health = HealthResult(true, TransportMode.HTTP_SSE, 19, "0.21.5", "ok"),
         )
         val vm = CompanionViewModel(store, gateway, FakeWatchSync())
@@ -91,21 +81,21 @@ class CompanionViewModelTest {
 
     @Test
     fun syncToWatchSendsPayloadAndUpdatesOnAck() = runTest {
-        val store = FakeConfigStore(
+        val store = FakeMobileConfigStore(
             initial = MobileConfig(gatewayUrl = "https://hermes-api.hungnguyen.app"),
             initialToken = "saved-token",
         )
         val sync = FakeWatchSync(
             watches = listOf(WatchNode("node-1", "Pixel Watch 5", isNearby = true)),
         )
-        val vm = CompanionViewModel(store, FakeGatewayClient(), sync)
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), sync)
         advanceUntilIdle()
 
         vm.syncToWatch()
         advanceUntilIdle()
 
-        assertEquals(1, sync.sent.size)
-        val (nodeId, payload) = sync.sent.single()
+        assertEquals(1, sync.sentConfigs.size)
+        val (nodeId, payload) = sync.sentConfigs.single()
         assertEquals("node-1", nodeId)
         assertEquals("https://hermes-api.hungnguyen.app", payload.url)
         assertEquals("saved-token", payload.token)
@@ -120,8 +110,8 @@ class CompanionViewModelTest {
     @Test
     fun syncReportsWhenNoWatchConnected() = runTest {
         val vm = CompanionViewModel(
-            FakeConfigStore(),
-            FakeGatewayClient(),
+            FakeMobileConfigStore(),
+            FakeRawGatewayClient(),
             FakeWatchSync(watches = emptyList()),
         )
         advanceUntilIdle()
@@ -134,62 +124,72 @@ class CompanionViewModelTest {
         vm.viewModelScope.cancel()
     }
 
-    private class FakeConfigStore(
-        initial: MobileConfig = MobileConfig(),
-        initialToken: String? = null,
-    ) : MobileConfigRepository {
-        var savedConfig = initial
-        var savedToken = initialToken
-        private val configFlow = MutableStateFlow(initial)
-        private val hasTokenFlow = MutableStateFlow(initialToken != null)
+    @Test
+    fun managesMultipleProfilesLoadsModelsAndImportsQrLink() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val p2 = GatewayProfile("p2", "Office", "http://192.168.8.50:8643")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
+        val mobileGateway = FakeMobileGateway(
+            runtime = RuntimeInfo("0.21.5", "hermes-gateway-v1", listOf("hermes-default", "gpt-5")),
+        )
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch 5", isNearby = true)))
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), sync, mobileGateway)
+        advanceUntilIdle()
 
-        override val config: Flow<MobileConfig> = configFlow.asStateFlow()
-        override val hasToken: Flow<Boolean> = hasTokenFlow.asStateFlow()
-        override suspend fun readToken(): String? = savedToken
-        override suspend fun save(config: MobileConfig, token: String?) {
-            savedConfig = config
-            configFlow.value = config
-            if (!token.isNullOrEmpty()) {
-                savedToken = token
-                hasTokenFlow.value = true
-            }
-        }
+        assertEquals("p1", vm.state.value.activeProfileId)
+        vm.selectProfile("p2")
+        advanceUntilIdle()
+        assertEquals("p2", vm.state.value.activeProfileId)
+        assertEquals("http://192.168.8.50:8643", vm.state.value.url)
+        assertEquals(1, mobileGateway.reconnectCount)
+
+        vm.loadRuntimeModels()
+        advanceUntilIdle()
+        assertEquals(listOf("hermes-default", "gpt-5"), vm.state.value.availableModels)
+
+        val imported = vm.importQrLink(
+            "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr_tok&model=gpt-5&ticket_endpoint=%2Fapi%2Fws%2Fticket",
+        )
+        assertTrue(imported)
+        assertEquals("https://qr.example.com", vm.state.value.url)
+        assertEquals("qr_tok", vm.state.value.token)
+        assertEquals("gpt-5", vm.state.value.model)
+        assertEquals("/api/ws/ticket", vm.state.value.ticketEndpoint)
+        assertNotNull(vm.state.value.qrPrefilledBanner)
+
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertEquals("https://qr.example.com", sync.sentConfigs.single().second.url)
+        assertEquals("qr_tok", sync.sentConfigs.single().second.token)
+
+        vm.deleteProfile("p1")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.profiles.any { it.id == "p1" })
+        vm.viewModelScope.cancel()
     }
 
-    private class FakeWatchSync(
-        var watches: List<WatchNode> = emptyList(),
-    ) : WatchSyncGateway {
-        val sent = mutableListOf<Pair<String, WatchSyncContract.ConfigSyncPayload>>()
-        val acksFlow = MutableSharedFlow<WatchSyncContract.ConfigAckPayload>(extraBufferCapacity = 8)
-        override val acks: Flow<WatchSyncContract.ConfigAckPayload> = acksFlow.asSharedFlow()
-        override suspend fun connectedWatches(): List<WatchNode> = watches
-        override suspend fun sendConfig(nodeId: String, payload: WatchSyncContract.ConfigSyncPayload) {
-            sent += nodeId to payload
-        }
-    }
+    @Test
+    fun editsAndSyncsQuickPromptsAndHandlesAck() = runTest {
+        val store = FakeMobileConfigStore()
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch 5", isNearby = true)))
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), sync)
+        advanceUntilIdle()
 
-    private class FakeGatewayClient(
-        private val health: HealthResult = HealthResult(true, TransportMode.HTTP_SSE, 10, null, "ok"),
-    ) : HermesGatewayClient {
-        var lastHealthConfig: GatewayConfig? = null
-        override val connectionState: StateFlow<ConnectionState> =
-            MutableStateFlow<ConnectionState>(ConnectionState.Disconnected).asStateFlow()
-        override val events: SharedFlow<TurnEvent> = MutableSharedFlow<TurnEvent>().asSharedFlow()
-        override val activeTurn: StateFlow<TurnSnapshot?> = MutableStateFlow<TurnSnapshot?>(null).asStateFlow()
-        override suspend fun connect(config: GatewayConfig) =
-            Result.success(ConnectionState.Connected(TransportMode.HTTP_SSE, RuntimeInfo(), approvalsSupported = false))
-        override suspend fun disconnect() = Unit
-        override suspend fun healthCheck(config: GatewayConfig): HealthResult {
-            lastHealthConfig = config
-            return health
-        }
-        override suspend fun describeRuntime(): RuntimeInfo = RuntimeInfo()
-        override suspend fun listSessions(limit: Int): List<SessionSummary> = emptyList()
-        override suspend fun getTranscript(sessionId: String): SessionTranscript = SessionTranscript.Unavailable
-        override suspend fun createSession(title: String?): String = "s1"
-        override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String = "t1"
-        override suspend fun resumeSession(sessionId: String) = Unit
-        override suspend fun respondToApproval(requestId: String, decision: com.hermes.watch.protocol.ApprovalDecision) = Unit
-        override suspend fun cancelTurn(sessionId: String) = Unit
+        vm.onNewQuickPromptChange("Check deployments")
+        vm.addQuickPrompt()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.quickPrompts.contains("Check deployments"))
+
+        vm.syncQuickPromptsToWatch()
+        advanceUntilIdle()
+
+        assertEquals(1, sync.sentPrompts.size)
+        assertTrue(sync.sentPrompts.single().second.prompts.contains("Check deployments"))
+
+        sync.promptsAcksFlow.emit(WatchSyncContract.QuickPromptsAckPayload(accepted = true, count = 4))
+        advanceUntilIdle()
+        assertEquals("Synced 4 quick prompts to watch", vm.state.value.promptsSyncStatus)
+        vm.viewModelScope.cancel()
     }
 }
