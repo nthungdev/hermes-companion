@@ -19,7 +19,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hermes.mobile.config.QrConfigureParser
 import com.hermes.mobile.config.ShareIntentParser
 import com.hermes.mobile.config.SharedDraft
-import com.hermes.mobile.launch.LaunchRequest
+import com.hermes.mobile.launch.LaunchRoutes
+import com.hermes.mobile.launch.PendingLaunch
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.HermesMobileRoot
@@ -31,7 +32,7 @@ class MainActivity : ComponentActivity() {
     private var incomingConfigureUri by mutableStateOf<String?>(null)
     private var incomingSharedDraft by mutableStateOf<SharedDraft?>(null)
     private var notificationChat by mutableStateOf<NotificationChat?>(null)
-    private var launchRequest by mutableStateOf<LaunchRequest?>(null)
+    private var launch by mutableStateOf<PendingLaunch?>(null)
     // The fragment version check applies to FragmentActivity. This activity uses ComponentActivity.
     @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -77,8 +78,8 @@ class MainActivity : ComponentActivity() {
                     onIncomingSharedDraftHandled = { incomingSharedDraft = null },
                     notificationChat = notificationChat,
                     onNotificationChatHandled = { notificationChat = null },
-                    launchRequest = launchRequest,
-                    onLaunchRequestHandled = { launchRequest = null },
+                    launch = launch,
+                    onLaunchHandled = { launch = null },
                     onFirstSend = ::requestNotificationPermission,
 
                 )
@@ -105,9 +106,12 @@ class MainActivity : ComponentActivity() {
         takeLaunchRequest()
     }
 
-    /** Requests from the widget, tile, and shortcuts arrive in process memory, never in this intent. */
+    /**
+     * Requests from the widget, tile, and shortcuts arrive in process memory. The intent carries only the
+     * id of the request, so this takes it before composition and no timer runs during a slow cold start.
+     */
     private fun takeLaunchRequest() {
-        container.launchRequests.take()?.let { launchRequest = it }
+        container.launchRequests.take(intent?.getStringExtra(LaunchRoutes.EXTRA_LAUNCH_ID))?.let { launch = it }
     }
 
     private fun requestNotificationPermission() {

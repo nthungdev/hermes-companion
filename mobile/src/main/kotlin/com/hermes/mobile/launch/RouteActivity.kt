@@ -16,10 +16,11 @@ class RouteActivity : Activity() {
         val request = LaunchRoutes.parse(intent) ?: LaunchRequest.OpenApp.takeIf { intent?.action == LaunchRoutes.ACTION }
         if (request != null && savedInstanceState == null) {
             val requests = (application as HermesMobileApp).container.launchRequests
-            requests.post(request)
+            val launchId = requests.post(request)
             try {
                 startActivity(
                     Intent(this, MainActivity::class.java)
+                        .putExtra(LaunchRoutes.EXTRA_LAUNCH_ID, launchId)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 )
             } catch (_: RuntimeException) {

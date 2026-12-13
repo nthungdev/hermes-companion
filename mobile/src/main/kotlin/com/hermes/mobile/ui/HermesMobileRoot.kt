@@ -24,7 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hermes.mobile.config.SharedDraft
-import com.hermes.mobile.launch.LaunchRequest
+import com.hermes.mobile.launch.PendingLaunch
 import com.hermes.mobile.launch.LaunchRequests
 import com.hermes.mobile.notifications.NotificationChat
 import kotlinx.coroutines.delay
@@ -51,8 +51,8 @@ internal fun HermesMobileRoot(
     onIncomingSharedDraftHandled: () -> Unit = {},
     notificationChat: NotificationChat?,
     onNotificationChatHandled: () -> Unit,
-    launchRequest: LaunchRequest? = null,
-    onLaunchRequestHandled: () -> Unit = {},
+    launch: PendingLaunch? = null,
+    onLaunchHandled: () -> Unit = {},
     onFirstSend: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
@@ -95,14 +95,15 @@ internal fun HermesMobileRoot(
     }
 
     // Drop a request that the chat could not apply in time, such as while the first profile loads.
-    LaunchedEffect(launchRequest) {
-        if (launchRequest == null) return@LaunchedEffect
+    // Keyed on the id-carrying launch, so a replacement, even an equal request, restarts its own timeout.
+    LaunchedEffect(launch) {
+        if (launch == null) return@LaunchedEffect
         delay(LaunchRequests.READY_TIMEOUT_MS)
-        onLaunchRequestHandled()
+        onLaunchHandled()
     }
 
-    LaunchedEffect(launchRequest, chatState.loadingSession) {
-        val request = launchRequest ?: return@LaunchedEffect
+    LaunchedEffect(launch, chatState.loadingSession) {
+        val request = launch?.request ?: return@LaunchedEffect
         val outcome = chatViewModel.applyLaunchRequest(request) ?: return@LaunchedEffect
         showQrScanner = false
         selectedTab = MobileTab.CHAT
@@ -110,7 +111,7 @@ internal fun HermesMobileRoot(
         if (outcome.focusComposer) composerFocusRequest++
         if (outcome.startVoice) voiceStartRequest++
         if (outcome.sentPrompt) onFirstSend()
-        onLaunchRequestHandled()
+        onLaunchHandled()
     }
 
     fun send(prompt: String? = null) {

@@ -38,6 +38,8 @@ internal object LaunchRoutes {
     const val EXTRA_PROFILE_ID = "profile_id"
     const val EXTRA_SESSION_ID = "session_id"
     const val EXTRA_PROMPT = "prompt"
+    /** Names the request that [LaunchRequests] holds for the main activity. Not a credential. */
+    const val EXTRA_LAUNCH_ID = "launch_id"
 
     const val ROUTE_OPEN_APP = "open_app"
     const val ROUTE_OPEN_CHAT = "open_chat"
