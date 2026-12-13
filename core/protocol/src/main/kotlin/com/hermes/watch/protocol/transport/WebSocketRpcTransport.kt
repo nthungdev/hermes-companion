@@ -341,8 +341,8 @@ class WebSocketRpcTransport(
                 // Approvals the server announces as events (not as requests) cannot be answered here.
                 if (!pendingApprovals.containsKey(event.request.requestId)) {
                     listener.onEvent(event.copy(request = event.request.copy(actionable = false)))
-                    return
                 }
+                return
             }
             val turn = inFlight?.takeIf { it.sessionId == session }
             if (turn != null && (turn.turnId == null || event.turnId == null || turn.turnId == event.turnId)) {
