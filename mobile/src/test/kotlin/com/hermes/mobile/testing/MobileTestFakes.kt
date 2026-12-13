@@ -232,6 +232,7 @@ class FakeMobileGateway(
     val approvalDecisions = mutableListOf<Pair<String, ApprovalDecision>>()
     val cancelledSessions = mutableListOf<String>()
     var reconnectCount = 0
+    var beforeSubmitReturns: suspend () -> Unit = {}
 
     override suspend fun ensureConnected(): Result<ConnectionState.Connected> {
         if (failConnect) return Result.failure(IOException("Gateway unreachable"))
@@ -266,7 +267,9 @@ class FakeMobileGateway(
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
         if (failSubmitPrompt) throw IOException("Prompt submit failed")
         submittedPrompts += Triple(sessionId, text, model)
-        return "turn-1"
+        val turnId = "turn-${submittedPrompts.size}"
+        beforeSubmitReturns()
+        return turnId
     }
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {

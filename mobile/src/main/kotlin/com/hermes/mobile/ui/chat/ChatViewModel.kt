@@ -14,6 +14,8 @@ import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +80,11 @@ class ChatViewModel(
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
     private var messageCounter = 0
+    private var submission: Job? = null
+    private var cancellation: Job? = null
+    private var sessionLoad: Job? = null
+    private var approvalResponse: Job? = null
+    private var pendingEvents: MutableList<TurnEvent>? = null
 
     init {
         viewModelScope.launch {
@@ -108,7 +115,7 @@ class ChatViewModel(
 
     fun sendPrompt(overrideText: String? = null) {
         val prompt = (overrideText ?: _state.value.draftPrompt).trim()
-        if (prompt.isEmpty() || _state.value.isTurnActive) return
+        if (prompt.isEmpty() || _state.value.isTurnActive || _state.value.loadingSession) return
 
         _state.update { current ->
             current.copy(
@@ -126,23 +133,31 @@ class ChatViewModel(
             )
         }
 
-        viewModelScope.launch {
+        submission = viewModelScope.launch {
             try {
-                gateway.ensureConnected().getOrThrow()
+                cancellation?.join()
+                gateway.ensureConnected().exceptionOrNull()?.let { throw it }
+                ensureActive()
                 val sessionId = _state.value.sessionId ?: gateway.createSession(title = prompt.take(48)).also { id ->
+                    ensureActive()
                     _state.update { it.copy(sessionId = id, sessionTitle = it.sessionTitle ?: prompt.take(48)) }
                 }
+
+                // Events can arrive before submitPrompt returns the ID needed to match them.
+                val events = mutableListOf<TurnEvent>()
+                pendingEvents = events
                 val turnId = gateway.submitPrompt(sessionId, prompt)
+                ensureActive()
+                pendingEvents = null
                 _state.update { current ->
-                    val live = current.liveTurn ?: LiveTurnUi(turnId = turnId, phase = TurnPhase.THINKING)
-                    current.copy(
-                        submitting = false,
-                        liveTurn = if (live.turnId == null) live.copy(turnId = turnId) else live,
-                    )
+                    current.copy(submitting = false, liveTurn = current.liveTurn?.copy(turnId = turnId))
                 }
+                events.forEach(::handleTurnEvent)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
+                pendingEvents = null
                 _state.update {
                     it.copy(
                         submitting = false,
@@ -162,33 +177,42 @@ class ChatViewModel(
     }
 
     fun cancelTurn() {
-        val sessionId = _state.value.sessionId ?: return
-        viewModelScope.launch {
+        val current = _state.value
+        val live = current.liveTurn ?: return
+        val pendingSubmission = submission
+        val submitted = live.turnId != null || pendingEvents != null
+        pendingSubmission?.cancel()
+        pendingEvents = null
+        approvalResponse?.cancel()
+
+        val partial = live.streamingText.trim()
+        val messages = if (partial.isEmpty()) current.messages else current.messages + ChatMessage(
+            id = "msg-${++messageCounter}",
+            author = ChatAuthor.HERMES,
+            text = partial,
+            tools = live.tools,
+        )
+        _state.update {
+            it.copy(
+                submitting = false,
+                messages = messages,
+                liveTurn = null,
+                respondingApproval = false,
+                approvalDetailsExpanded = false,
+                errorMessage = "Turn cancelled",
+            )
+        }
+
+        val sessionId = current.sessionId ?: return
+        if (!submitted) return
+        cancellation = viewModelScope.launch {
+            pendingSubmission?.join()
             try {
                 gateway.cancelTurn(sessionId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Local cancel fallback
-            }
-            _state.update { current ->
-                val partial = current.liveTurn?.streamingText?.trim().orEmpty()
-                val appended = if (partial.isNotEmpty()) {
-                    current.messages + ChatMessage(
-                        id = "msg-${++messageCounter}",
-                        author = ChatAuthor.HERMES,
-                        text = partial,
-                        tools = current.liveTurn?.tools.orEmpty(),
-                    )
-                } else {
-                    current.messages
-                }
-                current.copy(
-                    submitting = false,
-                    messages = appended,
-                    liveTurn = null,
-                    errorMessage = "Turn cancelled",
-                )
+                // The chat has already stopped showing this turn.
             }
         }
     }
@@ -202,9 +226,10 @@ class ChatViewModel(
         if (!pending.actionable || _state.value.respondingApproval) return
 
         _state.update { it.copy(respondingApproval = true, errorMessage = null) }
-        viewModelScope.launch {
+        approvalResponse = viewModelScope.launch {
             try {
                 gateway.respondToApproval(pending.requestId, decision)
+                ensureActive()
                 _state.update { current ->
                     current.copy(
                         respondingApproval = false,
@@ -223,6 +248,7 @@ class ChatViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 _state.update {
                     it.copy(
                         respondingApproval = false,
@@ -234,20 +260,26 @@ class ChatViewModel(
     }
 
     fun openSession(session: SessionSummary) {
+        discardChatWork()
         _state.update {
             it.copy(
                 sessionId = session.id,
                 sessionTitle = session.title ?: "Session ${session.id.take(8)}",
                 messages = emptyList(),
                 liveTurn = null,
+                submitting = false,
+                respondingApproval = false,
+                approvalDetailsExpanded = false,
                 loadingSession = true,
                 errorMessage = null,
                 lastFailedPrompt = null,
             )
         }
-        viewModelScope.launch {
+        sessionLoad = viewModelScope.launch {
             try {
-                when (val transcript = gateway.getTranscript(session.id)) {
+                val transcript = gateway.getTranscript(session.id)
+                ensureActive()
+                when (transcript) {
                     is SessionTranscript.Available -> {
                         val loaded = transcript.messages.map { msg ->
                             ChatMessage(
@@ -275,6 +307,7 @@ class ChatViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 _state.update {
                     it.copy(
                         loadingSession = false,
@@ -286,6 +319,7 @@ class ChatViewModel(
     }
 
     fun newChat() {
+        discardChatWork()
         _state.update {
             it.copy(
                 sessionId = null,
@@ -302,39 +336,45 @@ class ChatViewModel(
         }
     }
 
+    private fun discardChatWork() {
+        submission?.cancel()
+        approvalResponse?.cancel()
+        sessionLoad?.cancel()
+        pendingEvents = null
+    }
+
     private fun handleTurnEvent(event: TurnEvent) {
-        val currentSession = _state.value.sessionId
-        if (event.sessionId != null && currentSession != null && event.sessionId != currentSession) {
+        val current = _state.value
+        val sessionId = current.sessionId ?: return
+        val live = current.liveTurn ?: return
+        if (event.sessionId != null && event.sessionId != sessionId) return
+
+        if (live.turnId == null) {
+            if (event.turnId != null) pendingEvents?.add(event)
             return
         }
+        if (event.turnId != live.turnId && (event.turnId != null || event.sessionId != sessionId)) return
 
         _state.update { state ->
-            val currentLive = state.liveTurn
-            val base = if (currentLive == null || (event.turnId != null && currentLive.turnId != null && currentLive.turnId != event.turnId)) {
-                LiveTurnUi(turnId = event.turnId, phase = TurnPhase.THINKING)
-            } else {
-                currentLive.copy(turnId = currentLive.turnId ?: event.turnId)
-            }
-
             when (event) {
                 is TurnEvent.TurnStarted -> state.copy(
                     submitting = false,
-                    liveTurn = base.copy(phase = TurnPhase.THINKING, statusLine = "Thinking..."),
+                    liveTurn = live.copy(phase = TurnPhase.THINKING, statusLine = "Thinking..."),
                 )
                 is TurnEvent.Commentary -> state.copy(
-                    liveTurn = base.copy(statusLine = event.text),
+                    liveTurn = live.copy(statusLine = event.text),
                 )
                 is TurnEvent.ToolStarted -> state.copy(
-                    liveTurn = base.copy(
+                    liveTurn = live.copy(
                         phase = TurnPhase.RUNNING_TOOL,
                         statusLine = event.summary ?: "Running ${event.toolName}",
-                        tools = base.tools + ToolStatus(event.callId, event.toolName, event.summary, ToolStatus.State.RUNNING),
+                        tools = live.tools + ToolStatus(event.callId, event.toolName, event.summary, ToolStatus.State.RUNNING),
                     ),
                 )
                 is TurnEvent.ToolFinished -> state.copy(
-                    liveTurn = base.copy(
+                    liveTurn = live.copy(
                         phase = TurnPhase.THINKING,
-                        tools = base.tools.map { tool ->
+                        tools = live.tools.map { tool ->
                             if (tool.callId == event.callId) {
                                 tool.copy(state = if (event.success) ToolStatus.State.SUCCEEDED else ToolStatus.State.FAILED)
                             } else {
@@ -344,14 +384,14 @@ class ChatViewModel(
                     ),
                 )
                 is TurnEvent.TextDelta -> state.copy(
-                    liveTurn = base.copy(
+                    liveTurn = live.copy(
                         phase = TurnPhase.RESPONDING,
-                        streamingText = base.streamingText + event.text,
+                        streamingText = live.streamingText + event.text,
                     ),
                 )
                 is TurnEvent.ApprovalRequested -> state.copy(
                     approvalDetailsExpanded = false,
-                    liveTurn = base.copy(
+                    liveTurn = live.copy(
                         phase = TurnPhase.AWAITING_APPROVAL,
                         pendingApproval = event.request,
                         statusLine = "Approval required: ${event.request.toolName}",
@@ -360,19 +400,19 @@ class ChatViewModel(
                 is TurnEvent.ApprovalResolved -> state.copy(
                     approvalDetailsExpanded = false,
                     respondingApproval = false,
-                    liveTurn = base.copy(
+                    liveTurn = live.copy(
                         phase = TurnPhase.THINKING,
                         pendingApproval = null,
                     ),
                 )
                 is TurnEvent.TurnCompleted -> {
-                    val finalText = (event.finalText ?: base.streamingText).trim()
+                    val finalText = (event.finalText ?: live.streamingText).trim()
                     val nextMessages = if (finalText.isNotEmpty()) {
                         state.messages + ChatMessage(
                             id = "msg-${++messageCounter}",
                             author = ChatAuthor.HERMES,
                             text = finalText,
-                            tools = base.tools,
+                            tools = live.tools,
                         )
                     } else {
                         state.messages
@@ -385,13 +425,13 @@ class ChatViewModel(
                 }
                 is TurnEvent.TurnFailed -> {
                     val lastUserPrompt = state.messages.lastOrNull { it.author == ChatAuthor.USER }?.text
-                    val partial = base.streamingText.trim()
+                    val partial = live.streamingText.trim()
                     val nextMessages = if (partial.isNotEmpty()) {
                         state.messages + ChatMessage(
                             id = "msg-${++messageCounter}",
                             author = ChatAuthor.HERMES,
                             text = partial,
-                            tools = base.tools,
+                            tools = live.tools,
                         )
                     } else {
                         state.messages

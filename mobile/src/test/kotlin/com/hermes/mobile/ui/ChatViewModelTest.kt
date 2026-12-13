@@ -14,6 +14,7 @@ import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -187,6 +188,65 @@ class ChatViewModelTest {
         assertNull(vm.state.value.liveTurn)
         assertEquals("Turn cancelled", vm.state.value.errorMessage)
         assertEquals("Partial answer", vm.state.value.messages.last().text)
+        gateway._events.emit(TurnEvent.TextDelta("session-1", "turn-1", "late"))
+        gateway._events.emit(TurnEvent.TurnFailed("session-1", "turn-1", "Cancelled", cancelled = true))
+        gateway._events.emit(TurnEvent.TurnCompleted("session-1", "turn-1", "Late answer"))
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.liveTurn)
+        assertEquals(listOf("Long task", "Partial answer"), vm.state.value.messages.map { it.text })
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun newChatIgnoresOldEventsAndInFlightSubmission() = runTest {
+        val gateway = FakeMobileGateway()
+        val acknowledgement = CompletableDeferred<Unit>()
+        gateway.beforeSubmitReturns = { acknowledgement.await() }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.sendPrompt("Old chat")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.submitting)
+
+        vm.newChat()
+        gateway._events.emit(TurnEvent.TextDelta("session-1", "turn-1", "late"))
+        gateway._events.emit(TurnEvent.TurnCompleted("session-1", "turn-1", "Old answer"))
+        acknowledgement.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.sessionId)
+        assertNull(vm.state.value.liveTurn)
+        assertTrue(vm.state.value.messages.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun submissionReplaysOnlyMatchingEventsThatArrivedBeforeAcknowledgement() = runTest {
+        val gateway = FakeMobileGateway()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.sendPrompt("First prompt")
+        advanceUntilIdle()
+        vm.cancelTurn()
+        advanceUntilIdle()
+
+        val acknowledgement = CompletableDeferred<Unit>()
+        gateway.beforeSubmitReturns = { acknowledgement.await() }
+        vm.sendPrompt("Second prompt")
+        advanceUntilIdle()
+
+        gateway._events.emit(TurnEvent.TurnCompleted("session-1", "turn-1", "Old answer"))
+        gateway._events.emit(TurnEvent.TextDelta("session-1", "turn-2", "New answer"))
+        gateway._events.emit(TurnEvent.TurnCompleted("session-1", "turn-2", null))
+        advanceUntilIdle()
+        acknowledgement.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.liveTurn)
+        assertEquals(listOf("First prompt", "Second prompt", "New answer"), vm.state.value.messages.map { it.text })
         vm.viewModelScope.cancel()
     }
 }
