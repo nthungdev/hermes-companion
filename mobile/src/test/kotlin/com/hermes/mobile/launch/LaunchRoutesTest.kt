@@ -133,4 +133,18 @@ class LaunchRoutesTest {
         assertTrue(resolved == null || !resolved.activityInfo.exported)
         assertNotEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
     }
+
+    @Test
+    fun staticShortcutTargetsThePackageThatIsInstalled() {
+        // shortcuts.xml cannot use manifest placeholders, so a changed applicationId must fail here.
+        val xml = context.resources.getXml(com.hermes.mobile.R.xml.shortcuts)
+        var targetPackage: String? = null
+        while (xml.eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (xml.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "intent") {
+                targetPackage = xml.getAttributeValue("http://schemas.android.com/apk/res/android", "targetPackage")
+            }
+            xml.next()
+        }
+        assertEquals(context.packageName, targetPackage)
+    }
 }
