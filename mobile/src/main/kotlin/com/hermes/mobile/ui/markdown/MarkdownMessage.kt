@@ -124,14 +124,15 @@ internal fun HermesMarkdownText(
         listItemBottom = 2.dp,
     )
 
-    val components = remember(onCopyCode) {
+    val latestOnCopyCode by rememberUpdatedState(onCopyCode)
+    val components = remember {
         markdownComponents(
             codeFence = { model ->
                 val (code, language) = extractFenceContent(model.content, model.node)
                 CodeBlockCard(
                     code = code,
                     language = language,
-                    onCopyCode = onCopyCode,
+                    onCopyCode = { latestOnCopyCode(it) },
                 )
             },
             codeBlock = { model ->
@@ -139,7 +140,7 @@ internal fun HermesMarkdownText(
                 CodeBlockCard(
                     code = code,
                     language = null,
-                    onCopyCode = onCopyCode,
+                    onCopyCode = { latestOnCopyCode(it) },
                 )
             },
         )
@@ -238,7 +239,7 @@ internal fun rememberThrottledMarkdown(
     var rendered by remember { mutableStateOf(text) }
     val latestText by rememberUpdatedState(text)
     LaunchedEffect(Unit) {
-        var lastEmitMs = 0L
+        var lastEmitMs = SystemClock.uptimeMillis()
         snapshotFlow { latestText }
             .conflate()
             .collect { candidate ->
