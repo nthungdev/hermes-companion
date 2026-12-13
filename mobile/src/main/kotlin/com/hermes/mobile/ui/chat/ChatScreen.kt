@@ -73,9 +73,10 @@ fun ChatScreen(
     onToggleApprovalDetails: () -> Unit,
     onNewChat: () -> Unit,
     onOpenSetup: () -> Unit,
+    chatOpenCount: Int = 0,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.liveTurn?.streamingText, state.liveTurn?.pendingApproval) {
+    LaunchedEffect(chatOpenCount, state.messages.size, state.liveTurn?.streamingText, state.liveTurn?.pendingApproval) {
         val liveItems = when {
             state.liveTurn?.pendingApproval != null -> 2
             state.liveTurn != null -> 1

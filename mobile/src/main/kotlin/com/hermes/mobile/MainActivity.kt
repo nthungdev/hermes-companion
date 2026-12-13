@@ -1,6 +1,7 @@
 package com.hermes.mobile
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -26,6 +27,8 @@ class MainActivity : ComponentActivity() {
     private val container get() = (application as HermesMobileApp).container
     private var incomingConfigureUri by mutableStateOf<String?>(null)
     private var notificationChat by mutableStateOf<NotificationChat?>(null)
+    // The fragment version check applies to FragmentActivity. This activity uses ComponentActivity.
+    @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         container.turnNotifications.refreshPermission()
     }

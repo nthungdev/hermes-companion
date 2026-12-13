@@ -15,7 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -46,6 +48,7 @@ internal fun HermesMobileRoot(
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
+    var chatOpenCount by remember { mutableIntStateOf(0) }
 
     val companionState by companionViewModel.state.collectAsStateWithLifecycle()
     val chatState by chatViewModel.state.collectAsStateWithLifecycle()
@@ -62,13 +65,12 @@ internal fun HermesMobileRoot(
 
     LaunchedEffect(notificationChat, chatState.isTurnActive) {
         val target = notificationChat ?: return@LaunchedEffect
-        if (chatViewModel.openNotification(target.destination)) {
-            showQrScanner = false
-            selectedTab = MobileTab.CHAT
-            onNotificationChatHandled()
-        } else if (!chatState.isTurnActive) {
-            onNotificationChatHandled()
-        }
+        val opened = chatViewModel.openNotification(target.destination)
+        if (!opened && chatState.isTurnActive) return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        onNotificationChatHandled()
     }
 
     fun send(prompt: String? = null) {
@@ -140,11 +142,12 @@ internal fun HermesMobileRoot(
             when (selectedTab) {
                 MobileTab.CHAT -> ChatScreen(
                     state = chatState,
+                    chatOpenCount = chatOpenCount,
                     onDraftChange = chatViewModel::onDraftChange,
                     onSendPrompt = { send() },
                     onSelectQuickPrompt = { send(it) },
                     onCancelTurn = chatViewModel::cancelTurn,
-                    onRetryLast = { send(chatState.lastFailedPrompt) },
+                    onRetryLast = { chatState.lastFailedPrompt?.let { send(it) } },
                     onRespondApproval = chatViewModel::respondToApproval,
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
