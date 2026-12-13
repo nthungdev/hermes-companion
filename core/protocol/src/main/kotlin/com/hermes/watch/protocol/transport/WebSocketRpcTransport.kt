@@ -9,6 +9,7 @@ import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
@@ -514,6 +515,12 @@ class WebSocketRpcTransport(
             SessionSummary(id, s.title, epochMs(s.updatedAt), s.preview ?: s.lastMessage)
         }
     }
+
+    // The gateway exposes transcript history on its authenticated HTTP session endpoint.
+    private val transcriptReader by lazy { HttpSseTransport(config, client, scope, listener) }
+
+    override suspend fun getTranscript(sessionId: String): SessionTranscript =
+        transcriptReader.getTranscript(sessionId)
 
     override suspend fun createSession(title: String?): String {
         val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())

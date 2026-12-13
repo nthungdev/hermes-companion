@@ -120,12 +120,15 @@ class HttpSseTransport(
     override suspend fun describeRuntime(): RuntimeInfo = runtime
 
     override suspend fun listSessions(limit: Int): List<SessionSummary> {
-        // The session list endpoint is unverified on 0.21.5, so any failure degrades to the local list.
-        val remote = runCatching {
+        val remote = redactingIo("List sessions", config.token) {
             get("/api/sessions?limit=$limit", auth = true).use { response ->
-                if (!response.isSuccessful) null else parseSessionList(response.body.string())
+                when (response.code) {
+                    404, 405, 501 -> null
+                    in 200..299 -> parseSessionList(response.body.string())
+                    else -> throw GatewayException("Could not list sessions: HTTP ${response.code}", httpCode = response.code)
+                }
             }
-        }.getOrNull()
+        }
         return remote ?: localSessions.values
             .sortedByDescending { it.updatedAtEpochMs ?: 0L }
             .take(limit)
