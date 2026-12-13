@@ -540,10 +540,8 @@ class WebSocketRpcTransport(
     }
 
     // The gateway exposes transcript history on its authenticated HTTP session endpoint.
-    private val transcriptReader by lazy { HttpSseTransport(config, client, scope, listener) }
-
     override suspend fun getTranscript(sessionId: String): SessionTranscript =
-        transcriptReader.getTranscript(sessionId)
+        readSessionTranscript(client, base, config.token, sessionId)
 
     override suspend fun createSession(title: String?): String {
         val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())
