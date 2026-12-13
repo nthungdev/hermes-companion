@@ -50,10 +50,6 @@ android {
     val allowDebugSigning = providers.gradleProperty("allowDebugSigning")
         .orElse(providers.environmentVariable("HERMES_ALLOW_DEBUG_SIGNING"))
         .orNull?.trim().equals("true", ignoreCase = true)
-    val releaseArtifactRequested = gradle.startParameter.taskNames.any {
-        Regex("(^|:)(assemble|bundle|package)(\\w*Release)?$", RegexOption.IGNORE_CASE).containsMatchIn(it)
-    }
-
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -80,12 +76,26 @@ android {
                     )
                     signingConfig = signingConfigs.getByName("debug")
                 }
-                releaseArtifactRequested -> throw GradleException(
-                    "Release signing properties are not set for ${project.path}. Set HERMES_RELEASE_STORE_FILE, " +
-                        "HERMES_RELEASE_STORE_PASSWORD, HERMES_RELEASE_KEY_ALIAS and HERMES_RELEASE_KEY_PASSWORD, " +
-                        "or pass -PallowDebugSigning=true to sign with the debug key for local or CI builds.",
+                // Otherwise the release variant stays unsigned. The task graph check below fails the build
+                // if anything tries to package or install it.
+            }
+        }
+    }
+
+    if (!hasReleaseSigning && !allowDebugSigning) {
+        // Inspect the resolved task graph, not the command line, so task abbreviations, installRelease,
+        // and tasks that depend on packaging all fail closed. Tests and lint never package the release variant.
+        val modulePath = project.path
+        val packagesRelease = Regex("^(package|sign|install)\\w*Release(Bundle)?$")
+        gradle.taskGraph.whenReady {
+            val packaging = allTasks.filter { it.project.path == modulePath && packagesRelease.matches(it.name) }
+            if (packaging.isNotEmpty()) {
+                throw GradleException(
+                    "Release signing properties are not set for $modulePath (${packaging.first().path}). " +
+                        "Set HERMES_RELEASE_STORE_FILE, HERMES_RELEASE_STORE_PASSWORD, HERMES_RELEASE_KEY_ALIAS " +
+                        "and HERMES_RELEASE_KEY_PASSWORD, or pass -PallowDebugSigning=true to sign with the debug " +
+                        "key for local or CI builds.",
                 )
-                // Otherwise (tests, lint, debug builds) the release variant stays unsigned and is never packaged.
             }
         }
     }
