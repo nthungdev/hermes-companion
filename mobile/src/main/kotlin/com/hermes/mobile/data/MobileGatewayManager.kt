@@ -81,7 +81,11 @@ class MobileGatewayManager(
     private val demoClient: HermesGatewayClient,
     scope: CoroutineScope,
 ) : MobileGateway {
-    private data class ProfileClient(val profile: GatewayProfileScope, val client: HermesGatewayClient)
+    private data class ProfileClient(
+        val profile: GatewayProfileScope,
+        val client: HermesGatewayClient,
+        val baselineOrdinal: Long = client.currentEventOrdinal,
+    )
 
     private val activeClient = MutableStateFlow<ProfileClient?>(null)
     private val connectMutex = Mutex()
@@ -115,10 +119,18 @@ class MobileGatewayManager(
         }
     }
 
-    override fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> =
-        activeClient.flatMapLatest {
-            if (it?.profile == profile) it.client.eventDeliveries else emptyFlow()
+    override fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> {
+        val initialClient = activeClient.value?.takeIf { it.profile == profile }
+        val initialOrdinal = initialClient?.client?.currentEventOrdinal ?: 0L
+        return activeClient.flatMapLatest { bound ->
+            if (bound?.profile != profile) {
+                emptyFlow()
+            } else {
+                val after = if (bound === initialClient) initialOrdinal else bound.baselineOrdinal
+                bound.client.eventDeliveriesFrom(after)
+            }
         }.buffer(0)
+    }
 
     override suspend fun ensureConnected(): Result<ConnectionState.Connected> =
         connectionResult { connect() }

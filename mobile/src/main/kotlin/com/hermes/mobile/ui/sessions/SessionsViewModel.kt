@@ -74,11 +74,15 @@ class SessionsViewModel(
                     transcriptRefresh?.cancel()
                     profile = scope
                     loadingProfile = false
-                    offlineConnection = false
+                    offlineConnection = gateway.connectionState.value.let {
+                        it is ConnectionState.Failed || it is ConnectionState.Reconnecting
+                    }
                     _state.value = SessionsUiState(loading = true, profile = scope)
                     refresh()
                     scope.cacheId?.let { id ->
-                        history?.sessions(id)?.collect { sessions -> _state.update { it.copy(sessions = sessions) } }
+                        history?.sessions(id)?.collect { sessions ->
+                            _state.update { it.copy(sessions = sessions, offline = it.offline && sessions.isNotEmpty()) }
+                        }
                     }
                 }
             }
@@ -119,6 +123,7 @@ class SessionsViewModel(
                 }
                 val list = scope.runForProfile { gateway.listSessions(RoomChatHistoryRepository.SESSION_LIMIT) }
                 ensureActive()
+                offlineConnection = false
                 if (profileId != null && history != null) {
                     history.cacheSessions(profileId, list)
                     val cached = history.sessions(profileId).first()
@@ -130,6 +135,7 @@ class SessionsViewModel(
                 throw e
             } catch (e: Exception) {
                 ensureActive()
+                offlineConnection = true
                 _state.update {
                     it.copy(
                         loading = false,
@@ -200,8 +206,8 @@ class SessionsViewModel(
     }
 
     private fun CachedHistory.viewer(offline: Boolean = false, cached: Boolean = false): TranscriptViewerState.Loaded {
-        val interrupted = unfinishedTurn?.let {
-            CachedMessage(TranscriptMessage.Speaker.HERMES, it.partialText, interrupted = true)
+        val interrupted = unfinishedTurn?.takeIf { it.partialText.isNotBlank() || it.tools.isNotEmpty() }?.let {
+            CachedMessage(TranscriptMessage.Speaker.HERMES, it.partialText.trim(), it.tools, interrupted = true)
         }
         return TranscriptViewerState.Loaded(messages + listOfNotNull(interrupted), hasOlderMessages, offline, cached)
     }

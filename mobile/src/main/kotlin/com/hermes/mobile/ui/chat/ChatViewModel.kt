@@ -124,6 +124,7 @@ class ChatViewModel(
 
     private var pendingEvents: PendingEvents? = null
     private var streamGap = false
+    private var lastReplayGeneration: Long? = null
     private var eventsJob: Job? = null
     private var profile: GatewayProfileScope? = null
     private var profileReady = history == null
@@ -138,6 +139,17 @@ class ChatViewModel(
                 val current = _state.value
                 val connected = connection is ConnectionState.Connected
                 val automaticReplay = previous is ConnectionState.Reconnecting
+                val connectedState = connection as? ConnectionState.Connected
+                val epochMismatch = connectedState != null &&
+                    current.liveTurn?.cursor?.epoch != null &&
+                    connectedState.replayEpoch != null &&
+                    connectedState.replayEpoch != current.liveTurn.cursor.epoch
+                val generationChanged = connectedState != null &&
+                    lastReplayGeneration != null &&
+                    connectedState.replayGeneration != lastReplayGeneration
+                if (connectedState != null) lastReplayGeneration = connectedState.replayGeneration
+                val replayLost = connectedState?.replayReset == true || epochMismatch || generationChanged
+                if (replayLost && current.liveTurn != null) streamGap = true
                 previous = connection
                 _state.update {
                     it.copy(
@@ -146,19 +158,19 @@ class ChatViewModel(
                         liveTurn = if (history == null || it.liveTurn?.turnId == null) it.liveTurn else {
                             when {
                                 !connected -> it.liveTurn.copy(interrupted = true, pendingApproval = null)
-                                automaticReplay && !streamGap -> it.liveTurn.copy(interrupted = false)
+                                automaticReplay && !streamGap && !replayLost -> it.liveTurn.copy(interrupted = false)
                                 else -> it.liveTurn
                             }
                         },
                     )
                 }
                 if (connected && sessionLoad?.isActive != true &&
-                    (current.offline || current.liveTurn?.interrupted == true)
+                    (current.offline || current.liveTurn?.interrupted == true || replayLost)
                 ) {
-                    if (automaticReplay && current.liveTurn != null && !streamGap) {
+                    if (automaticReplay && current.liveTurn?.turnId != null && !streamGap && !replayLost) {
                         _state.update { it.copy(offline = false, showingCached = false) }
                     } else {
-                        retrySync()
+                        syncSelectedChat(forceTranscript = replayLost || streamGap)
                     }
                 }
             }
@@ -182,6 +194,7 @@ class ChatViewModel(
         profileReady = false
         sessionSummary = null
         hasOlderMessages = false
+        lastReplayGeneration = (gateway.connectionState.value as? ConnectionState.Connected)?.replayGeneration
         _state.value = ChatUiState(
             quickPrompts = _state.value.quickPrompts,
             isDemoMode = scope.demo,
@@ -193,9 +206,10 @@ class ChatViewModel(
                 val ordinal = delivery.ordinal
                 val previous = lastOrdinal
                 lastOrdinal = ordinal
-                if (ordinal != null && previous != null && ordinal > previous + 1) {
+                if (delivery.gapBefore || (ordinal != null && previous != null && ordinal > previous + 1)) {
                     val buffer = pendingEvents
-                    if (buffer != null) buffer.markIncomplete() else interruptStream()
+                    if (buffer != null) buffer.markIncomplete() else interruptStream(forceTranscript = true)
+                    return@collect
                 }
                 handleTurnEvent(delivery.event)
             }
@@ -229,6 +243,7 @@ class ChatViewModel(
         if (!profileReady || prompt.isEmpty() || _state.value.isTurnActive || _state.value.loadingSession) return
         // Do not let a background refresh replace messages once the user starts a turn.
         sessionLoad?.cancel()
+        streamGap = false
         val scope = profile
 
         _state.update { current ->
@@ -286,7 +301,7 @@ class ChatViewModel(
                         submitting = false,
                         liveTurn = it.liveTurn.takeIf { mayHaveSubmitted && scope?.cacheId != null }
                             ?.copy(interrupted = true),
-                        offline = it.showingCached,
+                        offline = it.showingCached || (mayHaveSubmitted && scope?.cacheId != null),
                         errorMessage = e.message ?: "Could not send prompt",
                         lastFailedPrompt = prompt.takeUnless { mayHaveSubmitted && scope?.cacheId != null },
                     )
@@ -508,15 +523,23 @@ class ChatViewModel(
             val recovering = current.liveTurn
             if (current.sessionId != session.id || (recovering != null) != recoverTurn ||
                 recovering?.turnId != expectedTurn?.turnId
-            ) return
+            ) {
+                streamGap = false
+                return
+            }
             val currentHistory = current.toHistory()
-            val local = if (recovering == null) currentHistory else currentHistory.copy(
-                messages = currentHistory.messages + CachedMessage(
-                    TranscriptMessage.Speaker.HERMES, recovering.streamingText, recovering.tools, interrupted = true,
-                ),
-                unfinishedTurn = null,
-                locallyUpdated = true,
-            )
+            val local = if (recovering == null) currentHistory else {
+                val partial = recovering.streamingText.trim()
+                val interrupted = if (partial.isNotEmpty() || recovering.tools.isNotEmpty()) {
+                    listOf(CachedMessage(TranscriptMessage.Speaker.HERMES, partial, recovering.tools, interrupted = true))
+                } else {
+                    emptyList()
+                }
+                currentHistory.copy(
+                    messages = currentHistory.messages + interrupted,
+                    unfinishedTurn = null,
+                )
+            }
             val stored = if (transcript is SessionTranscript.Available) {
                 val remote = CachedHistory(
                     transcript.messages.map { CachedMessage(it.speaker, it.text) },
@@ -525,10 +548,12 @@ class ChatViewModel(
                 if (profileId != null && history != null) {
                     if (recovering != null) {
                         // Reconcile against the fetched transcript before clearing the unfinished checkpoint.
-                        reconcileHistory(local, remote).also { history.saveChat(profileId, session, it) }
+                        history.cacheTranscript(profileId, session, transcript, recoveredLocal = local)
                     } else {
                         history.cacheTranscript(profileId, session, transcript)
                     }
+                } else if (recovering != null) {
+                    reconcileHistory(local, remote, locallyUpdated = true).history
                 } else {
                     remote
                 }
@@ -623,12 +648,13 @@ class ChatViewModel(
             }
         }
         if (pendingEvents === events) pendingEvents = null
-        return !events.incomplete
+        return !events.incomplete && !streamGap
     }
 
     private fun interruptStream(forceTranscript: Boolean = false) {
         val live = _state.value.liveTurn ?: return
         streamGap = true
+        pendingEvents?.markIncomplete()
         _state.update { it.copy(liveTurn = live.copy(interrupted = true, pendingApproval = null), showingCached = true) }
         syncSelectedChat(forceTranscript)
     }
@@ -663,10 +689,22 @@ class ChatViewModel(
         if (event.turnId != live.turnId && (event.turnId != null || event.sessionId != sessionId)) return
         val eventSeq = event.seq
         val cursor = live.cursor
-        if (eventSeq != null && cursor != null && event.replayEpoch == cursor.epoch && eventSeq <= cursor.seq) return
         if (event is TurnEvent.TurnFailed && event.replayUnavailable && profile?.cacheId != null) {
             interruptStream(forceTranscript = true)
             return
+        }
+        if (cursor != null && eventSeq != null) {
+            val epochChanged = cursor.epoch != null && event.replayEpoch != null && event.replayEpoch != cursor.epoch
+            if (epochChanged) {
+                interruptStream(forceTranscript = true)
+                return
+            }
+            if (eventSeq <= cursor.seq) return
+            val seqGap = eventSeq > cursor.seq + 1
+            if (seqGap && !(event is TurnEvent.TurnCompleted && event.finalText != null)) {
+                interruptStream(forceTranscript = true)
+                return
+            }
         }
 
         _state.update { state ->
