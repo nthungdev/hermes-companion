@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
 import com.hermes.watch.protocol.SessionSummary
 import kotlinx.coroutines.flow.Flow
 
@@ -71,9 +72,20 @@ internal interface ChatHistoryDao {
 
     @Query("DELETE FROM active_chat WHERE profileId NOT IN (:profileIds)")
     suspend fun deleteOtherActiveChats(profileIds: List<String>)
+
+    @Query("DELETE FROM cached_session")
+    suspend fun deleteAllSessions()
+
+    @Query("DELETE FROM active_chat")
+    suspend fun deleteAllActiveChats()
 }
 
 @Database(entities = [CachedSessionEntity::class, ActiveChatEntity::class], version = 1, exportSchema = true)
 internal abstract class ChatHistoryDatabase : RoomDatabase() {
     abstract fun history(): ChatHistoryDao
+
+    companion object {
+        const val DATABASE_NAME = "chat_history.db"
+        val MIGRATIONS: Array<Migration> = emptyArray()
+    }
 }

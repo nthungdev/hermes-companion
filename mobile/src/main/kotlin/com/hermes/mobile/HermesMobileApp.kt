@@ -54,7 +54,9 @@ class MobileContainer(private val context: Context) {
     val history: ChatHistoryRepository get() = roomHistory
 
     private val roomHistory: RoomChatHistoryRepository by lazy {
-        val database = Room.databaseBuilder(context, ChatHistoryDatabase::class.java, "chat_history.db").build()
+        val database = Room.databaseBuilder(context, ChatHistoryDatabase::class.java, ChatHistoryDatabase.DATABASE_NAME)
+            .addMigrations(*ChatHistoryDatabase.MIGRATIONS)
+            .build()
         RoomChatHistoryRepository(database, configStore).also { history ->
             // Reconcile deletions on startup, including a process stopped between DataStore and Room writes.
             appScope.launch { history.purgeDeletedProfiles() }
