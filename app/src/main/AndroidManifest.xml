@@ -87,6 +87,10 @@
                     android:host="*"
                     android:pathPrefix="/hermes/v1/config"
                     android:scheme="wear" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/hermes/v1/quick-prompts"
+                    android:scheme="wear" />
             </intent-filter>
         </service>
 
