@@ -16,4 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "hermes-watch"
 include(":app")
+include(":mobile")
 include(":core:protocol")

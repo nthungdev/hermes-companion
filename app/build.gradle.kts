@@ -12,7 +12,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.hermes.watch"
+        applicationId = "app.hungnguyen.hermes"
         minSdk = 33
         targetSdk = 36
         versionCode = 1
@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
+    implementation(libs.kotlinx.coroutines.play.services)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -67,6 +68,8 @@ dependencies {
     implementation(libs.wear.compose.navigation)
     implementation(libs.wear.compose.ui.tooling)
     implementation(libs.wear.input)
+    implementation(libs.wear.remote.interactions)
+    implementation(libs.play.services.wearable)
 
     implementation(libs.wear.tiles)
     implementation(libs.wear.protolayout)
