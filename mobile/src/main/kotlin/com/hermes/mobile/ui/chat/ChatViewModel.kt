@@ -29,7 +29,9 @@ import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -114,6 +116,11 @@ class ChatViewModel internal constructor(
     private var submission: Job? = null
     private var cancellation: Job? = null
     private var sessionLoad: Job? = null
+    private var finishedSessionLoad: Job? = null
+    // A job stays `isActive` until its completion is processed, after its body has already stopped reading state.
+    // Treating it as busy then drops a recovery request that nothing else will pick up.
+    private val sessionLoadBusy: Boolean
+        get() = sessionLoad?.let { it.isActive && it !== finishedSessionLoad } == true
     private var clearSelection: Job? = null
     private var approvalResponse: Job? = null
     private class PendingEvents {
@@ -190,7 +197,7 @@ class ChatViewModel internal constructor(
                     } else {
                         finishTurn(TurnResult.Failed)
                     }
-                } else if (connected && sessionLoad?.isActive != true &&
+                } else if (connected && !sessionLoadBusy &&
                     (current.offline || current.liveTurn?.interrupted == true || replayLost)
                 ) {
                     if (automaticReplay && current.liveTurn?.turnId != null && !streamGap && !replayLost) {
@@ -245,7 +252,7 @@ class ChatViewModel internal constructor(
                 handleTurnEvent(delivery.event)
             }
         }
-        sessionLoad = viewModelScope.launch {
+        sessionLoad = launchSessionLoad {
             try {
                 clearSelection?.join()
                 val saved = scope.cacheId?.let { history?.activeChat(it) }
@@ -544,7 +551,7 @@ class ChatViewModel internal constructor(
         discardChatWork()
         val scope = profile
         showCachedChat(CachedChat(session, null))
-        sessionLoad = viewModelScope.launch {
+        sessionLoad = launchSessionLoad {
             try {
                 clearSelection?.join()
                 val target = ChatGateway(configStore.settings.first())
@@ -566,9 +573,17 @@ class ChatViewModel internal constructor(
 
     private fun syncSelectedChat(forceTranscript: Boolean = false) {
         val session = sessionSummary ?: return
-        if (sessionLoad?.isActive == true || _state.value.submitting) return
+        if (sessionLoadBusy || _state.value.submitting) return
         val scope = profile
-        sessionLoad = viewModelScope.launch { refreshSelectedChat(scope, session, forceTranscript) }
+        sessionLoad = launchSessionLoad { refreshSelectedChat(scope, session, forceTranscript) }
+    }
+
+    private fun launchSessionLoad(block: suspend CoroutineScope.() -> Unit): Job = viewModelScope.launch {
+        try {
+            block()
+        } finally {
+            finishedSessionLoad = coroutineContext.job
+        }
     }
 
     private fun showCachedChat(saved: CachedChat) {
