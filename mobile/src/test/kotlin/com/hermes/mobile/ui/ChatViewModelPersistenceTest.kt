@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -704,7 +705,7 @@ class ChatViewModelPersistenceTest {
                 val completed = vm.state.first { it.liveTurn == null && it.messages.size == 2 }
                 assertEquals("Bearer secret-token ok", completed.messages.last().text)
                 assertEquals("Bearer secret-token ok", repository.latestReply(profile.id).first { it != null })
-                testScheduler.advanceUntilIdle()
+                awaitNotification { notifications.results.isNotEmpty() }
                 assertEquals(listOf(TurnResult.Reply("Bearer *** ok")), notifications.results)
                 assertEquals(1, notifications.destinations.size)
                 assertEquals("session-1", notifications.destinations.single().sessionId)
@@ -747,7 +748,7 @@ class ChatViewModelPersistenceTest {
 
                 delegate._connectionState.value = ConnectionState.Disconnected
                 val interrupted = vm.state.first { it.liveTurn?.interrupted == true }
-                testScheduler.advanceUntilIdle()
+                awaitNotification { notifications.results.isNotEmpty() }
                 assertEquals("All services ", interrupted.liveTurn?.streamingText)
                 assertEquals(listOf(TurnResult.Failed), notifications.results)
 
@@ -767,6 +768,22 @@ class ChatViewModelPersistenceTest {
         override fun sessionReady(destination: ChatDestination) { destinations += destination }
         override fun approvalChanged(approval: ApprovalRequest?, safeSummary: String) { approvals += approval to safeSummary }
         override fun finished(result: TurnResult) { results += result }
+    }
+
+    /**
+     * The view model saves the chat to Room before it posts the turn result. Room finishes the
+     * write on its own thread, so the view model resumes on the test dispatcher only after that
+     * thread hands control back. advanceUntilIdle alone can return before that happens.
+     */
+    private suspend fun TestScope.awaitNotification(condition: () -> Boolean) {
+        // Real-time deadline: withTimeout would use the test scheduler's virtual clock.
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (true) {
+            testScheduler.advanceUntilIdle()
+            if (condition()) return
+            check(System.nanoTime() < deadline) { "Notification was not posted within 5 seconds" }
+            withContext(Dispatchers.Default) { delay(10) }
+        }
     }
 
     private suspend fun saveCheckpoint(savedCursor: TurnCursor = cursor) {
