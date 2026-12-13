@@ -43,11 +43,14 @@ class MainActivity : ComponentActivity() {
                     ChatViewModel(
                         gateway = container.gateway,
                         configStore = container.configStore,
+                        history = container.history,
                     )
                 }
                 val sessionsVm = viewModel {
                     SessionsViewModel(
                         gateway = container.gateway,
+                        configStore = container.configStore,
+                        history = container.history,
                     )
                 }
                 HermesMobileRoot(

@@ -517,7 +517,7 @@ class CompanionViewModel(
         val previousToken = if (activate) configStore.readToken(active?.id) else null
         val saved = if (settings.profiles.isEmpty() && validated.profileId == null) {
             configStore.save(MobileConfig(validated.url, validated.ticketEndpoint, validated.model), validated.token)
-            profile
+            configStore.settings.first().activeProfile ?: profile
         } else {
             configStore.saveProfile(profile, validated.token, activate)
         }
@@ -558,7 +558,10 @@ class CompanionViewModel(
             }
         }
         val lookupId = current.editingProfileId ?: current.activeProfileId
-        val effectiveToken = typedToken ?: configStore.readToken(lookupId)
+        val savedProfile = configStore.settings.first().profiles.firstOrNull { it.id == lookupId }
+        val effectiveToken = typedToken ?: savedProfile
+            ?.takeIf { it.gatewayUrl == normalizedUrl }
+            ?.let { configStore.readToken(it.id) }
 
         val ticket = current.ticketEndpoint.trim().takeIf { it.isNotEmpty() }
         MobileConfigValidator.validateTicketEndpoint(ticket, normalizedUrl)?.let { err ->

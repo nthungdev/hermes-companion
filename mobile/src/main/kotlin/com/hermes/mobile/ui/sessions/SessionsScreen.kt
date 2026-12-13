@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.mobile.ui.CachedHistoryNotice
 import com.hermes.watch.protocol.TranscriptMessage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -145,7 +146,10 @@ fun SessionsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    state.errorMessage?.let { error ->
+                    if (state.offline) {
+                        item(key = "sessions-offline") { CachedHistoryNotice() }
+                    }
+                    state.errorMessage?.takeUnless { state.offline }?.let { error ->
                         item(key = "sessions-error") {
                             Text(
                                 text = error,
@@ -296,6 +300,18 @@ private fun TranscriptViewerScreen(
                 }
             }
             is TranscriptViewerState.Loaded -> {
+                if (transcriptState.offline || transcriptState.cached) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CachedHistoryNotice(offline = transcriptState.offline)
+                        if (transcriptState.offline) {
+                            Spacer(Modifier.weight(1f))
+                            OutlinedButton(onClick = onRetry) { Text("Retry") }
+                        }
+                    }
+                }
                 if (transcriptState.messages.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -348,7 +364,11 @@ private fun TranscriptViewerScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
-                                            text = if (isUser) "You" else "Hermes",
+                                            text = when {
+                                                msg.interrupted -> "Hermes · Interrupted"
+                                                isUser -> "You"
+                                                else -> "Hermes"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

@@ -126,6 +126,7 @@ fun HermesMobileRoot(
                     onRespondApproval = chatViewModel::respondToApproval,
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
+                    onRetrySync = chatViewModel::retrySync,
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
                 )
                 MobileTab.SESSIONS -> SessionsScreen(

@@ -120,7 +120,7 @@ class DataStoreMobileConfigRepository(
         val current = settings.first()
         val existing = current.activeProfile
         val profile = GatewayProfile(
-            id = existing?.id ?: MobileSettingsState.DEFAULT_PROFILE_ID,
+            id = existing?.id.orEmpty(),
             name = existing?.name?.takeIf { it.isNotBlank() } ?: defaultProfileName(config.gatewayUrl),
             gatewayUrl = config.gatewayUrl,
             ticketEndpoint = config.ticketEndpoint,
@@ -149,16 +149,19 @@ class DataStoreMobileConfigRepository(
             null
         }
 
+        var saved = normalized
         store.edit { prefs ->
             val state = parseSettings(prefs)
             val updatedProfiles = state.profiles.toMutableList()
             val idx = updatedProfiles.indexOfFirst { it.id == assignedId }
-            if (idx >= 0) updatedProfiles[idx] = normalized else updatedProfiles += normalized
+            // Changing the gateway URL creates a new history and credential boundary.
+            val replacingGateway = idx >= 0 && updatedProfiles[idx].gatewayUrl != normalized.gatewayUrl
+            saved = if (replacingGateway) normalized.copy(id = UUID.randomUUID().toString()) else normalized
+            if (idx >= 0) updatedProfiles[idx] = saved else updatedProfiles += saved
 
             val tokenMap = profileTokens(prefs).toMutableMap()
-            if (ciphertext != null) {
-                tokenMap[assignedId] = ciphertext
-            }
+            if (replacingGateway) tokenMap.remove(assignedId)
+            if (ciphertext != null) tokenMap[saved.id] = ciphertext
 
             prefs[Keys.PROFILES_JSON] = json.encodeToString(ListSerializer(GatewayProfile.serializer()), updatedProfiles)
             prefs[Keys.PROFILE_TOKENS] = json.encodeToString(
@@ -166,8 +169,8 @@ class DataStoreMobileConfigRepository(
                 tokenMap,
             )
             prefs.remove(Keys.TOKEN_CIPHERTEXT)
-            if (activate || state.activeProfile == null) {
-                prefs[Keys.ACTIVE_PROFILE_ID] = assignedId
+            if (activate || state.activeProfile == null || state.activeProfile?.id == assignedId && replacingGateway) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = saved.id
                 prefs[Keys.GATEWAY_URL] = normalized.gatewayUrl
                 if (normalized.ticketEndpoint == null) {
                     prefs.remove(Keys.TICKET_ENDPOINT)
@@ -181,7 +184,7 @@ class DataStoreMobileConfigRepository(
                 }
             }
         }
-        return normalized
+        return saved
     }
 
     override suspend fun selectProfile(profileId: String) {

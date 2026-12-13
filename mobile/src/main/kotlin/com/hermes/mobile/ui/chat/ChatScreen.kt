@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hermes.mobile.ui.CachedHistoryNotice
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
@@ -73,6 +74,7 @@ fun ChatScreen(
     onToggleApprovalDetails: () -> Unit,
     onNewChat: () -> Unit,
     onOpenSetup: () -> Unit,
+    onRetrySync: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.messages.size, state.liveTurn?.streamingText, state.liveTurn?.pendingApproval) {
@@ -106,6 +108,19 @@ fun ChatScreen(
                 }
             },
         )
+
+        if (state.showingCached || state.offline) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CachedHistoryNotice(offline = state.offline)
+                if (state.offline) {
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(onClick = onRetrySync) { Text("Retry") }
+                }
+            }
+        }
 
         if (state.loadingSession) {
             Box(
@@ -274,7 +289,11 @@ private fun MessageBubble(message: ChatMessage) {
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = if (isUser) "You" else "Hermes",
+                    text = when {
+                        message.interrupted -> "Hermes · Interrupted"
+                        isUser -> "You"
+                        else -> "Hermes"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -319,7 +338,7 @@ private fun LiveTurnCard(
                         TurnPhase.FAILED -> "Failed"
                         TurnPhase.CANCELLED -> "Cancelled"
                     }
-                    Text(phaseLabel, style = MaterialTheme.typography.labelLarge)
+                    Text(if (live.interrupted) "Interrupted" else phaseLabel, style = MaterialTheme.typography.labelLarge)
                 }
                 live.statusLine?.let { status ->
                     Text(
