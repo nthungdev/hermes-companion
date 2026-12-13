@@ -1,7 +1,9 @@
 package com.hermes.watch.protocol
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
 /**
@@ -19,6 +21,10 @@ interface HermesGatewayClient {
 
     /** Raw turn events in arrival order, already de-duplicated by sequence number. */
     val events: SharedFlow<TurnEvent>
+
+    /** Ordinals let consumers catch up if their bounded event buffer overflows. */
+    val eventDeliveries: Flow<TurnEventDelivery>
+        get() = events.map { TurnEventDelivery(it) }
 
     /** The in-flight (or last finished) turn, assembled from [events]. Null before the first turn. */
     val activeTurn: StateFlow<TurnSnapshot?>
@@ -144,6 +150,8 @@ enum class ApprovalDecision(val wireValue: String) {
     ALWAYS_ALLOW_SESSION("always_allow"),
     DECLINE("decline"),
 }
+
+data class TurnEventDelivery(val event: TurnEvent, val ordinal: Long? = null)
 
 @Serializable
 data class TurnCursor(val seq: Long, val epoch: String?)
