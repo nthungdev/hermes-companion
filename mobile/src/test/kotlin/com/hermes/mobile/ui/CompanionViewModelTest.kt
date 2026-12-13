@@ -3,6 +3,7 @@ package com.hermes.mobile.ui
 import androidx.lifecycle.viewModelScope
 import com.hermes.mobile.data.GatewayProfile
 import com.hermes.mobile.data.MobileConfig
+import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.sync.WatchNode
 import com.hermes.mobile.testing.FakeMobileConfigStore
 import com.hermes.mobile.testing.FakeMobileGateway
@@ -15,11 +16,13 @@ import com.hermes.watch.protocol.WatchSyncContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -239,6 +242,148 @@ class CompanionViewModelTest {
         sync.promptsAcksFlow.emit(WatchSyncContract.QuickPromptsAckPayload(accepted = true, count = 4))
         advanceUntilIdle()
         assertEquals("Synced 4 quick prompts to watch", vm.state.value.promptsSyncStatus)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun editingGatewayUrlToDifferentOriginClearsTypedAndSavedTokenBeforeTestSaveOrSync() = runTest {
+        val delegate = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://first.example.com"),
+            initialToken = "saved-token-first",
+        )
+        val savedProfileTokens = mutableListOf<Pair<String, String?>>()
+        val store = object : MobileConfigRepository by delegate {
+            override suspend fun saveProfile(
+                profile: GatewayProfile,
+                token: String?,
+                activate: Boolean,
+            ): GatewayProfile {
+                savedProfileTokens += profile.gatewayUrl to token
+                val existing = delegate.settings.first().profiles.firstOrNull { it.id == profile.id }
+                val target = if (existing != null && existing.gatewayUrl != profile.gatewayUrl) {
+                    delegate.deleteProfile(existing.id)
+                    profile.copy(id = UUID.randomUUID().toString())
+                } else {
+                    profile
+                }
+                return delegate.saveProfile(target, token, activate)
+            }
+        }
+        val gateway = FakeRawGatewayClient(
+            health = HealthResult(true, TransportMode.WEBSOCKET_RPC, 12, "0.21.5", "ok"),
+        )
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch 5", isNearby = true)))
+        val vm = CompanionViewModel(store, gateway, sync)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.hasSavedToken)
+        vm.onTokenChange("draft-token-first")
+        assertEquals("draft-token-first", vm.state.value.token)
+
+        vm.onUrlChange("https://second.example.com")
+        assertEquals("", vm.state.value.token)
+        assertFalse(vm.state.value.hasSavedToken)
+
+        vm.saveProfileOnly()
+        advanceUntilIdle()
+        assertEquals(listOf("https://second.example.com" to null), savedProfileTokens)
+        assertEquals("", vm.state.value.token)
+        assertFalse(vm.state.value.hasSavedToken)
+
+        // Ensure replacing the origin also never leaks the old token via testConnection or syncToWatch.
+        vm.onUrlChange("https://third.example.com")
+        vm.testConnection()
+        advanceUntilIdle()
+        assertEquals("https://third.example.com", gateway.lastHealthConfig?.baseUrl)
+        assertNull(gateway.lastHealthConfig?.token)
+
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertEquals(1, sync.sentConfigs.size)
+        assertEquals("https://third.example.com", sync.sentConfigs.single().second.url)
+        assertNull(sync.sentConfigs.single().second.token)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun editingGatewayUrlToDifferentOriginClearsQrImportedDraftToken() = runTest {
+        val store = FakeMobileConfigStore()
+        val gateway = FakeRawGatewayClient(
+            health = HealthResult(true, TransportMode.WEBSOCKET_RPC, 12, "0.21.5", "ok"),
+        )
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch 5", isNearby = true)))
+        val vm = CompanionViewModel(store, gateway, sync)
+        advanceUntilIdle()
+
+        assertTrue(
+            vm.importQrLink("hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr_draft_tok"),
+        )
+        assertEquals("qr_draft_tok", vm.state.value.token)
+        assertFalse(vm.state.value.hasSavedToken)
+
+        vm.onUrlChange("https://replacement.example.com")
+        assertEquals("", vm.state.value.token)
+        assertFalse(vm.state.value.hasSavedToken)
+
+        vm.saveProfileOnly()
+        advanceUntilIdle()
+        assertNull(store.savedToken)
+        assertNull(store.readToken(vm.state.value.activeProfileId))
+
+        vm.testConnection()
+        advanceUntilIdle()
+        assertEquals("https://replacement.example.com", gateway.lastHealthConfig?.baseUrl)
+        assertNull(gateway.lastHealthConfig?.token)
+
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertEquals("https://replacement.example.com", sync.sentConfigs.single().second.url)
+        assertNull(sync.sentConfigs.single().second.token)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun savingProfileWithTokenClearsDraftTokenAndKeepsHasSavedToken() = runTest {
+        val store = FakeMobileConfigStore()
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), FakeWatchSync())
+        advanceUntilIdle()
+
+        vm.onUrlChange("https://home.example.com")
+        vm.onTokenChange("tok_saved_123")
+        vm.saveProfileOnly()
+        advanceUntilIdle()
+
+        assertEquals("", vm.state.value.token)
+        assertTrue(vm.state.value.hasSavedToken)
+        assertEquals("tok_saved_123", store.readToken(vm.state.value.activeProfileId))
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun trailingSlashAndWhitespaceEditsOnSameOriginKeepDraftTokenIntact() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://home.example.com"),
+            initialToken = "saved-token",
+        )
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), FakeWatchSync())
+        advanceUntilIdle()
+
+        vm.onTokenChange("draft-token")
+        vm.onUrlChange("https://home.example.com/")
+        assertEquals("draft-token", vm.state.value.token)
+        assertTrue(vm.state.value.hasSavedToken)
+
+        vm.onUrlChange("  https://home.example.com/  ")
+        assertEquals("draft-token", vm.state.value.token)
+        assertTrue(vm.state.value.hasSavedToken)
+
+        vm.onUrlChange("https://home.example.com:443/")
+        assertEquals("draft-token", vm.state.value.token)
+        assertTrue(vm.state.value.hasSavedToken)
+
+        vm.onUrlChange("https://home.example.com:8443")
+        assertEquals("", vm.state.value.token)
+        assertFalse(vm.state.value.hasSavedToken)
         vm.viewModelScope.cancel()
     }
 }
