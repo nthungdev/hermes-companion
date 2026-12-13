@@ -251,12 +251,16 @@ class HttpSseTransport(
                 }
                 if (isCompletions) readCompletions(it, emitter, sessionId, text) else readSessionStream(it, emitter)
             }
-            if (!emitter.terminated) emitter.emit(TurnEvent.TurnCompleted(sessionId, turnId, null))
+            if (!emitter.terminated) {
+                emitter.emit(TurnEvent.TurnFailed(sessionId, turnId, "Reply stream ended early", replayUnavailable = true))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (firstCall.isCanceled() || active[sessionId]?.turnId != turnId) return
-            emitter.emit(TurnEvent.TurnFailed(sessionId, turnId, redact(e.message ?: e.javaClass.simpleName)))
+            emitter.emit(TurnEvent.TurnFailed(
+                sessionId, turnId, redact(e.message ?: e.javaClass.simpleName), replayUnavailable = true,
+            ))
         }
     }
 
@@ -292,7 +296,9 @@ class HttpSseTransport(
             if (choice?.finishReason != null) finished = true
         }
         if (!finished) {
-            emitter.emit(TurnEvent.TurnFailed(emitter.sessionId, emitter.turnId, "Reply stream ended early"))
+            emitter.emit(TurnEvent.TurnFailed(
+                emitter.sessionId, emitter.turnId, "Reply stream ended early", replayUnavailable = true,
+            ))
             return
         }
         val history = histories.getOrPut(sessionId) { mutableListOf() }
