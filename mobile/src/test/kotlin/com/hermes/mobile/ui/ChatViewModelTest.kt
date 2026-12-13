@@ -309,6 +309,50 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun openSessionIgnoresLiveEventsArrivingBeforeTranscriptLoads() = runTest {
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-race" to SessionTranscript.Available(
+                    listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi")),
+                ),
+            ),
+        )
+        gateway.beforeTranscriptReturns = {
+            gateway._events.emit(TurnEvent.TextDelta("s-race", "turn-early", "early"))
+            kotlinx.coroutines.yield()
+        }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.openSessionById("s-race")
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.liveTurn)
+        assertEquals(listOf("Hi"), vm.state.value.messages.map { it.text })
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openSessionShowsErrorWhenResumeFails() = runTest {
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-fail" to SessionTranscript.Available(
+                    listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi")),
+                ),
+            ),
+        )
+        gateway.onResumeSession = { throw java.io.IOException("resume refused") }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.openSessionById("s-fail")
+        advanceUntilIdle()
+
+        assertEquals("resume refused", vm.state.value.errorMessage)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun openSessionReplayAvoidsDuplicatingAlreadyLoadedTrailingHermesMessage() = runTest {
         val gateway = FakeMobileGateway(
             transcripts = mutableMapOf(

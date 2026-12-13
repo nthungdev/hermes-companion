@@ -295,7 +295,8 @@ class ChatViewModel(
 
     fun openSession(session: SessionSummary) {
         discardChatWork()
-        resumedSessionId = session.id
+        // Not attachable to a resumed live turn until the transcript is applied and resume starts.
+        resumedSessionId = null
         _state.update {
             it.copy(
                 sessionId = session.id,
@@ -347,9 +348,15 @@ class ChatViewModel(
                 _state.update { it.copy(loadingSession = false) }
             }
 
+            resumedSessionId = session.id
             val resumeOutcome = runCatching { gateway.resumeSession(session.id) }
             resumeOutcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             ensureActive()
+            resumeOutcome.exceptionOrNull()?.let { e ->
+                _state.update {
+                    it.copy(errorMessage = Redaction.redact(e.message ?: "Could not resume session"))
+                }
+            }
 
             if (!transcriptLoaded && _state.value.liveTurn == null) {
                 _state.update {

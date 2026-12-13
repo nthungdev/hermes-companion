@@ -242,6 +242,7 @@ class FakeMobileGateway(
     var reconnectCount = 0
     var beforeSubmitReturns: suspend () -> Unit = {}
     var onResumeSession: suspend (String) -> Unit = {}
+    var beforeTranscriptReturns: suspend () -> Unit = {}
 
     override suspend fun ensureConnected(): Result<ConnectionState.Connected> {
         if (failConnect) return Result.failure(IOException("Gateway unreachable"))
@@ -267,6 +268,7 @@ class FakeMobileGateway(
     }
 
     override suspend fun getTranscript(sessionId: String): SessionTranscript {
+        beforeTranscriptReturns()
         if (failTranscript) throw IOException("Transcript fetch failed")
         return transcripts[sessionId] ?: SessionTranscript.Unavailable
     }
