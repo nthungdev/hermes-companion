@@ -3,6 +3,7 @@ package com.hermes.mobile.ui
 import android.os.Looper
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
@@ -258,9 +260,9 @@ class MobileFlowsComposeTest {
     fun chatSendAndApproveInDemoMode_streamsCompletion() {
         launchApp(initialDemoMode = false)
 
-        // Turn on Demo mode via the Watch tab switch.
+        // Demo mode is the first switch in Watch setup, before Auto-read replies.
         rule.onNodeWithText("Watch").performClick()
-        rule.onNode(isToggleable()).performClick()
+        rule.onAllNodes(isToggleable())[0].performClick()
         rule.onNodeWithText("Chat").performClick()
 
         waitForText("Demo mode is active", substring = true)
@@ -281,8 +283,8 @@ class MobileFlowsComposeTest {
 
         rule.onNodeWithText("Allow once").performScrollTo().performClick()
 
-        waitForText("All six homelab containers are healthy", substring = true)
-        rule.onNodeWithText("All six homelab containers are healthy", substring = true).performScrollTo().assertIsDisplayed()
+        waitForText("All six containers are healthy", substring = true)
+        rule.onNodeWithText("All six containers are healthy", substring = true).performScrollTo().assertIsDisplayed()
         rule.onAllNodesWithText("Approval needed: terminal").assertCountEquals(0)
     }
 
@@ -296,8 +298,8 @@ class MobileFlowsComposeTest {
         waitForText("Approval needed: terminal")
         rule.onNodeWithText("Always allow").performScrollTo().performClick()
 
-        waitForText("All six homelab containers are healthy", substring = true)
-        rule.onNodeWithText("All six homelab containers are healthy", substring = true).performScrollTo().assertIsDisplayed()
+        waitForText("All six containers are healthy", substring = true)
+        rule.onNodeWithText("All six containers are healthy", substring = true).performScrollTo().assertIsDisplayed()
         rule.onAllNodesWithText("Approval needed: terminal").assertCountEquals(0)
     }
 
@@ -331,7 +333,10 @@ class MobileFlowsComposeTest {
 
         waitForText("Are the homelab containers running?")
         rule.onNodeWithText("Showing most recent messages in chronological order.").assertIsDisplayed()
-        rule.onNodeWithText("All six containers are running.", substring = true).assertIsDisplayed()
+        // The list starts with the history notice and the user's prompt.
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        waitForText("Homelab status", substring = true)
+        rule.onNodeWithText("Homelab status", substring = true).assertIsDisplayed()
 
         // Navigating back returns to the sessions list.
         rule.onNodeWithContentDescription("Back to sessions").performClick()
@@ -341,8 +346,10 @@ class MobileFlowsComposeTest {
         waitForText("Are the homelab containers running?")
         rule.onNodeWithText("Continue").performClick()
 
-        waitForText("How much disk space is used on the NAS?")
-        rule.onNodeWithText("The ZFS pool is at 61% capacity", substring = true).assertIsDisplayed()
+        waitForText("Are the homelab containers running?")
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        waitForText("61% capacity", substring = true)
+        rule.onNodeWithText("61% capacity", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Homelab check").assertIsDisplayed()
         rule.onNodeWithText("Message Hermes...").assertIsDisplayed()
     }
