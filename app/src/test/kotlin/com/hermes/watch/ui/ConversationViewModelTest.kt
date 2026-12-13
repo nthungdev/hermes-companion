@@ -12,6 +12,8 @@ import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TranscriptMessage.Speaker.HERMES
 import com.hermes.watch.protocol.TranscriptMessage.Speaker.USER
 import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.sync.HandoffSendResult
+import com.hermes.watch.sync.WatchSessionHandoffSender
 import com.hermes.watch.testing.FakeMicPermission
 import com.hermes.watch.testing.FakeSpeechInput
 import com.hermes.watch.testing.FakeSpeechOutput
@@ -54,6 +56,19 @@ class ConversationViewModelTest {
     @get:Rule
     val mainRule = MainDispatcherRule(StandardTestDispatcher())
 
+    private class FakeHandoffSender(
+        var nextResult: HandoffSendResult = HandoffSendResult.Sent(openedPhone = true),
+        var nextError: Throwable? = null,
+    ) : WatchSessionHandoffSender {
+        val sent = mutableListOf<Pair<String, String?>>()
+
+        override suspend fun sendContinueOnPhone(sessionId: String, profileId: String?): HandoffSendResult {
+            sent += sessionId to profileId
+            nextError?.let { throw it }
+            return nextResult
+        }
+    }
+
     private class Harness(
         val vm: ConversationViewModel,
         val client: FakeHermesGatewayClient,
@@ -62,6 +77,7 @@ class ConversationViewModelTest {
         val earcons: RecordingEarcons,
         val haptics: RecordingHaptics,
         val cache: InMemorySessionCache,
+        val handoffSender: FakeHandoffSender,
         val effects: MutableList<ConversationEffect>,
         val scope: CoroutineScope,
     )
@@ -74,6 +90,7 @@ class ConversationViewModelTest {
         micGranted: Boolean = true,
         speechAvailable: Boolean = true,
         existingDemo: FakeHermesGatewayClient? = null,
+        handoffSender: FakeHandoffSender = FakeHandoffSender(),
     ): Harness {
         val scope = foregroundScope()
         val client = existingDemo
@@ -95,10 +112,11 @@ class ConversationViewModelTest {
             earcons = earcons,
             haptics = haptics,
             micPermission = FakeMicPermission(micGranted),
+            handoffSender = handoffSender,
         )
         val effects = mutableListOf<ConversationEffect>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.effects.toList(effects) }
-        return Harness(vm, client, input, output, earcons, haptics, cache, effects, scope)
+        return Harness(vm, client, input, output, earcons, haptics, cache, handoffSender, effects, scope)
     }
 
     private fun Harness.pendingId(): String = vm.state.value.pendingApproval?.requestId ?: "none"
@@ -569,6 +587,188 @@ class ConversationViewModelTest {
         advanceUntilIdle()
         assertFalse(h.vm.state.value.approvalExpired)
         assertEquals(pending.requestId, h.pendingId())
+        h.close()
+    }
+
+    @Test
+    fun continueOnPhone_sendsSessionAndProfileIdStopsTtsAndReportsStatuses() = runTest {
+        val h = harness(
+            settings = AppSettings(
+                gatewayUrl = "https://hermes.example.ts.net",
+                profileId = "work-profile",
+                autoListen = false,
+            ),
+        )
+        advanceUntilIdle()
+        h.vm.respondToApproval(h.pendingId(), ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.isSpeaking)
+        val stopsBefore = h.output.stopCount
+
+        h.handoffSender.nextResult = HandoffSendResult.Sent(openedPhone = true)
+        h.vm.continueOnPhone()
+        advanceUntilIdle()
+
+        assertEquals(stopsBefore + 1, h.output.stopCount)
+        assertFalse(h.vm.state.value.isSpeaking)
+        assertEquals(listOf("demo-session-1" to "work-profile"), h.handoffSender.sent)
+        assertEquals("Opened on phone", h.vm.state.value.handoffStatus)
+        assertTrue(h.vm.state.value.handoffSucceeded)
+        assertFalse(h.vm.state.value.continuingOnPhone)
+
+        h.handoffSender.nextResult = HandoffSendResult.Sent(openedPhone = false)
+        h.vm.continueOnPhone()
+        advanceUntilIdle()
+        assertEquals("Sent to phone; open Hermes on phone", h.vm.state.value.handoffStatus)
+        assertTrue(h.vm.state.value.handoffSucceeded)
+
+        h.handoffSender.nextResult = HandoffSendResult.NoPhoneConnected
+        h.vm.continueOnPhone()
+        advanceUntilIdle()
+        assertEquals("No connected phone found", h.vm.state.value.handoffStatus)
+        assertFalse(h.vm.state.value.handoffSucceeded)
+
+        h.handoffSender.nextResult = HandoffSendResult.Failed("Phone link timed out")
+        h.vm.continueOnPhone()
+        advanceUntilIdle()
+        assertEquals("Phone link timed out", h.vm.state.value.handoffStatus)
+        assertFalse(h.vm.state.value.handoffSucceeded)
+
+        h.handoffSender.nextError = IllegalStateException("Transport closed")
+        h.vm.continueOnPhone()
+        advanceUntilIdle()
+        assertEquals("Transport closed", h.vm.state.value.handoffStatus)
+        assertFalse(h.vm.state.value.handoffSucceeded)
+        h.close()
+    }
+
+    @Test
+    fun continueOnPhone_worksWhilePendingApprovalShown() = runTest {
+        val h = harness(
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", profileId = "home-profile"),
+        )
+        advanceUntilIdle()
+        assertEquals(ConversationPhase.AWAITING_APPROVAL, h.vm.state.value.phase)
+        assertNotNull(h.vm.state.value.pendingApproval)
+
+        h.vm.continueOnPhone()
+        advanceUntilIdle()
+
+        assertEquals(listOf("demo-session-1" to "home-profile"), h.handoffSender.sent)
+        assertEquals("Opened on phone", h.vm.state.value.handoffStatus)
+        assertTrue(h.vm.state.value.handoffSucceeded)
+        assertNotNull(h.vm.state.value.pendingApproval)
+        h.close()
+    }
+
+    @Test
+    fun fromHandoff_callsResumeSessionAdoptsLiveTurnAndApproves() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("demo-homelab"), h.client.resumedSessions)
+        assertTrue(h.vm.state.value.transcript is TranscriptState.Loaded)
+
+        // Completion from an older finished turn before any live turn is adopted is ignored.
+        h.client.inject(TurnEvent.TurnCompleted("demo-homelab", "stale-turn", "Old finished text"))
+        advanceUntilIdle()
+        assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
+
+        val request = ApprovalRequest(
+            requestId = "handoff-req-1",
+            sessionId = "demo-homelab",
+            turnId = "handoff-turn-1",
+            toolName = "terminal",
+            summary = "systemctl status caddy",
+            argumentsJson = """{"command":"systemctl status caddy"}""",
+            actionable = true,
+        )
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "handoff-turn-1", request))
+        advanceUntilIdle()
+
+        assertEquals(ConversationPhase.AWAITING_APPROVAL, h.vm.state.value.phase)
+        assertEquals("handoff-req-1", h.pendingId())
+
+        h.vm.respondToApproval("handoff-req-1", ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertEquals(listOf("handoff-req-1" to ApprovalDecision.ALLOW_ONCE), h.client.approvalResponses)
+
+        h.client.inject(TurnEvent.TextDelta("demo-homelab", "handoff-turn-1", "Caddy is active."))
+        h.client.inject(TurnEvent.TurnCompleted("demo-homelab", "handoff-turn-1", "Caddy is active."))
+        advanceUntilIdle()
+
+        assertEquals(ConversationPhase.DONE, h.vm.state.value.phase)
+        assertEquals("Caddy is active.", h.vm.state.value.responseText)
+        assertNull(h.vm.state.value.pendingApproval)
+        h.close()
+    }
+
+    @Test
+    fun onApprovalRequested_upgradesReadOnlyCardWhenReEmittedAsActionable() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+
+        val readOnly = ApprovalRequest(
+            requestId = "req-upgrade",
+            sessionId = "demo-homelab",
+            turnId = "turn-upgrade",
+            toolName = "terminal",
+            summary = "ls -la",
+            argumentsJson = "{}",
+            actionable = false,
+        )
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "turn-upgrade", readOnly))
+        advanceUntilIdle()
+        assertEquals(false, h.vm.state.value.pendingApproval?.actionable)
+        assertFalse(h.vm.state.value.approvalExpired)
+
+        // Gateway openRequests re-emits the same request as actionable.
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "turn-upgrade", readOnly.copy(actionable = true)))
+        advanceUntilIdle()
+        assertEquals(true, h.vm.state.value.pendingApproval?.actionable)
+        assertFalse(h.vm.state.value.approvalExpired)
+        assertEquals(ConversationPhase.AWAITING_APPROVAL, h.vm.state.value.phase)
+
+        h.vm.respondToApproval("req-upgrade", ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertEquals(listOf("req-upgrade" to ApprovalDecision.ALLOW_ONCE), h.client.approvalResponses)
+        h.close()
+    }
+
+    @Test
+    fun fromHandoff_profileMismatchShowsNoticeAndSkipsSessionLoad() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true, profileMismatch = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", profileId = "watch-profile", autoListen = false),
+        )
+        advanceUntilIdle()
+
+        assertEquals(TranscriptState.Unavailable, h.vm.state.value.transcript)
+        assertEquals("Phone uses a different gateway profile. Sync from phone.", h.vm.state.value.statusLine)
+        assertTrue(h.client.resumedSessions.isEmpty())
+        h.close()
+    }
+
+    @Test
+    fun fromHandoff_ignoresNullSessionEvents() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+
+        val rogue = ApprovalRequest("rogue-1", null, "t1", "terminal", "rm -rf /", "{}", true)
+        h.client.inject(TurnEvent.ApprovalRequested(null, "t1", rogue))
+        advanceUntilIdle()
+
+        assertNull(h.vm.state.value.pendingApproval)
+        assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
         h.close()
     }
 }

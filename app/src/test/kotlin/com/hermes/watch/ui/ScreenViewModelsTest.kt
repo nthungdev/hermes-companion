@@ -109,6 +109,30 @@ class ScreenViewModelsTest {
     }
 
     @Test
+    fun settings_setGatewayUrlClearsProfileIdOnlyWhenOriginChanges() = runTest {
+        val settings = InMemorySettingsRepository(
+            AppSettings(
+                gatewayUrl = "https://home.example.com:8443/api",
+                ticketEndpoint = "/ws/ticket",
+                profileId = "home-profile",
+            ),
+        )
+        val client = FakeHermesGatewayClient(fakeScope())
+        val vm = SettingsViewModel(settings, InMemoryTokenStore(null), connection(client, settings), FakeSpeechOutput())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+
+        vm.setGatewayUrl("https://home.example.com:8443/v2")
+        advanceUntilIdle()
+        assertEquals("home-profile", settings.state.value.profileId)
+        assertEquals("/ws/ticket", settings.state.value.ticketEndpoint)
+
+        vm.setGatewayUrl("https://other.example.com:8443")
+        advanceUntilIdle()
+        assertNull(settings.state.value.profileId)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun settings_tokenSpeedModelsAndHealth() = runTest {
         val settings = InMemorySettingsRepository()
         val tokens = InMemoryTokenStore(null)
