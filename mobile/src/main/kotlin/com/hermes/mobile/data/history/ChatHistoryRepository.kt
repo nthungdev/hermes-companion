@@ -190,9 +190,13 @@ internal fun reconcileHistory(local: CachedHistory, remote: CachedHistory): Cach
     val remoteUser = remote.messages.indexOfLast { it == localPrompt }
     if (local.locallyUpdated) {
         if (remoteUser < 0) return local
-        val previousLocal = local.messages.getOrNull(lastUser - 1)?.copy(tools = emptyList())
-        val previousRemote = remote.messages.getOrNull(remoteUser - 1)
-        if (previousLocal != null && previousRemote != null && previousLocal != previousRemote) return local
+        val repeatedPrompt = local.messages.take(lastUser).any { it == localPrompt } ||
+            remote.messages.take(remoteUser).any { it == localPrompt }
+        if (repeatedPrompt) {
+            val previousLocal = local.messages.getOrNull(lastUser - 1)?.copy(tools = emptyList())
+            val previousRemote = remote.messages.getOrNull(remoteUser - 1)
+            if (previousLocal != null && previousRemote != null && previousLocal != previousRemote) return local
+        }
         val localReply = local.messages.drop(lastUser + 1)
         val remoteReply = remote.messages.drop(remoteUser + 1).takeWhile { it.speaker != TranscriptMessage.Speaker.USER }
         if (remoteReply.isEmpty() && localReply.isNotEmpty()) return local
@@ -201,5 +205,26 @@ internal fun reconcileHistory(local: CachedHistory, remote: CachedHistory): Cach
     val matchingSuffix = remote.messages.asReversed().zip(local.messages.asReversed())
         .takeWhile { (server, cached) -> server == cached.copy(tools = emptyList()) }
         .map { (_, cached) -> cached }
-    return remote.copy(messages = remote.messages.dropLast(matchingSuffix.size) + matchingSuffix.reversed())
+    val messages = (remote.messages.dropLast(matchingSuffix.size) + matchingSuffix.reversed()).toMutableList()
+    var localEnd = local.messages.size
+    var remoteEnd = messages.size
+    val promptIndices = local.messages.indices.filter { local.messages[it].speaker == TranscriptMessage.Speaker.USER }
+    for (localStart in promptIndices.asReversed()) {
+        val prompt = local.messages[localStart]
+        val turn = local.messages.subList(localStart, localEnd)
+        localEnd = localStart
+        val remoteStart = (remoteEnd - 1 downTo 0).firstOrNull { messages[it] == prompt }
+        if (remoteStart == null) {
+            if (turn.any { it.interrupted }) messages.addAll(remoteEnd, turn)
+            continue
+        }
+        val assistant = messages.getOrNull(remoteStart + 1)?.takeIf {
+            remoteStart + 1 < remoteEnd && it.speaker == TranscriptMessage.Speaker.HERMES
+        }
+        if (assistant == null) {
+            messages.addAll(remoteStart + 1, turn.filter { it.interrupted })
+        }
+        remoteEnd = remoteStart
+    }
+    return remote.copy(messages = messages)
 }
