@@ -106,6 +106,7 @@ data class TurnEventParams(
     val type: String,
     val data: JsonObject? = null,
     val payload: JsonObject? = null,
+    @SerialName("replay_epoch") val replayEpoch: String? = null,
 ) {
     fun effectiveData(): JsonObject? = data ?: payload
 }

@@ -19,4 +19,6 @@ internal class BoundedLruMap<K, V>(private val capacity: Int) {
     val size: Int get() = map.size
 
     fun containsKey(key: K): Boolean = map.containsKey(key)
+
+    fun clear() = map.clear()
 }

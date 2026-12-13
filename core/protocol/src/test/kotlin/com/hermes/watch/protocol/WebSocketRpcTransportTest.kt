@@ -166,7 +166,7 @@ class WebSocketRpcTransportTest {
                   {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":"Hello"}},
                   {"session_id":"s1","turn_id":"t1","seq":3,"type":"assistant.delta","payload":{"delta":" "}},
                   {"session_id":"s1","turn_id":"t1","seq":4,"type":"assistant.delta","payload":{"delta":"world"}}
-                ],"latest_seq":4,"truncated":false,"count":3,"epoch":"ep-1","open_requests":[]}""",
+                ],"latest_seq":9,"truncated":false,"count":3,"epoch":"ep-1","open_requests":[]}""",
             )
             gateway.turnEvent(ws, 3, "assistant.delta", """{"delta":" "}""")
             gateway.turnEvent(ws, 5, "done")
@@ -201,6 +201,72 @@ class WebSocketRpcTransportTest {
         assertTrue(states.any { it is ConnectionState.Reconnecting })
         assertTrue(client.connectionState.value is ConnectionState.Connected)
         assertEquals(2, gateway.upgradeRequests.size)
+    }
+
+    @Test
+    fun reconnectDropsTheOldCursorWhenGatewayReadyChangesEpoch() = reconnectWithNewEpoch(changedOnReady = true)
+
+    @Test
+    fun reconnectAcceptsLowerLiveSequencesWhenReplayResultChangesEpoch() = reconnectWithNewEpoch(changedOnReady = false)
+
+    private fun reconnectWithNewEpoch(changedOnReady: Boolean) = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 97, "assistant.delta", """{"delta":"Hello"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"epoch":"ep-2"}""")
+            gateway.turnEvent(ws, 1, "assistant.delta", """{"delta":" world"}""")
+            gateway.turnEvent(ws, 2, "done")
+        }
+        client.connect(config()).getOrThrow()
+        val first = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hello" }
+
+        if (changedOnReady) gateway.replayEpoch = "ep-2"
+        first.close(1001, "going away")
+
+        val params = gateway.awaitMethod("session.events.since")["params"]!!.jsonObject
+        assertEquals(if (changedOnReady) "ep-2" else "ep-1", params["replay_epoch"]!!.jsonPrimitive.content)
+        assertEquals(if (changedOnReady) null else 97L, params["last_seen"]?.jsonPrimitive?.contentOrNull?.toLong())
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hello world", done.text)
+        assertEquals(2L, done.lastSeq)
+    }
+
+    @Test
+    fun truncatedReplayFailsThePartialTurnWithoutDroppingLiveEvents() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 4, "assistant.delta", """{"delta":"partial"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws, frame,
+                """{"events":[{"session_id":"s1","turn_id":"t1","seq":8,"type":"assistant.delta","payload":{"delta":" tail"}}],
+                   "latest_seq":12,"truncated":true,"epoch":"ep-1"}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val first = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "partial" }
+        val failureEvent = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000) { client.events.filterIsInstance<TurnEvent.TurnFailed>().first() }
+        }
+
+        first.close(1001, "going away")
+
+        val failed = client.activeTurn.awaitFirst { it?.phase == TurnPhase.FAILED }!!
+        assertEquals("t1", failureEvent.await().turnId)
+        assertTrue(failed.error!!.contains("truncated"))
+        assertEquals("partial", failed.text)
+        client.connectionState.awaitFirst { it is ConnectionState.Connected }
+        val second = gateway.awaitSocket()
+        gateway.turnEvent(second, 10, "done", """{"text":"new turn"}""", turn = "t2")
+        val done = client.activeTurn.awaitFirst { it?.turnId == "t2" && it.phase == TurnPhase.COMPLETED }!!
+        assertEquals(10L, done.lastSeq)
     }
 
     @Test

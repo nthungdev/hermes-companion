@@ -13,6 +13,9 @@ interface TransportListener {
     /** Called in arrival order from a single coroutine per transport. */
     fun onEvent(event: TurnEvent)
 
+    /** A replay epoch changed. A null session ID resets cursors for the whole gateway. */
+    fun onReplayCursorReset(sessionId: String?) = Unit
+
     /** Reconnecting, Connected (after a reconnect) or Failed. */
     fun onStateChanged(state: ConnectionState)
 }
