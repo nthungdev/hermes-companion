@@ -33,6 +33,7 @@ import com.hermes.watch.protocol.TurnEventDelivery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -610,6 +611,46 @@ class ChatViewModelPersistenceTest {
     }
 
     @Test
+    fun handoffSwitchResumesAndCachesChatOnTheConfirmedProfile() = runTest {
+        val otherProfile = GatewayProfile("other", "Other", "https://other.example")
+        val settings = FakeMobileConfigStore(initialProfiles = listOf(profile, otherProfile))
+        val delegate = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                session.id to SessionTranscript.Available(
+                    listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, prompt.text)),
+                ),
+            ),
+        )
+        var resumedProfile: String? = null
+        val gateway = object : MobileGateway by delegate {
+            override suspend fun resumeSession(sessionId: String) {
+                resumedProfile = currentCoroutineContext()[GatewayProfileScope]?.profileId
+                delegate._events.emit(TurnEvent.TextDelta(sessionId, turnId, "Answer"))
+            }
+        }
+
+        withRepository(settings) { repository ->
+            val vm = ChatViewModel(gateway, settings, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.handleIncomingHandoff(session.id, otherProfile.id)
+                vm.state.first { it.handoffProfilePrompt != null }
+                vm.confirmProfileSwitchAndOpen()
+
+                val resumed = vm.state.first {
+                    it.sessionId == session.id && it.liveTurn?.streamingText == "Answer"
+                }
+                assertEquals(otherProfile.id, resumedProfile)
+                assertEquals(listOf(prompt.text), resumed.messages.map { it.text })
+                assertEquals(session.id, repository.activeChat(otherProfile.id)?.session?.id)
+                assertNull(repository.activeChat(profile.id))
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
     fun notificationTapOpensPersistedChatImmediatelyAndRejectsOtherProfileDestination() = runTest {
         val otherProfile = GatewayProfile("other", "Other", "https://other.example")
         val targetSession = SessionSummary("session-notify", "Notify chat", 10L, "Cached reply")
@@ -797,10 +838,13 @@ class ChatViewModelPersistenceTest {
         }
     }
 
-    private suspend fun withRepository(block: suspend (RoomChatHistoryRepository) -> Unit) {
+    private suspend fun withRepository(
+        settings: FakeMobileConfigStore = config,
+        block: suspend (RoomChatHistoryRepository) -> Unit,
+    ) {
         val database = Room.databaseBuilder(context, ChatHistoryDatabase::class.java, DATABASE_NAME).build()
         try {
-            block(RoomChatHistoryRepository(database, config))
+            block(RoomChatHistoryRepository(database, settings))
         } finally {
             database.close()
         }

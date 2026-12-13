@@ -9,6 +9,7 @@ data class AppSettings(
     val gatewayUrl: String = "",
     val ticketEndpoint: String? = null,
     val modelOverride: String? = null,
+    val profileId: String? = null,
     val ttsVoice: String? = null,
     val ttsSpeed: Float = SpeechRate.DEFAULT,
     val autoListen: Boolean = true,

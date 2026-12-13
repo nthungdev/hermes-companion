@@ -55,19 +55,28 @@ class DataStoreRepositoriesTest {
         assertEquals(LinkStatus.OFFLINE, repo.linkStatus.first())
 
         repo.update {
-            it.copy(gatewayUrl = "https://h.example.com", modelOverride = "m1", ttsSpeed = 1.3f, autoListen = false, ticketEndpoint = "/t")
+            it.copy(
+                gatewayUrl = "https://h.example.com",
+                modelOverride = "m1",
+                profileId = "work-profile",
+                ttsSpeed = 1.3f,
+                autoListen = false,
+                ticketEndpoint = "/t",
+            )
         }
         repo.setLinkStatus(LinkStatus.CONNECTED)
         val saved = repo.settings.first()
         assertEquals("https://h.example.com", saved.gatewayUrl)
         assertEquals("m1", saved.modelOverride)
+        assertEquals("work-profile", saved.profileId)
         assertEquals(1.3f, saved.ttsSpeed)
         assertFalse(saved.autoListen)
         assertEquals("/t", saved.ticketEndpoint)
         assertEquals(LinkStatus.CONNECTED, repo.linkStatus.first())
 
-        repo.update { it.copy(modelOverride = null) }
+        repo.update { it.copy(modelOverride = null, profileId = null) }
         assertNull(repo.settings.first().modelOverride)
+        assertNull(repo.settings.first().profileId)
     }
 
     @Test

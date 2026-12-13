@@ -23,6 +23,8 @@ import androidx.wear.compose.material3.AppScaffold
 import com.hermes.watch.data.AppSettings
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.HealthResult
+import com.hermes.watch.protocol.SessionTranscript
+import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.ui.approval.ApprovalScreen
 import com.hermes.watch.ui.approval.ApprovalTags
@@ -32,6 +34,8 @@ import com.hermes.watch.ui.conversation.ConversationPhase
 import com.hermes.watch.ui.conversation.ConversationScreen
 import com.hermes.watch.ui.conversation.ConversationTags
 import com.hermes.watch.ui.conversation.ConversationUiState
+import com.hermes.watch.ui.conversation.TranscriptScreen
+import com.hermes.watch.ui.conversation.TranscriptState
 import com.hermes.watch.ui.home.HomeScreen
 import com.hermes.watch.ui.home.HomeTags
 import com.hermes.watch.ui.home.HomeUiState
@@ -394,6 +398,80 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
         }
         assertTextInsideCircleWhileScrolling("settings", listOf("Gateway URL", "Speed", "Demo mode", "Test connection"))
         screenshot("settings-scrolled-end")
+    }
+
+    @Test
+    fun conversation_withSessionIdAndHandoffStatusInsideCircle() {
+        setScreen {
+            ConversationScreen(
+                state = ConversationUiState(
+                    phase = ConversationPhase.DONE,
+                    sessionId = "s1",
+                    userText = "Check homelab",
+                    responseText = "All six containers are running.",
+                    handoffStatus = "Opened on phone",
+                    handoffSucceeded = true,
+                ),
+                actions = ConversationActions(),
+            )
+        }
+        assertTextInsideCircleWhileScrolling("conversation-handoff", listOf("Continue on phone", "Opened on phone"))
+        screenshot("conversation-handoff")
+    }
+
+    @Test
+    fun transcript_withContinueOnPhoneInsideCircle() {
+        setScreen {
+            TranscriptScreen(
+                state = TranscriptState.Loaded(
+                    SessionTranscript.Available(
+                        listOf(
+                            TranscriptMessage(TranscriptMessage.Speaker.USER, "Check homelab"),
+                            TranscriptMessage(TranscriptMessage.Speaker.HERMES, "All six containers are running."),
+                        ),
+                    ),
+                ),
+                statusLine = null,
+                canContinueOnPhone = true,
+                handoffStatus = "Sent to phone; open Hermes on phone",
+                handoffSucceeded = true,
+                onTalk = {},
+                onContinueOnPhone = {},
+            )
+        }
+        checkTag(ConversationTags.CONTINUE_ON_PHONE)
+        assertTextInsideCircleWhileScrolling(
+            "transcript-handoff",
+            listOf("Continue on phone", "Sent to phone", "Check homelab"),
+        )
+        screenshot("transcript-handoff")
+    }
+
+    @Test
+    fun approval_withContinueOnPhoneInsideCircle() {
+        setScreen {
+            ApprovalScreen(
+                request = sampleApproval(actionable = true),
+                detailsExpanded = false,
+                listeningForAnswer = false,
+                statusLine = null,
+                onDecision = { _, _ -> },
+                onToggleDetails = {},
+                onAnswerByVoice = {},
+                onDismiss = {},
+                showContinueOnPhone = true,
+                handoffStatus = "No connected phone found",
+                handoffSucceeded = false,
+                onContinueOnPhone = {},
+            )
+        }
+        assertTextInsideCircleWhileScrolling(
+            "approval-handoff",
+            listOf("Allow once", "Continue on phone"),
+        )
+        rule.onNodeWithTag(ApprovalTags.CONTINUE_ON_PHONE).assertExists()
+        rule.onNodeWithTag(ApprovalTags.HANDOFF_STATUS).assertExists()
+        screenshot("approval-handoff")
     }
 
     private fun sampleApproval(actionable: Boolean) = ApprovalRequest(

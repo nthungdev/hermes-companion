@@ -102,6 +102,8 @@ class CompanionViewModelTest {
         assertEquals("node-1", nodeId)
         assertEquals("https://hermes-api.hungnguyen.app", payload.url)
         assertEquals("saved-token", payload.token)
+        assertEquals(vm.state.value.activeProfileId, payload.profileId)
+        assertNotNull(payload.profileId)
         assertTrue(vm.state.value.syncStatus!!.contains("Pixel Watch 5"))
 
         sync.acksFlow.emit(WatchSyncContract.ConfigAckPayload(accepted = true, host = "hermes-api.hungnguyen.app"))
@@ -384,6 +386,26 @@ class CompanionViewModelTest {
         vm.onUrlChange("https://home.example.com:8443")
         assertEquals("", vm.state.value.token)
         assertFalse(vm.state.value.hasSavedToken)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun syncToWatchIncludesActiveProfileIdInConfigPayload() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val p2 = GatewayProfile("p2", "Office", "https://office.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch 5", isNearby = true)))
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), sync)
+        advanceUntilIdle()
+
+        vm.selectProfile("p2")
+        advanceUntilIdle()
+        vm.syncToWatch()
+        advanceUntilIdle()
+
+        assertEquals(1, sync.sentConfigs.size)
+        assertEquals("p2", sync.sentConfigs.single().second.profileId)
+        assertEquals("https://office.example.com", sync.sentConfigs.single().second.url)
         vm.viewModelScope.cancel()
     }
 }

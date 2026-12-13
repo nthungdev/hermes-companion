@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hermes.mobile.config.QrConfigureParser
 import com.hermes.mobile.config.ShareIntentParser
@@ -30,6 +31,7 @@ import com.hermes.mobile.ui.sessions.SessionsViewModel
 class MainActivity : ComponentActivity() {
     private val container get() = (application as HermesMobileApp).container
     private var incomingConfigureUri by mutableStateOf<String?>(null)
+    private var incomingHandoffRequested by mutableStateOf(false)
     private var incomingSharedDraft by mutableStateOf<SharedDraft?>(null)
     private var notificationChat by mutableStateOf<NotificationChat?>(null)
     private var launch by mutableStateOf<PendingLaunch?>(null)
@@ -41,18 +43,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.filterTouchesWhenObscured = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setHideOverlayWindows(true)
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             incomingConfigureUri = extractConfigureUri(intent)
+            incomingHandoffRequested = isHandoffUri(intent)
             incomingSharedDraft = ShareIntentParser.parse(intent)
             notificationChat = container.turnNotifications.chatForIntent(intent)
         }
         takeLaunchRequest()
         setContent {
             HermesMobileTheme {
+                val pendingHandoff by container.handoffCoordinator.pending.collectAsStateWithLifecycle()
                 val companionVm = viewModel {
                     CompanionViewModel(
                         configStore = container.configStore,
@@ -74,6 +82,10 @@ class MainActivity : ComponentActivity() {
                     sessionsViewModel = sessionsVm,
                     incomingConfigureUri = incomingConfigureUri,
                     onIncomingConfigureHandled = { incomingConfigureUri = null },
+                    incomingHandoffRequested = incomingHandoffRequested,
+                    onIncomingHandoffRequestedHandled = { incomingHandoffRequested = false },
+                    pendingHandoff = pendingHandoff,
+                    onPendingHandoffHandled = container.handoffCoordinator::markHandled,
                     incomingSharedDraft = incomingSharedDraft,
                     onIncomingSharedDraftHandled = { incomingSharedDraft = null },
                     notificationChat = notificationChat,
@@ -81,7 +93,6 @@ class MainActivity : ComponentActivity() {
                     launch = launch,
                     onLaunchHandled = { launch = null },
                     onFirstSend = ::requestNotificationPermission,
-
                 )
             }
         }
@@ -101,6 +112,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractConfigureUri(intent)?.let { incomingConfigureUri = it }
+        if (isHandoffUri(intent)) incomingHandoffRequested = true
         ShareIntentParser.parse(intent)?.let { incomingSharedDraft = it }
         container.turnNotifications.chatForIntent(intent)?.let { notificationChat = it }
         takeLaunchRequest()
@@ -129,5 +141,15 @@ class MainActivity : ComponentActivity() {
         if (!data.scheme.equals(QrConfigureParser.DEEP_LINK_SCHEME, ignoreCase = true)) return null
         if (!data.host.equals(QrConfigureParser.DEEP_LINK_HOST, ignoreCase = true)) return null
         return data.toString()
+    }
+
+    private fun isHandoffUri(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        return data.scheme.equals(QrConfigureParser.DEEP_LINK_SCHEME, ignoreCase = true) &&
+            data.host.equals(HANDOFF_DEEP_LINK_HOST, ignoreCase = true)
+    }
+
+    private companion object {
+        const val HANDOFF_DEEP_LINK_HOST = "handoff"
     }
 }

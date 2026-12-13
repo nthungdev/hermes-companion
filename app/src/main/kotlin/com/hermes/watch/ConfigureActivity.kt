@@ -45,6 +45,7 @@ class ConfigureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.filterTouchesWhenObscured = true
+        window.setHideOverlayWindows(true)
         handleIntent(intent)
     }
 
@@ -55,12 +56,30 @@ class ConfigureActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val fromCompanion = intent?.getBooleanExtra(EXTRA_FROM_COMPANION, false) == true
-        val sourceNodeId = intent?.getStringExtra(EXTRA_SOURCE_NODE_ID)?.takeIf { it.isNotBlank() }
+        val rawFromCompanion = runCatching { intent?.getBooleanExtra(EXTRA_FROM_COMPANION, false) == true }.getOrDefault(false)
+        val launchToken = runCatching { intent?.getStringExtra(MainActivity.EXTRA_LAUNCH_TOKEN) }.getOrNull()
+        val trustedCompanion = rawFromCompanion &&
+            LaunchGuard.matches(
+                appContainer.launchGuard.token,
+                launchToken,
+            )
+        val fromCompanion = trustedCompanion
+        val sourceNodeId = if (fromCompanion) {
+            runCatching { intent?.getStringExtra(EXTRA_SOURCE_NODE_ID) }.getOrNull()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val companionProfileId = if (fromCompanion) {
+            runCatching { intent?.getStringExtra(EXTRA_PROFILE_ID) }.getOrNull()?.takeIf { WatchSyncContract.isValidId(it) }
+        } else {
+            null
+        }
         val caller = CallerClassifier.classify(
             referrerPackage = referrer?.takeIf { it.scheme == "android-app" }?.host,
-            hasReferrerExtra = intent?.hasExtra(Intent.EXTRA_REFERRER) == true ||
-                intent?.hasExtra(Intent.EXTRA_REFERRER_NAME) == true,
+            hasReferrerExtra = runCatching {
+                intent?.hasExtra(Intent.EXTRA_REFERRER) == true ||
+                    intent?.hasExtra(Intent.EXTRA_REFERRER_NAME) == true
+            }.getOrDefault(false),
             callingPackage = callingPackage,
         )
         val request = ConfigRequest(
@@ -97,9 +116,19 @@ class ConfigureActivity : ComponentActivity() {
                 val needsConfirmation = fromCompanion ||
                     ConfigIntentParser.requiresConfirmation(result.source, caller, existing, result.config)
                 if (needsConfirmation) {
-                    showConfirmation(result.config, fromCompanion = fromCompanion, sourceNodeId = sourceNodeId)
+                    showConfirmation(
+                        config = result.config,
+                        fromCompanion = fromCompanion,
+                        sourceNodeId = sourceNodeId,
+                        companionProfileId = companionProfileId,
+                    )
                 } else {
-                    save(result.config, fromCompanion = false, sourceNodeId = null)
+                    save(
+                        config = result.config,
+                        fromCompanion = false,
+                        sourceNodeId = null,
+                        companionProfileId = null,
+                    )
                 }
             }
         }
@@ -109,7 +138,9 @@ class ConfigureActivity : ComponentActivity() {
         config: ParsedConfig,
         fromCompanion: Boolean,
         sourceNodeId: String?,
+        companionProfileId: String?,
     ) {
+        var actionTaken = false
         setContent {
             HermesTheme {
                 AppScaffold {
@@ -118,11 +149,20 @@ class ConfigureActivity : ComponentActivity() {
                         ticketEndpoint = config.ticketEndpoint,
                         hasToken = config.token != null,
                         onConfirm = {
+                            if (actionTaken) return@ConfirmConfigScreen
+                            actionTaken = true
                             lifecycleScope.launch {
-                                save(config, fromCompanion = fromCompanion, sourceNodeId = sourceNodeId)
+                                save(
+                                    config = config,
+                                    fromCompanion = fromCompanion,
+                                    sourceNodeId = sourceNodeId,
+                                    companionProfileId = companionProfileId,
+                                )
                             }
                         },
                         onCancel = {
+                            if (actionTaken) return@ConfirmConfigScreen
+                            actionTaken = true
                             if (fromCompanion && sourceNodeId != null) {
                                 lifecycleScope.launch {
                                     sendAck(
@@ -145,15 +185,22 @@ class ConfigureActivity : ComponentActivity() {
         config: ParsedConfig,
         fromCompanion: Boolean,
         sourceNodeId: String?,
+        companionProfileId: String?,
     ) {
         val container = appContainer
         var wasDemoMode = false
         container.settings.update {
             wasDemoMode = it.demoMode
+            val nextProfileId = when {
+                fromCompanion -> companionProfileId
+                com.hermes.watch.config.UrlPolicy.origin(it.gatewayUrl) == config.origin -> it.profileId
+                else -> null
+            }
             it.copy(
                 gatewayUrl = config.url,
                 ticketEndpoint = ConfigIntentParser.mergedTicketEndpoint(it.gatewayUrl, it.ticketEndpoint, config),
                 modelOverride = config.model ?: it.modelOverride,
+                profileId = nextProfileId,
                 demoMode = if (fromCompanion) false else it.demoMode,
             )
         }
@@ -173,10 +220,14 @@ class ConfigureActivity : ComponentActivity() {
     }
 
     private suspend fun sendAck(nodeId: String, ack: WatchSyncContract.ConfigAckPayload) {
-        runCatching {
+        try {
             Wearable.getMessageClient(this)
                 .sendMessage(nodeId, WatchSyncContract.CONFIG_ACK_PATH, WatchSyncContract.encodeAck(ack))
                 .await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort ack back to the companion phone.
         }
     }
 
@@ -185,6 +236,7 @@ class ConfigureActivity : ComponentActivity() {
     companion object {
         const val EXTRA_FROM_COMPANION = "com.hermes.watch.extra.FROM_COMPANION"
         const val EXTRA_SOURCE_NODE_ID = "com.hermes.watch.extra.SOURCE_NODE_ID"
+        const val EXTRA_PROFILE_ID = "com.hermes.watch.extra.PROFILE_ID"
         private const val TAG = "HermesConfigure"
     }
 }

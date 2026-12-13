@@ -1,17 +1,22 @@
 package com.hermes.mobile.ui
 
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.data.DemoHermesGatewayClient
+import com.hermes.mobile.data.GatewayProfile
+import com.hermes.mobile.sync.WatchNode
+import com.hermes.mobile.testing.FakeMobileConfigStore
+import com.hermes.mobile.testing.FakeMobileGateway
+import com.hermes.mobile.testing.FakeWatchSync
 import com.hermes.mobile.data.MobileGateway
 import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
 import com.hermes.mobile.notifications.ChatTurnNotifications
 import com.hermes.mobile.notifications.TurnResult
-import com.hermes.mobile.testing.FakeMobileConfigStore
-import com.hermes.mobile.testing.FakeMobileGateway
 import com.hermes.mobile.ui.chat.ChatAuthor
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
@@ -19,13 +24,20 @@ import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
+import com.hermes.watch.protocol.WatchSyncContract
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -90,7 +102,7 @@ class ChatViewModelTest {
         assertEquals(TurnPhase.AWAITING_APPROVAL, vm.state.value.liveTurn?.phase)
         assertNotNull(vm.state.value.liveTurn?.pendingApproval)
 
-        vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        vm.respondToApproval("req-1", ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
 
         assertEquals(listOf("req-1" to ApprovalDecision.ALLOW_ONCE), gateway.approvalDecisions)
@@ -131,7 +143,7 @@ class ChatViewModelTest {
         gateway._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", readOnly))
         advanceUntilIdle()
 
-        vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        vm.respondToApproval("req-ro", ApprovalDecision.ALLOW_ONCE)
         advanceUntilIdle()
 
         assertTrue(gateway.approvalDecisions.isEmpty())
@@ -543,6 +555,403 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertTrue(vm.state.value.liveTurn?.pendingApproval === original)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openSessionCallsResumeHydratesPendingApprovalAndResponds() = runTest {
+        val request = ApprovalRequest(
+            requestId = "req-resume-1",
+            sessionId = "s-resume",
+            turnId = "turn-resume-1",
+            toolName = "terminal",
+            summary = "docker ps",
+            argumentsJson = """{"command":"docker ps"}""",
+            actionable = true,
+        )
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-resume" to SessionTranscript.Available(
+                    listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Check containers")),
+                ),
+            ),
+        )
+        gateway.onResumeSession = { id ->
+            gateway._events.emit(TurnEvent.ApprovalRequested(id, "turn-resume-1", request))
+        }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.openSessionById("s-resume")
+        advanceUntilIdle()
+
+        assertEquals(listOf("s-resume"), gateway.resumedSessions)
+        val live = vm.state.value.liveTurn
+        assertNotNull(live)
+        assertTrue(live!!.fromResume)
+        assertEquals(TurnPhase.AWAITING_APPROVAL, live.phase)
+        assertEquals(request, live.pendingApproval)
+
+        vm.respondToApproval("req-resume-1", ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+
+        assertEquals(listOf("req-resume-1" to ApprovalDecision.ALLOW_ONCE), gateway.approvalDecisions)
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+
+        gateway._events.emit(TurnEvent.TurnCompleted("s-resume", "turn-resume-1", "Done"))
+        advanceUntilIdle()
+        assertNull(vm.state.value.liveTurn)
+        assertEquals(listOf("Check containers", "Done"), vm.state.value.messages.map { it.text })
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openSessionIgnoresLiveEventsArrivingBeforeTranscriptLoads() = runTest {
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-race" to SessionTranscript.Available(
+                    listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi")),
+                ),
+            ),
+        )
+        gateway.beforeTranscriptReturns = {
+            gateway._events.emit(TurnEvent.TextDelta("s-race", "turn-early", "early"))
+            kotlinx.coroutines.yield()
+        }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.openSessionById("s-race")
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.liveTurn)
+        assertEquals(listOf("Hi"), vm.state.value.messages.map { it.text })
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openSessionShowsErrorWhenResumeFails() = runTest {
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-fail" to SessionTranscript.Available(
+                    listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi")),
+                ),
+            ),
+        )
+        gateway.onResumeSession = { throw java.io.IOException("resume refused") }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.openSessionById("s-fail")
+        advanceUntilIdle()
+
+        assertEquals("resume refused", vm.state.value.errorMessage)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun openSessionReplayAvoidsDuplicatingAlreadyLoadedTrailingHermesMessage() = runTest {
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-dup" to SessionTranscript.Available(
+                    listOf(
+                        TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi"),
+                        TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Final answer"),
+                    ),
+                ),
+            ),
+        )
+        gateway.onResumeSession = { id ->
+            gateway._events.emit(TurnEvent.TextDelta(id, "turn-replay", "Final answer"))
+            gateway._events.emit(TurnEvent.TurnCompleted(id, "turn-replay", "Final answer"))
+        }
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.openSessionById("s-dup")
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.messages.size)
+        assertEquals(listOf("Hi", "Final answer"), vm.state.value.messages.map { it.text })
+        assertNull(vm.state.value.liveTurn)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun handleIncomingHandoffOpensImmediatelyWhenProfileMatchesOrNull() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val p2 = GatewayProfile("p2", "Office", "https://office.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-1" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "One"))),
+                "s-2" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Two"))),
+            ),
+        )
+        val vm = ChatViewModel(gateway, store)
+        advanceUntilIdle()
+
+        vm.handleIncomingHandoff("../bad", "p1")
+        advanceUntilIdle()
+        assertNull(vm.state.value.sessionId)
+
+        vm.handleIncomingHandoff("s-1", "p1")
+        advanceUntilIdle()
+        assertNull(vm.state.value.handoffProfilePrompt)
+        assertEquals("s-1", vm.state.value.sessionId)
+        assertEquals(listOf("s-1"), gateway.resumedSessions)
+
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun handleIncomingHandoffWithNullProfilePromptsBeforeOpening() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1))
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-2" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Two"))),
+            ),
+        )
+        val vm = ChatViewModel(gateway, store)
+        advanceUntilIdle()
+
+        vm.handleIncomingHandoff("s-2", null)
+        advanceUntilIdle()
+        val prompt = vm.state.value.handoffProfilePrompt
+        assertEquals("s-2", prompt!!.sessionId)
+        assertNull(prompt.requestedProfileId)
+        assertEquals("Home", prompt.activeProfileName)
+        assertNull(vm.state.value.sessionId)
+        assertEquals(emptyList<String>(), gateway.resumedSessions)
+
+        vm.openHandoffOnCurrentProfile()
+        advanceUntilIdle()
+        assertNull(vm.state.value.handoffProfilePrompt)
+        assertEquals("s-2", vm.state.value.sessionId)
+        assertEquals(listOf("s-2"), gateway.resumedSessions)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun handleIncomingHandoffHandlesMismatchSwitchCurrentDismissAndUnknownProfile() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val p2 = GatewayProfile("p2", "Office", "https://office.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-switch" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Switched"))),
+                "s-current" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Kept"))),
+                "s-unknown" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Unknown"))),
+            ),
+        )
+        val vm = ChatViewModel(gateway, store)
+        advanceUntilIdle()
+
+        // Mismatch with known profile -> prompts, then confirm switches profile + reconnects + opens.
+        vm.handleIncomingHandoff("s-switch", "p2")
+        advanceUntilIdle()
+        val prompt = vm.state.value.handoffProfilePrompt
+        assertNotNull(prompt)
+        assertEquals("s-switch", prompt!!.sessionId)
+        assertEquals("p2", prompt.requestedProfileId)
+        assertEquals(p2, prompt.matchingProfile)
+        assertNull(vm.state.value.sessionId)
+
+        vm.confirmProfileSwitchAndOpen()
+        advanceUntilIdle()
+        assertNull(vm.state.value.handoffProfilePrompt)
+        assertEquals("p2", store.settings.first().activeProfileId)
+        assertEquals(1, gateway.reconnectCount)
+        assertEquals("s-switch", vm.state.value.sessionId)
+
+        // Mismatch -> open on current profile without switching or reconnecting.
+        vm.handleIncomingHandoff("s-current", "p1")
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.handoffProfilePrompt)
+        vm.openHandoffOnCurrentProfile()
+        advanceUntilIdle()
+        assertNull(vm.state.value.handoffProfilePrompt)
+        assertEquals("p2", store.settings.first().activeProfileId)
+        assertEquals(1, gateway.reconnectCount)
+        assertEquals("s-current", vm.state.value.sessionId)
+
+        // Mismatch -> dismiss clears prompt without opening.
+        vm.handleIncomingHandoff("s-dismiss", "p1")
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.handoffProfilePrompt)
+        vm.dismissHandoffPrompt()
+        assertNull(vm.state.value.handoffProfilePrompt)
+        assertEquals("s-current", vm.state.value.sessionId)
+
+        // Unknown profileId -> matchingProfile is null; confirm is no-op; open on current works.
+        vm.handleIncomingHandoff("s-unknown", "missing-profile")
+        advanceUntilIdle()
+        val unknownPrompt = vm.state.value.handoffProfilePrompt
+        assertNotNull(unknownPrompt)
+        assertEquals("missing-profile", unknownPrompt!!.requestedProfileId)
+        assertNull(unknownPrompt.matchingProfile)
+
+        vm.confirmProfileSwitchAndOpen()
+        advanceUntilIdle()
+        assertEquals(unknownPrompt, vm.state.value.handoffProfilePrompt)
+        assertEquals("s-current", vm.state.value.sessionId)
+
+        vm.openHandoffOnCurrentProfile()
+        advanceUntilIdle()
+        assertNull(vm.state.value.handoffProfilePrompt)
+        assertEquals("s-unknown", vm.state.value.sessionId)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun continueOnWatchPrefersNearbyNodeAndHandlesNoWatchAndFailure() = runTest {
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-watch" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi"))),
+            ),
+        )
+        val noSyncVm = ChatViewModel(gateway, FakeMobileConfigStore(), watchSync = null)
+        noSyncVm.openSessionById("s-watch")
+        advanceUntilIdle()
+        noSyncVm.continueOnWatch()
+        assertEquals("Watch sync unavailable", noSyncVm.state.value.handoffMessage)
+        noSyncVm.viewModelScope.cancel()
+
+        val watchSync = FakeWatchSync(
+            watches = listOf(
+                WatchNode("cloud-watch", "Cloud Watch", isNearby = false),
+                WatchNode("nearby-watch", "Pixel Watch 5", isNearby = true),
+            ),
+        )
+        val storeWithProfile = FakeMobileConfigStore(
+            initialProfiles = listOf(GatewayProfile("work", "Work", "https://work.example.com")),
+        )
+        val vm = ChatViewModel(gateway, storeWithProfile, watchSync = watchSync)
+        vm.openSessionById("s-watch")
+        advanceUntilIdle()
+
+        vm.continueOnWatch()
+        advanceUntilIdle()
+        assertEquals(
+            listOf("nearby-watch" to WatchSyncContract.ContinueOnWatchPayload(sessionId = "s-watch", profileId = "work")),
+            watchSync.sentContinueOnWatch,
+        )
+        assertEquals("Opened on Pixel Watch 5", vm.state.value.handoffMessage)
+        assertFalse(vm.state.value.sendingToWatch)
+
+        watchSync.failSendContinueOnWatch = true
+        vm.continueOnWatch()
+        advanceUntilIdle()
+        assertEquals("Watch handoff failed: Watch unreachable", vm.state.value.handoffMessage)
+        assertFalse(vm.state.value.sendingToWatch)
+
+        watchSync.failSendContinueOnWatch = false
+        watchSync.watches = emptyList()
+        vm.continueOnWatch()
+        advanceUntilIdle()
+        assertEquals("No connected watch found", vm.state.value.handoffMessage)
+        assertFalse(vm.state.value.sendingToWatch)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun demoGatewayResumeSessionReEmitsActivePendingApproval() = runTest {
+        val demoScope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val demo = DemoHermesGatewayClient(scope = demoScope, stepDelayMs = 50L)
+        val events = mutableListOf<TurnEvent>()
+        val collectJob = launch { demo.events.collect { events += it } }
+        runCurrent()
+
+        demo.connect(GatewayConfig("https://demo.example.com"))
+        val sessionId = demo.createSession("Demo")
+        val turnId = demo.submitPrompt(sessionId, "Check pods")
+
+        // Advance past the 4 steps (4 * 50ms) until ApprovalRequested is emitted and awaited.
+        advanceTimeBy(250L)
+        runCurrent()
+
+        val initialApproval = events.filterIsInstance<TurnEvent.ApprovalRequested>().singleOrNull()
+        assertNotNull(initialApproval)
+        events.clear()
+
+        // Different session does not re-emit.
+        demo.resumeSession("other-session")
+        runCurrent()
+        assertTrue(events.isEmpty())
+
+        // Matching session re-emits the active pending approval.
+        demo.resumeSession(sessionId)
+        runCurrent()
+        val reEmitted = events.filterIsInstance<TurnEvent.ApprovalRequested>()
+        assertEquals(1, reEmitted.size)
+        assertEquals(initialApproval!!.request, reEmitted.single().request)
+        assertEquals(turnId, reEmitted.single().turnId)
+
+        // Once resolved, resumeSession no longer re-emits that approval.
+        demo.respondToApproval(initialApproval.request.requestId, ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        events.clear()
+        demo.resumeSession(sessionId)
+        runCurrent()
+        assertTrue(events.filterIsInstance<TurnEvent.ApprovalRequested>().isEmpty())
+
+        collectJob.cancel()
+        demoScope.cancel()
+    }
+
+    @Test
+    fun ignoresStaleApprovalRespondAndOutOfOrderResolveAndNullSessionEvents() = runTest {
+        val gateway = FakeMobileGateway()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.sendPrompt("Check")
+        advanceUntilIdle()
+
+        val reqA = ApprovalRequest("req-A", "session-1", "turn-1", "terminal", "ls", "{}", true)
+        val reqB = ApprovalRequest("req-B", "session-1", "turn-1", "terminal", "pwd", "{}", true)
+        gateway._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", reqB))
+        // Null sessionId must be rejected once a session is active.
+        gateway._events.emit(TurnEvent.ApprovalRequested(null, "turn-1", reqA))
+        advanceUntilIdle()
+
+        assertEquals("req-B", vm.state.value.liveTurn?.pendingApproval?.requestId)
+
+        // Out-of-order resolve for req-A must not dismiss req-B.
+        gateway._events.emit(TurnEvent.ApprovalResolved("session-1", "turn-1", "req-A", null))
+        advanceUntilIdle()
+        assertEquals("req-B", vm.state.value.liveTurn?.pendingApproval?.requestId)
+
+        // Stale requestId tap must be dropped.
+        vm.respondToApproval("req-A", ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertTrue(gateway.approvalDecisions.isEmpty())
+        assertEquals("req-B", vm.state.value.liveTurn?.pendingApproval?.requestId)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun confirmProfileSwitchAbortsOpenWhenReconnectFails() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val p2 = GatewayProfile("p2", "Office", "https://office.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-switch" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Hi"))),
+            ),
+        )
+        val vm = ChatViewModel(gateway, store)
+        advanceUntilIdle()
+
+        vm.handleIncomingHandoff("s-switch", "p2")
+        advanceUntilIdle()
+        gateway.failConnect = true
+        vm.confirmProfileSwitchAndOpen()
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.sessionId)
+        assertNotNull(vm.state.value.errorMessage)
         vm.viewModelScope.cancel()
     }
 }

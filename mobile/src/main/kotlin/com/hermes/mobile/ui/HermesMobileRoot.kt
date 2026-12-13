@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.sync.IncomingPhoneHandoff
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.launch.PendingLaunch
 import com.hermes.mobile.launch.LaunchRequests
@@ -47,6 +48,10 @@ internal fun HermesMobileRoot(
     sessionsViewModel: SessionsViewModel,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
+    incomingHandoffRequested: Boolean = false,
+    onIncomingHandoffRequestedHandled: () -> Unit = {},
+    pendingHandoff: IncomingPhoneHandoff? = null,
+    onPendingHandoffHandled: (Long) -> Unit = {},
     incomingSharedDraft: SharedDraft? = null,
     onIncomingSharedDraftHandled: () -> Unit = {},
     notificationChat: NotificationChat?,
@@ -73,6 +78,22 @@ internal fun HermesMobileRoot(
             selectedTab = MobileTab.WATCH
             onIncomingConfigureHandled()
         }
+    }
+
+    LaunchedEffect(incomingHandoffRequested) {
+        if (incomingHandoffRequested) {
+            showQrScanner = false
+            selectedTab = MobileTab.CHAT
+            onIncomingHandoffRequestedHandled()
+        }
+    }
+
+    LaunchedEffect(pendingHandoff) {
+        val handoff = pendingHandoff ?: return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatViewModel.handleIncomingHandoff(handoff.sessionId, handoff.profileId)
+        onPendingHandoffHandled(handoff.id)
     }
 
     LaunchedEffect(incomingSharedDraft) {
@@ -196,6 +217,11 @@ internal fun HermesMobileRoot(
                     onNewChat = chatViewModel::newChat,
                     onRetrySync = chatViewModel::retrySync,
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
+                    onContinueOnWatch = chatViewModel::continueOnWatch,
+                    onDismissHandoffMessage = chatViewModel::clearHandoffMessage,
+                    onConfirmProfileSwitch = chatViewModel::confirmProfileSwitchAndOpen,
+                    onOpenHandoffOnCurrentProfile = chatViewModel::openHandoffOnCurrentProfile,
+                    onDismissHandoffPrompt = chatViewModel::dismissHandoffPrompt,
                     onToggleReadAloud = chatViewModel::toggleReadAloud,
                     onStopSpeaking = chatViewModel::stopSpeaking,
                     onSetAutoReadReplies = chatViewModel::setAutoReadReplies,

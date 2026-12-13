@@ -26,6 +26,7 @@ internal object Keys {
     val GATEWAY_URL = stringPreferencesKey("gateway_url")
     val TICKET_ENDPOINT = stringPreferencesKey("ticket_endpoint")
     val MODEL = stringPreferencesKey("model_override")
+    val PROFILE_ID = stringPreferencesKey("profile_id")
     val TTS_VOICE = stringPreferencesKey("tts_voice")
     val TTS_SPEED = floatPreferencesKey("tts_speed")
     val AUTO_LISTEN = booleanPreferencesKey("auto_listen")
@@ -42,6 +43,7 @@ class DataStoreSettingsRepository(private val store: DataStore<Preferences>) : S
             gatewayUrl = p[Keys.GATEWAY_URL].orEmpty(),
             ticketEndpoint = p[Keys.TICKET_ENDPOINT],
             modelOverride = p[Keys.MODEL],
+            profileId = p[Keys.PROFILE_ID],
             ttsVoice = p[Keys.TTS_VOICE],
             ttsSpeed = SpeechRate.clamp(p[Keys.TTS_SPEED] ?: SpeechRate.DEFAULT),
             autoListen = p[Keys.AUTO_LISTEN] ?: true,
@@ -59,6 +61,7 @@ class DataStoreSettingsRepository(private val store: DataStore<Preferences>) : S
             p[Keys.GATEWAY_URL] = next.gatewayUrl
             p.setOrRemove(Keys.TICKET_ENDPOINT, next.ticketEndpoint)
             p.setOrRemove(Keys.MODEL, next.modelOverride)
+            p.setOrRemove(Keys.PROFILE_ID, next.profileId)
             p.setOrRemove(Keys.TTS_VOICE, next.ttsVoice)
             p[Keys.TTS_SPEED] = SpeechRate.clamp(next.ttsSpeed)
             p[Keys.AUTO_LISTEN] = next.autoListen

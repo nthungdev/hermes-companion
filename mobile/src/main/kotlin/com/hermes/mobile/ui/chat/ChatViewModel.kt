@@ -2,6 +2,7 @@ package com.hermes.mobile.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.data.GatewayProfile
 import com.hermes.mobile.config.ShareIntentParser
 import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.config.SharedDraft
@@ -17,6 +18,7 @@ import com.hermes.mobile.data.history.UnfinishedTurn
 import com.hermes.mobile.data.history.reconcileHistory
 import com.hermes.mobile.data.runForProfile
 import com.hermes.mobile.data.MobileGateway
+import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
 import com.hermes.mobile.notifications.ChatTurnNotifications
@@ -29,6 +31,7 @@ import com.hermes.mobile.voice.ReadAloudState
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.ToolStatus
@@ -36,6 +39,7 @@ import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
+import com.hermes.watch.protocol.WatchSyncContract
 import kotlinx.coroutines.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineStart
@@ -46,6 +50,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -71,6 +76,14 @@ data class LiveTurnUi(
     val pendingApproval: ApprovalRequest? = null,
     val cursor: TurnCursor? = null,
     val interrupted: Boolean = false,
+    val fromResume: Boolean = false,
+)
+
+data class HandoffProfilePrompt(
+    val sessionId: String,
+    val requestedProfileId: String?,
+    val matchingProfile: GatewayProfile?,
+    val activeProfileName: String? = null,
 )
 
 data class ChatUiState(
@@ -88,6 +101,9 @@ data class ChatUiState(
     val isDemoMode: Boolean = false,
     val errorMessage: String? = null,
     val lastFailedPrompt: String? = null,
+    val sendingToWatch: Boolean = false,
+    val handoffMessage: String? = null,
+    val handoffProfilePrompt: HandoffProfilePrompt? = null,
     val showingCached: Boolean = false,
     val offline: Boolean = false,
     val isListening: Boolean = false,
@@ -128,6 +144,7 @@ class ChatViewModel internal constructor(
     private val notifications: ChatTurnNotifications? = null,
     private val speechInput: MobileSpeechInput? = null,
     private val speechOutput: MobileSpeechOutput? = null,
+    private val watchSync: WatchSyncGateway? = null,
 ) : ViewModel() {
     internal constructor(
         gateway: MobileGateway,
@@ -184,6 +201,9 @@ class ChatViewModel internal constructor(
     private var listeningJob: Job? = null
     private var chatScreenActive = false
     private var pendingSharedDraft: String? = null
+    private var handoffJob: Job? = null
+    private var resumedSessionId: String? = null
+    private val ignoredTurnIds = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
@@ -503,6 +523,8 @@ class ChatViewModel internal constructor(
     fun sendPrompt(overrideText: String? = null) {
         val prompt = (overrideText ?: _state.value.draftPrompt).trim()
         if (!profileReady || !canSendPrompt(overrideText)) return
+        handoffJob?.cancel()
+        resumedSessionId = null
         // Do not let a background refresh replace messages once the user starts a turn.
         sessionLoad?.cancel()
         stopVoiceInput(cancel = true)
@@ -519,6 +541,7 @@ class ChatViewModel internal constructor(
                 sharedDraftNotice = if (overrideText == null) null else current.sharedDraftNotice,
                 submitting = true,
                 errorMessage = null,
+                handoffMessage = null,
                 lastFailedPrompt = null,
                 approvalDetailsExpanded = false,
                 messages = current.messages + ChatMessage(
@@ -635,6 +658,8 @@ class ChatViewModel internal constructor(
         val pendingSubmission = submission
         val cancelGatewayTurn = cancelSubmittedTurn
         val submitted = live.turnId != null || pendingEvents != null
+        live.turnId?.let { ignoredTurnIds += it }
+        resumedSessionId = null
         pendingSubmission?.cancel()
         sessionLoad?.cancel()
         pendingEvents = null
@@ -739,11 +764,15 @@ class ChatViewModel internal constructor(
                     if (it.liveTurn?.pendingApproval !== pending) return@update it
                     it.copy(
                         respondingApproval = false,
-                        errorMessage = e.message ?: "Could not submit approval",
+                        errorMessage = Redaction.redact(e.message ?: "Could not submit approval"),
                     )
                 }
             }
         }
+    }
+
+    fun openSessionById(sessionId: String, title: String? = null) {
+        openSession(SessionSummary(id = sessionId, title = title, updatedAtEpochMs = null, preview = null))
     }
 
     internal suspend fun openNotification(destination: ChatDestination?): Boolean {
@@ -821,17 +850,19 @@ class ChatViewModel internal constructor(
     }
 
     fun openSession(session: SessionSummary, expectedProfile: GatewayProfileScope? = profile) =
-        openSession(session, expectedProfile = expectedProfile, expectedGateway = null)
+        openSession(session, expectedProfile = expectedProfile, expectedGateway = null, resumeLiveSession = true)
 
     private fun openSession(
         session: SessionSummary,
         expectedProfile: GatewayProfileScope?,
         expectedGateway: ChatGateway?,
+        resumeLiveSession: Boolean = false,
     ) {
         if (!profileReady || expectedProfile != profile) return
         pendingSharedDraft = null
         discardChatWork()
         val scope = profile
+        _state.update { it.copy(handoffMessage = null, handoffProfilePrompt = null) }
         showCachedChat(CachedChat(session, null))
         sessionLoad = launchSessionLoad {
             try {
@@ -843,10 +874,18 @@ class ChatViewModel internal constructor(
                 sessionGateway = target
                 if (saved != null) showCachedChat(saved)
                 refreshSelectedChat(scope, session)
+                if (resumeLiveSession && _state.value.liveTurn == null && !_state.value.offline) {
+                    resumedSessionId = session.id
+                    scope.runForProfile { gateway.resumeSession(session.id) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loadingSession = false, errorMessage = e.message ?: "Failed to load session transcript") }
+                ensureActive()
+                resumedSessionId = null
+                _state.update {
+                    it.copy(loadingSession = false, errorMessage = Redaction.redact(e.message ?: "Could not open session"))
+                }
             }
         }
     }
@@ -1025,6 +1064,166 @@ class ChatViewModel internal constructor(
         }
     }
 
+    fun handleIncomingHandoff(sessionId: String, profileId: String?) {
+        if (!WatchSyncContract.isValidId(sessionId)) return
+        handoffJob?.cancel()
+        handoffJob = viewModelScope.launch {
+            val settings = configStore.settings.first()
+            val activeId = settings.activeProfile?.id
+            val validProfileId = profileId?.takeIf { WatchSyncContract.isValidId(it) }
+            if (validProfileId != null && validProfileId == activeId) {
+                _state.update { it.copy(handoffProfilePrompt = null) }
+                openHandoffSession(sessionId, settings.gatewayScope(), ChatGateway(settings))
+            } else {
+                val matching = validProfileId?.let { id -> settings.profiles.firstOrNull { it.id == id } }
+                _state.update {
+                    it.copy(
+                        handoffProfilePrompt = HandoffProfilePrompt(
+                            sessionId = sessionId,
+                            requestedProfileId = validProfileId,
+                            matchingProfile = matching,
+                            activeProfileName = settings.activeProfile?.name,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmProfileSwitchAndOpen() {
+        val prompt = _state.value.handoffProfilePrompt ?: return
+        val target = prompt.matchingProfile ?: return
+        _state.update { it.copy(handoffProfilePrompt = null, errorMessage = null) }
+        handoffJob?.cancel()
+        handoffJob = viewModelScope.launch {
+            configStore.selectProfile(target.id)
+            val settings = configStore.settings.first()
+            if (settings.activeProfile?.id != target.id) return@launch
+            val scope = settings.gatewayScope()
+            val conn = scope.runForProfile { gateway.reconnectActiveProfile() }
+            if (conn.isFailure) {
+                discardChatWork()
+                sessionSummary = null
+                hasOlderMessages = false
+                sessionGateway = null
+                _state.update {
+                    it.copy(
+                        sessionId = null,
+                        sessionTitle = null,
+                        messages = emptyList(),
+                        liveTurn = null,
+                        submitting = false,
+                        loadingSession = false,
+                        respondingApproval = false,
+                        approvalDetailsExpanded = false,
+                        errorMessage = Redaction.redact(
+                            conn.exceptionOrNull()?.message ?: "Could not connect to profile ${target.name}",
+                        ),
+                    )
+                }
+                return@launch
+            }
+            openHandoffSession(prompt.sessionId, scope, ChatGateway(settings))
+        }
+    }
+
+    private suspend fun openHandoffSession(sessionId: String, scope: GatewayProfileScope, target: ChatGateway) {
+        if (history != null) {
+            // Profile selection may still be restoring its cached chat.
+            combine(_state, configStore.settings) { _, settings ->
+                settings.gatewayScope() != scope || (profileReady && profile == scope)
+            }.first { it }
+            if (profile != scope) return
+        }
+        if (ChatGateway(configStore.settings.first()) != target) return
+        openSession(
+            SessionSummary(sessionId, null, null, null),
+            expectedProfile = profile,
+            expectedGateway = target,
+            resumeLiveSession = true,
+        )
+    }
+
+    fun openHandoffOnCurrentProfile() {
+        val prompt = _state.value.handoffProfilePrompt ?: return
+        handoffJob?.cancel()
+        _state.update { it.copy(handoffProfilePrompt = null) }
+        handoffJob = viewModelScope.launch {
+            val settings = configStore.settings.first()
+            openHandoffSession(prompt.sessionId, settings.gatewayScope(), ChatGateway(settings))
+        }
+    }
+
+    fun dismissHandoffPrompt() {
+        handoffJob?.cancel()
+        _state.update { it.copy(handoffProfilePrompt = null) }
+    }
+
+    fun continueOnWatch() {
+        val sessionId = _state.value.sessionId ?: return
+        if (!WatchSyncContract.isValidId(sessionId) || _state.value.sendingToWatch) return
+        val sync = watchSync ?: run {
+            _state.update { it.copy(handoffMessage = "Watch sync unavailable") }
+            return
+        }
+        _state.update { it.copy(sendingToWatch = true, handoffMessage = null) }
+        viewModelScope.launch {
+            val profileId = try {
+                configStore.settings.first().activeProfile?.id?.takeIf { WatchSyncContract.isValidId(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val nodes = try {
+                sync.connectedWatches()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        sendingToWatch = false,
+                        handoffMessage = Redaction.redact(e.message ?: "Could not query connected watches"),
+                    )
+                }
+                return@launch
+            }
+            val target = nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull()
+            if (target == null) {
+                _state.update { it.copy(sendingToWatch = false, handoffMessage = "No connected watch found") }
+                return@launch
+            }
+            try {
+                sync.sendContinueOnWatch(
+                    target.id,
+                    WatchSyncContract.ContinueOnWatchPayload(
+                        sessionId = sessionId,
+                        profileId = profileId,
+                    ),
+                )
+                _state.update {
+                    it.copy(
+                        sendingToWatch = false,
+                        handoffMessage = "Opened on ${target.displayName}",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        sendingToWatch = false,
+                        handoffMessage = Redaction.redact("Watch handoff failed: ${e.message ?: e::class.simpleName}"),
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearHandoffMessage() {
+        _state.update { it.copy(handoffMessage = null) }
+    }
+
     fun newChat() {
         if (!profileReady) return
         pendingSharedDraft = null
@@ -1113,6 +1312,7 @@ class ChatViewModel internal constructor(
     }
 
     private fun discardChatWork() {
+        resumedSessionId = null
         submission?.cancel()
         cancellation?.cancel()
         approvalResponse?.cancel()
@@ -1149,11 +1349,22 @@ class ChatViewModel internal constructor(
     private suspend fun applyTurnEvent(event: TurnEvent) {
         val current = _state.value
         val sessionId = current.sessionId ?: return
-        var live = current.liveTurn ?: return
-        if (event.sessionId != null && event.sessionId != sessionId) return
+        if (event.sessionId != sessionId) return
+        if (event.turnId != null && event.turnId in ignoredTurnIds) return
 
-        if (live.turnId == null) return
-        if (event.turnId != live.turnId && (event.turnId != null || event.sessionId != sessionId)) return
+        var live = current.liveTurn ?: run {
+            if (resumedSessionId != sessionId ||
+                event is TurnEvent.TurnCompleted ||
+                event is TurnEvent.TurnFailed ||
+                event is TurnEvent.ApprovalResolved
+            ) return
+            LiveTurnUi(event.turnId, TurnPhase.THINKING, fromResume = true)
+        }
+        if (live.turnId == null && live.fromResume) {
+            live = live.copy(turnId = event.turnId)
+        } else if (live.turnId == null || (event.turnId != null && event.turnId != live.turnId)) {
+            return
+        }
         val eventSeq = event.seq
         val cursor = live.cursor
         if (event is TurnEvent.TurnFailed && event.replayUnavailable && profile?.cacheId != null) {
@@ -1247,11 +1458,14 @@ class ChatViewModel internal constructor(
                     liveTurn = live.copy(
                         phase = TurnPhase.THINKING,
                         pendingApproval = null,
+                        statusLine = if (event.decision == null) "Approval expired or resolved elsewhere" else live.statusLine,
                     ),
                 )
                 is TurnEvent.TurnCompleted -> {
                     val finalText = (event.finalText?.takeIf { it.isNotBlank() } ?: live.streamingText).trim()
-                    val replyMessage = if (finalText.isNotEmpty()) {
+                    val alreadyInTranscript = live.fromResume &&
+                        state.messages.lastOrNull()?.let { it.author == ChatAuthor.HERMES && it.text.trim() == finalText } == true
+                    val replyMessage = if (finalText.isNotEmpty() && !alreadyInTranscript) {
                         ChatMessage(
                             id = "msg-${++messageCounter}",
                             author = ChatAuthor.HERMES,

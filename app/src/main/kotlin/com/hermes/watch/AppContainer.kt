@@ -23,6 +23,10 @@ import com.hermes.watch.data.fake.FakeHermesGatewayClient
 import com.hermes.watch.protocol.transport.ClientIdentity
 import com.hermes.watch.protocol.DefaultHermesGatewayClient
 import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.sync.PlayServicesWatchPairedNodeVerifier
+import com.hermes.watch.sync.PlayServicesWatchSessionHandoffSender
+import com.hermes.watch.sync.WatchPairedNodeVerifier
+import com.hermes.watch.sync.WatchSessionHandoffSender
 import com.hermes.watch.voice.AndroidMicPermission
 import com.hermes.watch.voice.AndroidSpeechInput
 import com.hermes.watch.voice.AndroidSpeechOutput
@@ -72,6 +76,8 @@ class AppContainer(private val context: Context) {
     val haptics: Haptics by lazy { VibratorHaptics(context) }
     val micPermission: MicPermission by lazy { AndroidMicPermission(context) }
     val launchGuard: LaunchGuard by lazy { LaunchGuard(context) }
+    val pairedNodeVerifier: WatchPairedNodeVerifier by lazy { PlayServicesWatchPairedNodeVerifier(context) }
+    val handoffSender: WatchSessionHandoffSender by lazy { PlayServicesWatchSessionHandoffSender(context) }
 
     fun newSpeechInput(): SpeechInput = AndroidSpeechInput(context)
 

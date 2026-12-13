@@ -15,6 +15,9 @@ import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.MobileGateway
 import com.hermes.mobile.data.MobileGatewayManager
 import com.hermes.mobile.data.MobileTinkAead
+import com.hermes.mobile.sync.MobileHandoffCoordinator
+import com.hermes.mobile.sync.MobilePairedNodeVerifier
+import com.hermes.mobile.sync.PlayServicesMobilePairedNodeVerifier
 import com.hermes.mobile.data.history.ChatHistoryDatabase
 import com.hermes.mobile.data.history.ChatHistoryRepository
 import com.hermes.mobile.data.history.RoomChatHistoryRepository
@@ -122,6 +125,7 @@ class MobileContainer(private val context: Context) {
             notifications = turnNotifications,
             speechInput = speechInput,
             speechOutput = speechOutput,
+            watchSync = watchSync,
         )
     }
 
@@ -129,6 +133,13 @@ class MobileContainer(private val context: Context) {
         PlayServicesWatchSyncGateway(context)
     }
 
+    val pairedNodeVerifier: MobilePairedNodeVerifier by lazy {
+        PlayServicesMobilePairedNodeVerifier(context)
+    }
+
+    val handoffCoordinator: MobileHandoffCoordinator by lazy {
+        MobileHandoffCoordinator()
+    }
     /** Requests from the widget, tile, and shortcuts, handed over inside this process. */
     internal val launchRequests = LaunchRequests()
 

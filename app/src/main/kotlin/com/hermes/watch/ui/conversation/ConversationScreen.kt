@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
@@ -46,6 +48,8 @@ object ConversationTags {
     const val MUTE = "conversation_mute"
     const val STATUS_LINE = "conversation_status_line"
     const val PROMPT = "conversation_prompt"
+    const val CONTINUE_ON_PHONE = "conversation_continue_on_phone"
+    const val HANDOFF_STATUS = "conversation_handoff_status"
 
     /** Prefix; the full tag is this plus the chunk index. */
     const val REPLY_CHUNK = "conversation_reply_"
@@ -93,6 +97,7 @@ data class ConversationActions(
     val onToggleMute: () -> Unit = {},
     val onResume: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    val onContinueOnPhone: () -> Unit = {},
 )
 
 fun ConversationPhase.label(toolName: String?): String = when (this) {
@@ -111,7 +116,16 @@ fun ConversationPhase.label(toolName: String?): String = when (this) {
 fun ConversationScreen(state: ConversationUiState, actions: ConversationActions) {
     val transcript = state.transcript
     if (state.phase == ConversationPhase.IDLE && transcript != null) {
-        TranscriptScreen(transcript, state.statusLine, actions.onTalk)
+        TranscriptScreen(
+            state = transcript,
+            statusLine = state.statusLine,
+            canContinueOnPhone = state.sessionId != null,
+            continuingOnPhone = state.continuingOnPhone,
+            handoffStatus = state.handoffStatus,
+            handoffSucceeded = state.handoffSucceeded,
+            onTalk = actions.onTalk,
+            onContinueOnPhone = actions.onContinueOnPhone,
+        )
         return
     }
     val busy = state.phase in setOf(
@@ -178,6 +192,15 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                             label = { Text("Try again") },
                         )
                     }
+                }
+                if (state.sessionId != null) {
+                    continueOnPhoneItems(
+                        spec = spec,
+                        continuingOnPhone = state.continuingOnPhone,
+                        handoffStatus = state.handoffStatus,
+                        handoffSucceeded = state.handoffSucceeded,
+                        onContinueOnPhone = actions.onContinueOnPhone,
+                    )
                 }
             }
             else -> {
@@ -251,6 +274,15 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                             }
                         }
                     }
+                    if (state.sessionId != null) {
+                        continueOnPhoneItems(
+                            spec = spec,
+                            continuingOnPhone = state.continuingOnPhone,
+                            handoffStatus = state.handoffStatus,
+                            handoffSucceeded = state.handoffSucceeded,
+                            onContinueOnPhone = actions.onContinueOnPhone,
+                        )
+                    }
                     if (state.responseText.trim() != state.summary) {
                         // One item per few sentences: each one shrinks and fades at the round edges on
                         // its own, which a single tall text block cannot do.
@@ -262,8 +294,54 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                             )
                         }
                     }
+                } else if (state.sessionId != null) {
+                    continueOnPhoneItems(
+                        spec = spec,
+                        continuingOnPhone = state.continuingOnPhone,
+                        handoffStatus = state.handoffStatus,
+                        handoffSucceeded = state.handoffSucceeded,
+                        onContinueOnPhone = actions.onContinueOnPhone,
+                    )
                 }
             }
+        }
+    }
+}
+
+internal fun androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope.continueOnPhoneItems(
+    spec: androidx.wear.compose.material3.lazy.TransformationSpec,
+    continuingOnPhone: Boolean,
+    handoffStatus: String?,
+    handoffSucceeded: Boolean,
+    onContinueOnPhone: () -> Unit,
+    buttonTag: String = ConversationTags.CONTINUE_ON_PHONE,
+    statusTag: String = ConversationTags.HANDOFF_STATUS,
+) {
+    item(key = "continue_on_phone", contentType = "outlined_button") {
+        OutlinedButton(
+            onClick = onContinueOnPhone,
+            enabled = !continuingOnPhone,
+            modifier = Modifier
+                .fillMaxWidth()
+                .transformedHeight(this, spec)
+                .testTag(buttonTag),
+            transformation = SurfaceTransformation(spec),
+            icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+            label = { Text(if (continuingOnPhone) "Sending to phone…" else "Continue on phone", maxLines = 1) },
+        )
+    }
+    handoffStatus?.let { status ->
+        item(key = "handoff_status", contentType = "handoff_status") {
+            Text(
+                status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (handoffSucceeded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .roundSafeItem(this, spec)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(statusTag),
+            )
         }
     }
 }

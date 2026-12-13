@@ -84,4 +84,89 @@ class WatchSyncContractTest {
         )
         assertNull(WatchSyncContract.decodeQuickPrompts(WatchSyncContract.encodeQuickPrompts(controlChar)))
     }
+
+    @Test
+    fun configPayloadSupportsOptionalProfileIdForBackwardCompatibility() {
+        val withProfile = WatchSyncContract.ConfigSyncPayload(
+            url = "https://hermes-api.hungnguyen.app",
+            token = "secret",
+            profileId = "work-profile",
+        )
+        assertEquals(withProfile, WatchSyncContract.decodeConfig(WatchSyncContract.encodeConfig(withProfile)))
+
+        val legacyJson = """{"url":"https://hermes-api.hungnguyen.app","token":"secret"}""".toByteArray()
+        val decodedLegacy = WatchSyncContract.decodeConfig(legacyJson)
+        assertNotNull(decodedLegacy)
+        assertNull(decodedLegacy!!.profileId)
+
+        val badProfileJson = """{"url":"https://hermes-api.hungnguyen.app","profileId":"../evil"}""".toByteArray()
+        val decodedBadProfile = WatchSyncContract.decodeConfig(badProfileJson)
+        assertNotNull(decodedBadProfile)
+        assertNull(decodedBadProfile!!.profileId)
+    }
+
+    @Test
+    fun continueOnPhoneAndWatchRoundTripWithVersionAndUnknownKeys() {
+        val toPhone = WatchSyncContract.ContinueOnPhonePayload(
+            sessionId = "session-123",
+            profileId = "profile_abc-1",
+        )
+        val encodedPhone = WatchSyncContract.encodeContinueOnPhone(toPhone)
+        assertEquals(toPhone, WatchSyncContract.decodeContinueOnPhone(encodedPhone))
+
+        val toPhoneNoProfile = WatchSyncContract.ContinueOnPhonePayload(sessionId = "demo-homelab")
+        assertEquals(
+            toPhoneNoProfile,
+            WatchSyncContract.decodeContinueOnPhone(WatchSyncContract.encodeContinueOnPhone(toPhoneNoProfile)),
+        )
+
+        val toWatch = WatchSyncContract.ContinueOnWatchPayload(sessionId = "session:456.v1", profileId = "p1")
+        assertEquals(toWatch, WatchSyncContract.decodeContinueOnWatch(WatchSyncContract.encodeContinueOnWatch(toWatch)))
+
+        val legacyWatch = """{"version":1,"sessionId":"session:456.v1"}""".toByteArray()
+        assertEquals(
+            WatchSyncContract.ContinueOnWatchPayload(sessionId = "session:456.v1", profileId = null, version = 1),
+            WatchSyncContract.decodeContinueOnWatch(legacyWatch),
+        )
+
+        val additiveV1Phone = """{"version":1,"sessionId":"s1","profileId":"p1","futureField":"ignored"}""".toByteArray()
+        assertEquals(
+            WatchSyncContract.ContinueOnPhonePayload(sessionId = "s1", profileId = "p1", version = 1),
+            WatchSyncContract.decodeContinueOnPhone(additiveV1Phone),
+        )
+
+        val additiveV1Watch = """{"version":1,"sessionId":"s1","futureField":true}""".toByteArray()
+        assertEquals(
+            WatchSyncContract.ContinueOnWatchPayload(sessionId = "s1", version = 1),
+            WatchSyncContract.decodeContinueOnWatch(additiveV1Watch),
+        )
+    }
+
+    @Test
+    fun handoffIgnoresUnknownVersionsAndRejectsOversizedOrInvalidIds() {
+        assertNull(WatchSyncContract.decodeContinueOnPhone("""{"version":2,"sessionId":"s1"}""".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnPhone("""{"version":0,"sessionId":"s1"}""".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnPhone("""{"version":"1","sessionId":"s1"}""".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnPhone("""{"sessionId":"s1"}""".toByteArray()))
+
+        assertNull(WatchSyncContract.decodeContinueOnWatch("""{"version":2,"sessionId":"s1"}""".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnWatch("""{"version":0,"sessionId":"s1"}""".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnWatch("""{"version":"1","sessionId":"s1"}""".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnWatch("""{"sessionId":"s1"}""".toByteArray()))
+
+        val oversized = ByteArray(WatchSyncContract.MAX_HANDOFF_PAYLOAD_BYTES + 1) { 'a'.code.toByte() }
+        assertNull(WatchSyncContract.decodeContinueOnPhone(oversized))
+        assertNull(WatchSyncContract.decodeContinueOnWatch(oversized))
+        assertNull(WatchSyncContract.decodeContinueOnPhone("not-json".toByteArray()))
+        assertNull(WatchSyncContract.decodeContinueOnWatch("not-json".toByteArray()))
+
+        val badIds = listOf("", " ", "../etc", "a/b", "a?b=1", "a#frag", "bad\nid", ".", "..", "x".repeat(WatchSyncContract.MAX_ID_LENGTH + 1))
+        for (bad in badIds) {
+            assertFalse("Expected invalid id: $bad", WatchSyncContract.isValidId(bad))
+            assertNull(WatchSyncContract.decodeContinueOnWatch("""{"version":1,"sessionId":"$bad"}""".toByteArray()))
+            assertNull(WatchSyncContract.decodeContinueOnPhone("""{"version":1,"sessionId":"$bad"}""".toByteArray()))
+            assertNull(WatchSyncContract.decodeContinueOnPhone("""{"version":1,"sessionId":"ok","profileId":"$bad"}""".toByteArray()))
+            assertNull(WatchSyncContract.decodeContinueOnWatch("""{"version":1,"sessionId":"ok","profileId":"$bad"}""".toByteArray()))
+        }
+    }
 }

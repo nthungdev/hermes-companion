@@ -54,4 +54,24 @@ class WatchConfigListenerServiceTest {
         assertFalse(ack!!.accepted)
         assertNotNull(ack.reason)
     }
+
+    @Test
+    fun rejectsQuickPromptsFromUnpairedNode() = runTest {
+        val repo = InMemoryQuickPrompts()
+        repo.setPrompts(listOf("Existing prompt"))
+        val acks = mutableListOf<Triple<String, String, ByteArray>>()
+        val handler = WatchQuickPromptsSyncHandler(
+            quickPromptsRepository = repo,
+            sendAck = { nodeId, path, payload -> acks += Triple(nodeId, path, payload) },
+            isPairedNode = { it == "trusted-phone" },
+        )
+
+        val bytes = WatchSyncContract.encodeQuickPrompts(
+            WatchSyncContract.QuickPromptsSyncPayload(listOf("Spoofed prompt")),
+        )
+        handler.handle("rogue-node", bytes)
+
+        assertEquals(listOf("Existing prompt"), repo.prompts.first())
+        assertTrue(acks.isEmpty())
+    }
 }

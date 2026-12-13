@@ -70,6 +70,7 @@ interface MobileGateway {
     suspend fun getTranscript(sessionId: String): SessionTranscript
     suspend fun createSession(title: String? = null): String
     suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
+    suspend fun resumeSession(sessionId: String)
     suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean = false
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
     suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
@@ -239,6 +240,9 @@ class MobileGatewayManager(
 
     override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean =
         connect().first.resumeTurn(sessionId, turnId, cursor)
+
+    override suspend fun resumeSession(sessionId: String) =
+        connect().first.resumeSession(sessionId)
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
         currentClient().respondToApproval(requestId, decision)

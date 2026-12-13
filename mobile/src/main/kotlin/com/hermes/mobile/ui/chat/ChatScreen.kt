@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,14 +66,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -106,10 +110,15 @@ fun ChatScreen(
     onSelectQuickPrompt: (String) -> Unit,
     onCancelTurn: () -> Unit,
     onRetryLast: () -> Unit,
-    onRespondApproval: (ApprovalDecision) -> Unit,
+    onRespondApproval: (String, ApprovalDecision) -> Unit,
     onToggleApprovalDetails: () -> Unit,
     onNewChat: () -> Unit,
     onOpenSetup: () -> Unit,
+    onContinueOnWatch: () -> Unit = {},
+    onDismissHandoffMessage: () -> Unit = {},
+    onConfirmProfileSwitch: () -> Unit = {},
+    onOpenHandoffOnCurrentProfile: () -> Unit = {},
+    onDismissHandoffPrompt: () -> Unit = {},
     onRetrySync: () -> Unit = {},
     chatOpenCount: Int = 0,
     onToggleReadAloud: (ChatMessage) -> Unit = {},
@@ -269,6 +278,14 @@ fun ChatScreen(
                 }
             },
             actions = {
+                if (state.sessionId != null) {
+                    IconButton(
+                        onClick = onContinueOnWatch,
+                        enabled = !state.sendingToWatch && !state.loadingSession,
+                    ) {
+                        Icon(Icons.Filled.Watch, contentDescription = "Continue on watch")
+                    }
+                }
                 IconButton(
                     onClick = onNewChat,
                     enabled = !state.isTurnActive,
@@ -314,6 +331,33 @@ fun ChatScreen(
                 }
             },
         )
+
+        state.handoffMessage?.let { notice ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = notice,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismissHandoffMessage) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss watch handoff notice")
+                    }
+                }
+            }
+        }
 
         if (state.showingCached || state.offline) {
             Row(
@@ -626,6 +670,52 @@ fun ChatScreen(
             }
         }
     }
+
+    state.handoffProfilePrompt?.let { prompt ->
+        val matching = prompt.matchingProfile
+        AlertDialog(
+            onDismissRequest = onDismissHandoffPrompt,
+            title = {
+                val dialogView = LocalView.current
+                SideEffect { dialogView.rootView.filterTouchesWhenObscured = true }
+                Text(if (prompt.requestedProfileId == null) "Profile unknown" else "Switch gateway profile?")
+            },
+            text = {
+                Text(
+                    if (matching != null) {
+                        "Your watch sent a session from \"${matching.name}\". Switch to that profile to load the session?"
+                    } else if (prompt.requestedProfileId == null) {
+                        "Your watch did not say which profile this session belongs to. Open it on ${prompt.activeProfileName?.let { "\"$it\"" } ?: "the active profile"}?"
+                    } else {
+                        "Your watch sent a session from profile \"${prompt.requestedProfileId}\", which is not saved on this phone."
+                    },
+                )
+            },
+            confirmButton = {
+                if (matching != null) {
+                    Button(onClick = onConfirmProfileSwitch) {
+                        Text("Switch & open")
+                    }
+                } else {
+                    Button(onClick = onOpenHandoffOnCurrentProfile) {
+                        Text("Open on current")
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (matching != null) {
+                        TextButton(onClick = onOpenHandoffOnCurrentProfile) {
+                            Text("Open on current")
+                        }
+                    }
+                    TextButton(onClick = onDismissHandoffPrompt) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -754,7 +844,7 @@ private fun ApprovalCard(
     approval: ApprovalRequest,
     responding: Boolean,
     detailsExpanded: Boolean,
-    onRespond: (ApprovalDecision) -> Unit,
+    onRespond: (String, ApprovalDecision) -> Unit,
     onToggleDetails: () -> Unit,
 ) {
     Card(
@@ -815,24 +905,25 @@ private fun ApprovalCard(
             }
 
             if (approval.actionable) {
+                val requestId = approval.requestId
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = { onRespond(ApprovalDecision.ALLOW_ONCE) },
+                        onClick = { onRespond(requestId, ApprovalDecision.ALLOW_ONCE) },
                         enabled = !responding,
                     ) {
                         Text("Allow once")
                     }
                     OutlinedButton(
-                        onClick = { onRespond(ApprovalDecision.ALWAYS_ALLOW_SESSION) },
+                        onClick = { onRespond(requestId, ApprovalDecision.ALWAYS_ALLOW_SESSION) },
                         enabled = !responding,
                     ) {
                         Text("Always allow")
                     }
                     OutlinedButton(
-                        onClick = { onRespond(ApprovalDecision.DECLINE) },
+                        onClick = { onRespond(requestId, ApprovalDecision.DECLINE) },
                         enabled = !responding,
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))

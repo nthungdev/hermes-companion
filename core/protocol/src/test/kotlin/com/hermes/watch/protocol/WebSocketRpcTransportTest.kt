@@ -766,4 +766,67 @@ class WebSocketRpcTransportTest {
         assertEquals("xxxxxxxxx", done.text)
         assertEquals(60L, done.lastSeq)
     }
+
+    @Test
+    fun resumeSessionOnLiveSocketReEmitsTrackedApprovalWithoutError() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-live\"", "ap-live-1")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
+                  {"id":"srv-live","method":"approval","params":{"request_id":"ap-live-1","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls"}}
+                ]}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        client.submitPrompt("s1", "list")
+        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-live-1" }
+
+        val replayed = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(2_000) {
+                client.events
+                    .filterIsInstance<TurnEvent.ApprovalRequested>()
+                    .first { it.request.requestId == "ap-live-1" }
+            }
+        }
+        client.resumeSession("s1")
+        assertEquals("ap-live-1", replayed.await().request.requestId)
+
+        client.respondToApproval("ap-live-1", ApprovalDecision.ALLOW_ONCE)
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-live" }
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun replayWithNewRpcIdRoutesTheAnswerToTheLatestRpcId() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-old\"", "ap-reissued")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
+                  {"id":"srv-new","method":"approval","params":{"request_id":"ap-reissued","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls"}}
+                ]}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        client.submitPrompt("s1", "list")
+        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reissued" }
+
+        client.resumeSession("s1")
+        client.respondToApproval("ap-reissued", ApprovalDecision.ALLOW_ONCE)
+
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-new" && "result" in it }
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+        assertTrue(gateway.log.none { it["id"]?.jsonPrimitive?.contentOrNull == "srv-old" && "result" in it })
+    }
 }
