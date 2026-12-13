@@ -127,16 +127,17 @@ class WatchConfigListenerService : WearableListenerService() {
     private fun handleSessionHandoff(messageEvent: MessageEvent) {
         val container = applicationContext.appContainer
         container.appScope.launch {
-            val watchProfileId = try {
-                container.settings.current().profileId
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
             val handler = WatchSessionHandoffHandler(
                 isPairedNode = { nodeId -> container.pairedNodeVerifier.isPairedNode(nodeId) },
                 onOpenPayload = { payload ->
+                    // Read watch state only after the handler has verified the sender and payload.
+                    val watchProfileId = try {
+                        container.settings.current().profileId
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                     val mismatch = isHandoffProfileMismatch(watchProfileId, payload.profileId)
                     val intent = MainActivity.handoffSessionIntent(
                         context = this@WatchConfigListenerService,

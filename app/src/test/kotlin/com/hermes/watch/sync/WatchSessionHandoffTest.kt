@@ -95,4 +95,20 @@ class WatchSessionHandoffTest {
         assertFalse(isHandoffProfileMismatch(watchProfileId = "p1", payloadProfileId = null))
         assertFalse(isHandoffProfileMismatch(watchProfileId = null, payloadProfileId = null))
     }
+
+    @Test
+    fun payloadCallbackRunsOnlyAfterSenderIsVerified() = runTest {
+        var stateReads = 0
+        val handler = WatchSessionHandoffHandler(
+            isPairedNode = { it == "paired-phone" },
+            onOpenPayload = { stateReads++ },
+        )
+        val payload = WatchSyncContract.encodeContinueOnWatch(
+            WatchSyncContract.ContinueOnWatchPayload(sessionId = "session-123", profileId = "p1"),
+        )
+        assertFalse(handler.handle("rogue-node", payload))
+        assertEquals(0, stateReads)
+        assertTrue(handler.handle("paired-phone", payload))
+        assertEquals(1, stateReads)
+    }
 }

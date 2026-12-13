@@ -134,7 +134,7 @@ class PlayServicesWatchSessionHandoffSender(private val context: Context) : Watc
 internal class WatchSessionHandoffHandler(
     private val isPairedNode: suspend (String) -> Boolean,
     private val onOpenSession: (sessionId: String) -> Unit = {},
-    private val onOpenPayload: ((WatchSyncContract.ContinueOnWatchPayload) -> Unit)? = null,
+    private val onOpenPayload: (suspend (WatchSyncContract.ContinueOnWatchPayload) -> Unit)? = null,
 ) {
     suspend fun handle(sourceNodeId: String, data: ByteArray): Boolean {
         if (sourceNodeId.isBlank() || !isPairedNode(sourceNodeId)) return false
