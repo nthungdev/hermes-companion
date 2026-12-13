@@ -23,7 +23,7 @@ The HTTP/SSE endpoints and event names match Hermes 0.21.5. For that integration
 
 ## Prerequisites
 
-- JDK 17
+- JDK 21. The phone Compose tests load the Markdown renderer, which targets Java 21.
 - Android SDK with `platforms;android-37.1` and `platform-tools`. OkHttp 5.5 and Compose 1.13 need compileSdk 37.1; the app still targets API 36.
 - A Hermes gateway the watch can reach: a LAN address, a Tailscale address (`100.64.0.0/10` or `*.ts.net`), or a public HTTPS URL.
 
