@@ -35,6 +35,12 @@ class ScreenListTransformationSpecTest {
     }
 
     @Test
+    fun wrapperPreservesValueEqualityForComposeSkipping() {
+        assertEquals(ScreenListTransformationSpec(default), spec)
+        assertEquals(default.hashCode(), spec.hashCode())
+    }
+
+    @Test
     fun fadingRowKeepsItsOffscreenBlendingAndSize() {
         val progress = TransformingLazyColumnItemScrollProgress(0f, 0.16f)
         val defaultContainer = GraphicsLayerScope().apply {

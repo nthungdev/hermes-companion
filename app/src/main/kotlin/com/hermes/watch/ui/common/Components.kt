@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScrollPro
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.lazy.ResponsiveTransformationSpec
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
@@ -78,6 +80,7 @@ fun ScreenList(
     }
 }
 
+@Immutable
 internal class ScreenListTransformationSpec(
     private val delegate: TransformationSpec,
 ) : TransformationSpec by delegate {
@@ -102,7 +105,17 @@ internal class ScreenListTransformationSpec(
             compositingStrategy = CompositingStrategy.Auto
         }
     }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is ScreenListTransformationSpec && delegate == other.delegate)
+
+    override fun hashCode(): Int = delegate.hashCode()
 }
+
+/** Caches [SurfaceTransformation] for this item scope and [spec] across recompositions. */
+@Composable
+fun TransformingLazyColumnItemScope.rememberSurfaceTransformation(spec: TransformationSpec): SurfaceTransformation =
+    remember(this, spec) { SurfaceTransformation(spec) }
 
 /** Share of the list width kept clear on each side of plain text, so line ends stay off the bezel. */
 const val ROUND_SAFE_INSET_FRACTION = 0.11f
@@ -163,10 +176,13 @@ fun Waveform(levels: List<Float>, color: Color, modifier: Modifier = Modifier, b
             .height(40.dp)
             .semantics { contentDescription = "Microphone level" },
     ) {
-        val padded = List((bars - levels.size).coerceAtLeast(0)) { 0f } + levels.takeLast(bars)
+        val visibleCount = levels.size.coerceAtMost(bars)
+        val leadingEmpty = bars - visibleCount
+        val startIndex = levels.size - visibleCount
         val slot = size.width / bars
         val barWidth = slot * 0.6f
-        padded.forEachIndexed { i, level ->
+        for (i in 0 until bars) {
+            val level = if (i < leadingEmpty) 0f else levels[startIndex + (i - leadingEmpty)]
             val h = (size.height * (0.12f + 0.88f * level)).coerceAtMost(size.height)
             drawRoundRect(
                 color = color.copy(alpha = 0.45f + 0.55f * level),
