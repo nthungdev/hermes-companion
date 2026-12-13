@@ -15,6 +15,7 @@ import com.hermes.mobile.data.normalizeQuickPrompts
 import com.hermes.mobile.sync.WatchNode
 import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.WatchSyncContract
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.UUID
 
 data class CompanionUiState(
@@ -122,8 +124,20 @@ class CompanionViewModel(
     fun onProfileNameChange(value: String) =
         _state.update { it.copy(profileName = value, validationError = null) }
 
-    fun onUrlChange(value: String) =
-        _state.update { it.copy(url = value, validationError = null, qrPrefilledBanner = null) }
+    fun onUrlChange(value: String) {
+        _state.update { current ->
+            val oldOrigin = originOf(current.url)
+            val newOrigin = originOf(value)
+            val originChanged = oldOrigin != null && oldOrigin != newOrigin
+            current.copy(
+                url = value,
+                token = if (originChanged) "" else current.token,
+                hasSavedToken = if (originChanged) false else current.hasSavedToken,
+                validationError = null,
+                qrPrefilledBanner = null,
+            )
+        }
+    }
 
     fun onTokenChange(value: String) =
         _state.update { it.copy(token = value, validationError = null, qrPrefilledBanner = null) }
@@ -526,7 +540,12 @@ class CompanionViewModel(
         _state.update {
             val refreshed = it.copy(profiles = updated.profiles, activeProfileId = updated.activeProfileId)
             if (it.editingProfileId == validated.profileId || it.editingProfileId == saved.id) {
-                refreshed.copy(editingProfileId = saved.id, profileName = saved.name, hasSavedToken = hasToken)
+                refreshed.copy(
+                    editingProfileId = saved.id,
+                    profileName = saved.name,
+                    token = if (validated.token == null || it.token.trim() == validated.token) "" else it.token,
+                    hasSavedToken = hasToken,
+                )
             } else {
                 refreshed
             }
@@ -584,6 +603,13 @@ class CompanionViewModel(
             ticketEndpoint = ticket,
             model = model,
         )
+    }
+
+    private fun originOf(raw: String): String? {
+        val trimmed = raw.trim()
+        if (!GatewayUrls.isAbsolute(trimmed)) return null
+        val parsed = runCatching { GatewayUrls.normalizeBase(trimmed).toHttpUrl() }.getOrNull() ?: return null
+        return "${parsed.scheme}://${parsed.host}:${parsed.port}"
     }
 
     private data class ValidatedInput(
