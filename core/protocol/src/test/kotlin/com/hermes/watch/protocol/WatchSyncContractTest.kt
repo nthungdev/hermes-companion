@@ -42,4 +42,46 @@ class WatchSyncContractTest {
         assertNull(WatchSyncContract.decodeAck("{}".toByteArray()))
         assertNotNull(WatchSyncContract.decodeAck("""{"accepted":false}""".toByteArray()))
     }
+
+    @Test
+    fun quickPromptsPayloadRoundTripsAndNormalizesBlanksAndDuplicates() {
+        val payload = WatchSyncContract.QuickPromptsSyncPayload(
+            prompts = listOf("  Status check  ", "", "Check homelab", "Status check"),
+        )
+        val decoded = WatchSyncContract.decodeQuickPrompts(WatchSyncContract.encodeQuickPrompts(payload))
+        assertEquals(
+            WatchSyncContract.QuickPromptsSyncPayload(listOf("Status check", "Check homelab")),
+            decoded,
+        )
+    }
+
+    @Test
+    fun quickPromptsAckRoundTrips() {
+        val ack = WatchSyncContract.QuickPromptsAckPayload(accepted = true, count = 3)
+        val decoded = WatchSyncContract.decodeQuickPromptsAck(WatchSyncContract.encodeQuickPromptsAck(ack))
+        assertEquals(ack, decoded)
+    }
+
+    @Test
+    fun rejectsOversizedAndInvalidQuickPromptsPayloads() {
+        val oversized = ByteArray(WatchSyncContract.MAX_PAYLOAD_BYTES + 1) { 'a'.code.toByte() }
+        assertNull(WatchSyncContract.decodeQuickPrompts(oversized))
+        assertNull(WatchSyncContract.decodeQuickPromptsAck(oversized))
+        assertNull(WatchSyncContract.decodeQuickPrompts("not-json".toByteArray()))
+
+        val tooMany = WatchSyncContract.QuickPromptsSyncPayload(
+            prompts = (1..WatchSyncContract.MAX_QUICK_PROMPTS + 1).map { "Prompt $it" },
+        )
+        assertNull(WatchSyncContract.decodeQuickPrompts(WatchSyncContract.encodeQuickPrompts(tooMany)))
+
+        val tooLong = WatchSyncContract.QuickPromptsSyncPayload(
+            prompts = listOf("x".repeat(WatchSyncContract.MAX_QUICK_PROMPT_LENGTH + 1)),
+        )
+        assertNull(WatchSyncContract.decodeQuickPrompts(WatchSyncContract.encodeQuickPrompts(tooLong)))
+
+        val controlChar = WatchSyncContract.QuickPromptsSyncPayload(
+            prompts = listOf("bad\nprompt"),
+        )
+        assertNull(WatchSyncContract.decodeQuickPrompts(WatchSyncContract.encodeQuickPrompts(controlChar)))
+    }
 }
