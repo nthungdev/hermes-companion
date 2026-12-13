@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +31,7 @@ fun QuickPromptsScreen(
     onTypeOrDictate: () -> Unit,
     onEdit: () -> Unit,
 ) {
+    val promptKeys = remember(prompts) { promptItemKeys(prompts) }
     ScreenList { spec ->
         item(key = "header", contentType = "header") {
             ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Quick prompts") }
@@ -45,7 +47,7 @@ fun QuickPromptsScreen(
         }
         itemsIndexed(
             items = prompts,
-            key = { index, prompt -> "$index:$prompt" },
+            key = { index, _ -> promptKeys[index] },
             contentType = { _, _ -> "prompt" },
         ) { _, prompt ->
             FilledTonalButton(
@@ -76,6 +78,7 @@ fun EditPromptsScreen(
     onAdd: () -> Unit,
     onReset: () -> Unit,
 ) {
+    val promptKeys = remember(prompts) { promptItemKeys(prompts) }
     ScreenList { spec ->
         item(key = "header", contentType = "header") {
             ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Edit prompts") }
@@ -90,7 +93,7 @@ fun EditPromptsScreen(
         }
         itemsIndexed(
             items = prompts,
-            key = { index, prompt -> "$index:$prompt" },
+            key = { index, _ -> promptKeys[index] },
             contentType = { _, _ -> "prompt" },
         ) { index, prompt ->
             FilledTonalButton(
@@ -120,5 +123,14 @@ fun EditPromptsScreen(
                 label = { Text("Reset defaults") },
             )
         }
+    }
+}
+
+internal fun promptItemKeys(prompts: List<String>): List<String> {
+    val seen = HashMap<String, Int>(prompts.size)
+    return prompts.map { prompt ->
+        val occurrence = seen.getOrDefault(prompt, 0)
+        seen[prompt] = occurrence + 1
+        "$prompt#$occurrence"
     }
 }
