@@ -1,0 +1,112 @@
+package com.hermes.mobile.widget
+
+import com.hermes.mobile.data.GatewayProfile
+import com.hermes.mobile.data.MobileSettingsState
+import com.hermes.mobile.data.history.ChatHistoryReader
+import com.hermes.mobile.data.history.LatestReply
+import com.hermes.watch.protocol.SessionSummary
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SurfaceSyncTest {
+    private val profile = GatewayProfile("p1", "Home", "https://home.example")
+    private val settings = MutableStateFlow(
+        MobileSettingsState(profiles = listOf(profile), activeProfileId = "p1", quickPrompts = listOf("A", "B")),
+    )
+    private val replies = MutableStateFlow<LatestReply?>(null)
+    private val history = object : ChatHistoryReader {
+        override fun sessions(profileId: String): Flow<List<SessionSummary>> = flowOf(emptyList())
+        override fun latestReply(profileId: String): Flow<String?> = replies.map { it?.text }
+        override fun latestReplyDetails(profileId: String): Flow<LatestReply?> = replies
+    }
+    private var widgetRefreshes = 0
+    private var failRefresh = false
+    private val published = mutableListOf<List<String>>()
+
+    private fun TestScope.start(): CoroutineScope {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        SurfaceSync(
+            scope = scope,
+            settings = settings,
+            history = history,
+            readToken = { null },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            refreshWidget = {
+                widgetRefreshes++
+                if (failRefresh) error("widget host unavailable")
+            },
+            publishShortcuts = { published += it },
+        ).start()
+        return scope
+    }
+
+    @Test
+    fun refreshesTheWidgetWhenANewReplyIsStored() = runTest {
+        val scope = start()
+        advanceUntilIdle()
+        assertEquals(1, widgetRefreshes)
+
+        replies.value = LatestReply("s1", "Hello", 1L)
+        advanceUntilIdle()
+        assertEquals(2, widgetRefreshes)
+
+        replies.value = LatestReply("s1", "Hello", 1L)
+        advanceUntilIdle()
+        assertEquals(2, widgetRefreshes)
+        scope.cancel()
+    }
+
+    @Test
+    fun publishesShortcutsOnStartAndOnlyWhenPromptsChange() = runTest {
+        val scope = start()
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("A", "B")), published)
+
+        replies.value = LatestReply("s1", "Hello", 1L)
+        advanceUntilIdle()
+        assertEquals(1, published.size)
+
+        settings.value = settings.value.copy(quickPrompts = listOf("A", "C"))
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("A", "B"), listOf("A", "C")), published)
+        scope.cancel()
+    }
+
+    @Test
+    fun aThrowingTokenReadDoesNotCrashOrStopShortcuts() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val failing = object : ChatHistoryReader by history {
+            override fun latestReplyDetails(profileId: String): Flow<LatestReply?> = kotlinx.coroutines.flow.flow {
+                error("database unavailable")
+            }
+        }
+        SurfaceSync(scope, settings, failing, { null }, StandardTestDispatcher(testScheduler), { widgetRefreshes++ }, { published += it }).start()
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("A", "B")), published)
+        scope.cancel()
+    }
+
+    @Test
+    fun aFailedWidgetRefreshDoesNotStopLaterUpdates() = runTest {
+        failRefresh = true
+        val scope = start()
+        advanceUntilIdle()
+        failRefresh = false
+        replies.value = LatestReply("s1", "Hello", 1L)
+        advanceUntilIdle()
+        assertEquals(2, widgetRefreshes)
+        scope.cancel()
+    }
+}

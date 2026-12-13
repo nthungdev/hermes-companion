@@ -7,6 +7,7 @@ import android.net.Network
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.glance.appwidget.updateAll
 import androidx.room.Room
 import com.hermes.mobile.data.DataStoreMobileConfigRepository
 import com.hermes.mobile.data.DemoHermesGatewayClient
@@ -17,7 +18,11 @@ import com.hermes.mobile.data.MobileTinkAead
 import com.hermes.mobile.data.history.ChatHistoryDatabase
 import com.hermes.mobile.data.history.ChatHistoryRepository
 import com.hermes.mobile.data.history.RoomChatHistoryRepository
+import com.hermes.mobile.launch.LaunchRequests
 import com.hermes.mobile.notifications.TurnNotifications
+import com.hermes.mobile.shortcuts.ShortcutPublisher
+import com.hermes.mobile.widget.HermesWidget
+import com.hermes.mobile.widget.SurfaceSync
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
@@ -123,8 +128,31 @@ class MobileContainer(private val context: Context) {
     val watchSync: WatchSyncGateway by lazy {
         PlayServicesWatchSyncGateway(context)
     }
+
+    /** Requests from the widget, tile, and shortcuts, handed over inside this process. */
+    internal val launchRequests = LaunchRequests()
+
+    private val surfaceSync by lazy {
+        val shortcuts = ShortcutPublisher(context)
+        SurfaceSync(
+            scope = appScope,
+            settings = configStore.settings,
+            history = history,
+            readToken = configStore::readToken,
+            dispatcher = Dispatchers.Default,
+            refreshWidget = { HermesWidget().updateAll(context) },
+            publishShortcuts = shortcuts::publish,
+        )
+    }
+
+    fun startSurfaceSync() = surfaceSync.start()
 }
 
 class HermesMobileApp : Application() {
     val container: MobileContainer by lazy { MobileContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        container.startSurfaceSync()
+    }
 }

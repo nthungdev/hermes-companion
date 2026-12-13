@@ -15,4 +15,18 @@
     <string name="notification_channel_approvals">Tool approvals</string>
     <string name="notification_channel_replies">Chat replies</string>
     <string name="notification_channel_work">Active turns</string>
+    <string name="widget_title">Hermes</string>
+    <string name="widget_description">Latest Hermes reply and quick prompts</string>
+    <string name="widget_no_profile">Set up a gateway to start chatting.</string>
+    <string name="widget_no_profile_description">Hermes. No gateway set up. Open the app.</string>
+    <string name="widget_empty">No replies yet. Ask Hermes something.</string>
+    <string name="widget_empty_description">Hermes. No replies yet. Start a new chat.</string>
+    <string name="widget_open_chat">Open the chat to read the reply.</string>
+    <string name="widget_reply_description">Latest Hermes reply from %1$s. Open the chat.</string>
+    <string name="widget_time_unknown">an unknown time</string>
+    <string name="widget_preview_reply">All services are healthy. Nothing needs your attention.</string>
+    <string name="tile_label">Ask Hermes</string>
+    <string name="tile_subtitle">New chat</string>
+    <string name="shortcut_new_chat_short">New chat</string>
+    <string name="shortcut_new_chat_long">Start a new chat</string>
 </resources>

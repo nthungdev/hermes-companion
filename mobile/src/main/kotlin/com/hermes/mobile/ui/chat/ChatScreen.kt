@@ -68,10 +68,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +94,7 @@ import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnPhase
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -116,6 +122,10 @@ fun ChatScreen(
     onDismissVoiceError: () -> Unit = {},
     onDismissSharedDraftNotice: () -> Unit = {},
     onChatActiveChange: (Boolean) -> Unit = {},
+    composerFocusRequest: Int = 0,
+    onComposerFocusHandled: () -> Unit = {},
+    voiceStartRequest: Int = 0,
+    onVoiceStartHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -159,6 +169,37 @@ fun ChatScreen(
                 ?.firstOrNull()
             onSystemVoiceResult(spoken)
         }
+    }
+
+    val composerFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
+
+    fun startVoice() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            onStartVoiceInput()
+        } else {
+            requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Opened from the widget, tile, or a shortcut. The root resets the request after this runs.
+    LaunchedEffect(composerFocusRequest) {
+        if (composerFocusRequest == 0) return@LaunchedEffect
+        // The keyboard only opens once the window has focus, which is not yet true when a shortcut resumes the app.
+        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+        runCatching { composerFocus.requestFocus() }
+        if (voiceStartRequest == 0) keyboard?.show()
+        onComposerFocusHandled()
+    }
+    LaunchedEffect(voiceStartRequest) {
+        if (voiceStartRequest == 0) return@LaunchedEffect
+        // Voice input replaces the keyboard, so hide it while the recognizer listens.
+        keyboard?.hide()
+        startVoice()
+        onVoiceStartHandled()
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -542,12 +583,8 @@ fun ChatScreen(
                 onClick = {
                     if (state.isListening) {
                         onStopVoiceInput()
-                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                        PackageManager.PERMISSION_GRANTED
-                    ) {
-                        onStartVoiceInput()
                     } else {
-                        requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        startVoice()
                     }
                 },
                 enabled = !state.isTurnActive && !state.loadingSession,
@@ -569,7 +606,7 @@ fun ChatScreen(
                 placeholder = { Text("Message Hermes...") },
                 maxLines = 4,
                 enabled = !state.isTurnActive,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(composerFocus),
             )
             if (state.isTurnActive) {
                 Button(

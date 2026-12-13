@@ -2,6 +2,7 @@ package com.hermes.mobile.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -23,7 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hermes.mobile.config.SharedDraft
+import com.hermes.mobile.launch.LaunchRequest
+import com.hermes.mobile.launch.LaunchRequests
 import com.hermes.mobile.notifications.NotificationChat
+import kotlinx.coroutines.delay
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -47,11 +51,16 @@ internal fun HermesMobileRoot(
     onIncomingSharedDraftHandled: () -> Unit = {},
     notificationChat: NotificationChat?,
     onNotificationChatHandled: () -> Unit,
+    launchRequest: LaunchRequest? = null,
+    onLaunchRequestHandled: () -> Unit = {},
     onFirstSend: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
     var chatOpenCount by remember { mutableIntStateOf(0) }
+    // One-shot requests for the chat screen. It resets each to 0 after acting, so a tab switch does not repeat them.
+    var composerFocusRequest by remember { mutableIntStateOf(0) }
+    var voiceStartRequest by remember { mutableIntStateOf(0) }
 
     val companionState by companionViewModel.state.collectAsStateWithLifecycle()
     val chatState by chatViewModel.state.collectAsStateWithLifecycle()
@@ -83,6 +92,25 @@ internal fun HermesMobileRoot(
         selectedTab = MobileTab.CHAT
         chatOpenCount++
         onNotificationChatHandled()
+    }
+
+    // Drop a request that the chat could not apply in time, such as while the first profile loads.
+    LaunchedEffect(launchRequest) {
+        if (launchRequest == null) return@LaunchedEffect
+        delay(LaunchRequests.READY_TIMEOUT_MS)
+        onLaunchRequestHandled()
+    }
+
+    LaunchedEffect(launchRequest, chatState.loadingSession) {
+        val request = launchRequest ?: return@LaunchedEffect
+        val outcome = chatViewModel.applyLaunchRequest(request) ?: return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        if (outcome.focusComposer) composerFocusRequest++
+        if (outcome.startVoice) voiceStartRequest++
+        if (outcome.sentPrompt) onFirstSend()
+        onLaunchRequestHandled()
     }
 
     fun send(prompt: String? = null) {
@@ -120,6 +148,8 @@ internal fun HermesMobileRoot(
     }
 
     Scaffold(
+        // Targeting API 36 ignores adjustResize, so lift the composer above the keyboard it just focused.
+        modifier = Modifier.imePadding(),
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
@@ -175,6 +205,10 @@ internal fun HermesMobileRoot(
                     onDismissVoiceError = chatViewModel::dismissVoiceError,
                     onDismissSharedDraftNotice = chatViewModel::dismissSharedDraftNotice,
                     onChatActiveChange = chatViewModel::setChatActive,
+                    composerFocusRequest = composerFocusRequest,
+                    onComposerFocusHandled = { composerFocusRequest = 0 },
+                    voiceStartRequest = voiceStartRequest,
+                    onVoiceStartHandled = { voiceStartRequest = 0 },
                 )
                 MobileTab.SESSIONS -> SessionsScreen(
                     state = sessionsState,

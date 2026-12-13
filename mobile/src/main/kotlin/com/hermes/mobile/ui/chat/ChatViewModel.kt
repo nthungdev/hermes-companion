@@ -3,10 +3,12 @@ package com.hermes.mobile.ui.chat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hermes.mobile.config.ShareIntentParser
+import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.data.GatewayProfileScope
 import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.gatewayScope
+import com.hermes.mobile.data.normalizeQuickPrompts
 import com.hermes.mobile.data.history.CachedChat
 import com.hermes.mobile.data.history.CachedHistory
 import com.hermes.mobile.data.history.CachedMessage
@@ -111,6 +113,13 @@ data class ChatUiState(
         )
     }
 }
+
+/** What the screen does after [ChatViewModel.applyLaunchRequest]. */
+internal data class LaunchOutcome(
+    val focusComposer: Boolean = false,
+    val startVoice: Boolean = false,
+    val sentPrompt: Boolean = false,
+)
 
 class ChatViewModel internal constructor(
     private val gateway: MobileGateway,
@@ -750,6 +759,65 @@ class ChatViewModel internal constructor(
             expectedGateway = destination.gateway,
         )
         return true
+    }
+
+    /**
+     * Applies a request from the widget, tile, or a shortcut. Returns null while the saved chat is
+     * still loading, so the caller retries. Never replaces a chat that has a turn in progress.
+     */
+    internal suspend fun applyLaunchRequest(request: LaunchRequest): LaunchOutcome? {
+        if (!profileReady || _state.value.loadingSession) return null
+        val busy = _state.value.isTurnActive
+        return when (request) {
+            LaunchRequest.OpenApp -> LaunchOutcome()
+            is LaunchRequest.OpenChat -> {
+                val settings = configStore.settings.first()
+                if (!settings.demoMode && settings.activeProfile?.id == request.profileId) {
+                    openNotification(ChatDestination(ChatGateway(settings), request.sessionId))
+                }
+                LaunchOutcome()
+            }
+            is LaunchRequest.NewChat -> {
+                if (busy) return LaunchOutcome()
+                newChat()
+                LaunchOutcome(focusComposer = true, startVoice = request.voice)
+            }
+            is LaunchRequest.SendPrompt -> when {
+                busy -> {
+                    // Keep the tap instead of dropping it, unless the user already typed something.
+                    if (_state.value.draftPrompt.isBlank()) applyDraft(request.prompt)
+                    LaunchOutcome()
+                }
+                else -> {
+                    val settings = configStore.settings.first()
+                    if (_state.value.isTurnActive) return LaunchOutcome()
+                    val stillValid = (if (settings.demoMode) {
+                        request.profileId == null
+                    } else {
+                        request.profileId != null && settings.activeProfile?.id == request.profileId
+                    }) && request.prompt in normalizeQuickPrompts(settings.quickPrompts)
+                    newChat()
+                    if (stillValid && canSendPrompt(request.prompt)) {
+                        sendPrompt(request.prompt)
+                        LaunchOutcome(sentPrompt = true)
+                    } else {
+                        applyDraft(request.prompt)
+                        LaunchOutcome(focusComposer = true)
+                    }
+                }
+            }
+            is LaunchRequest.DraftPrompt -> {
+                if (busy) return LaunchOutcome()
+                newChat()
+                applyDraft(request.prompt)
+                LaunchOutcome(focusComposer = true)
+            }
+        }
+    }
+
+    private fun applyDraft(prompt: String) {
+        pendingSharedDraft = null
+        _state.update { it.copy(draftPrompt = prompt, errorMessage = null, sharedDraftNotice = null) }
     }
 
     fun openSession(session: SessionSummary, expectedProfile: GatewayProfileScope? = profile) =
