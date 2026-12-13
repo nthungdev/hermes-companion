@@ -1,0 +1,226 @@
+package com.hermes.watch.protocol
+
+import com.hermes.watch.protocol.dto.HealthResponse
+import com.hermes.watch.protocol.rpc.JsonRpcCodec
+import com.hermes.watch.protocol.transport.ClientIdentity
+import com.hermes.watch.protocol.transport.GatewayTransport
+import com.hermes.watch.protocol.transport.HttpSseTransport
+import com.hermes.watch.protocol.transport.TransportLimits
+import com.hermes.watch.protocol.transport.TransportListener
+import com.hermes.watch.protocol.transport.TransportTimings
+import com.hermes.watch.protocol.transport.WebSocketRpcTransport
+import com.hermes.watch.protocol.transport.await
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * Default [HermesGatewayClient]. Tries the WebSocket transport first and falls back to HTTP/SSE when
+ * the upgrade looks unsupported (HTTP 400, 404, 405, 426 or 501, or no `gateway.ready`).
+ *
+ * Every dependency that affects timing is injectable so tests are deterministic.
+ */
+class DefaultHermesGatewayClient(
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val timings: TransportTimings = TransportTimings(),
+    private val identity: ClientIdentity = ClientIdentity(),
+    private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+    private val limits: TransportLimits = TransportLimits(),
+) : HermesGatewayClient {
+
+    private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+    override val connectionState: StateFlow<ConnectionState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<TurnEvent>(extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val events: SharedFlow<TurnEvent> = _events.asSharedFlow()
+
+    private val _activeTurn = MutableStateFlow<TurnSnapshot?>(null)
+    override val activeTurn: StateFlow<TurnSnapshot?> = _activeTurn.asStateFlow()
+
+    private val connectMutex = Mutex()
+    private val eventLock = Any()
+    private val finishedTurns = LinkedHashSet<String>()
+
+    @Volatile private var transport: GatewayTransport? = null
+    @Volatile private var config: GatewayConfig? = null
+
+    override suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected> = connectMutex.withLock {
+        closeTransport()
+        this.config = config
+        _state.value = ConnectionState.Connecting
+        try {
+            val connected = openTransport(config) { transport -> this.transport = transport }
+            _state.value = connected
+            Result.success(connected)
+        } catch (e: CancellationException) {
+            _state.value = ConnectionState.Disconnected
+            throw e
+        } catch (e: Exception) {
+            transport = null
+            val reason = Redaction.redact(e.message ?: e.javaClass.simpleName, config.token)
+            _state.value = ConnectionState.Failed(reason)
+            Result.failure(if (e is GatewayException) e else GatewayException(reason))
+        }
+    }
+
+    /** Opens WebSocket first, then HTTP/SSE when allowed. [install] runs before the transport connects. */
+    private suspend fun openTransport(
+        config: GatewayConfig,
+        listener: TransportListener? = null,
+        install: (GatewayTransport) -> Unit,
+    ): ConnectionState.Connected {
+        if (config.forceMode != TransportMode.HTTP_SSE) {
+            val wsListener = listener ?: BoundListener()
+            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits)
+            (wsListener as? BoundListener)?.bound = ws
+            install(ws)
+            try {
+                return ws.connect()
+            } catch (e: GatewayException) {
+                ws.close()
+                if (config.forceMode == TransportMode.WEBSOCKET_RPC || !e.fallbackEligible) throw e
+            }
+        }
+        val httpListener = listener ?: BoundListener()
+        val http = HttpSseTransport(config, httpClient, scope, httpListener, ioDispatcher, idGenerator, limits)
+        (httpListener as? BoundListener)?.bound = http
+        install(http)
+        return http.connect()
+    }
+
+    /** Forwards callbacks only while [bound] is the client's current transport, so a stale socket cannot leak events. */
+    private inner class BoundListener : TransportListener {
+        @Volatile var bound: GatewayTransport? = null
+
+        override fun onEvent(event: TurnEvent) {
+            if (bound != null && transport === bound) dispatchEvent(event)
+        }
+
+        override fun onReplayCursorReset(sessionId: String?) {
+            synchronized(eventLock) {
+                if (bound == null || transport !== bound) return
+                val turn = _activeTurn.value ?: return
+                if (sessionId == null || sessionId == turn.sessionId) {
+                    _activeTurn.value = turn.copy(lastSeq = null)
+                }
+            }
+        }
+
+        override fun onStateChanged(state: ConnectionState) {
+            if (bound != null && transport === bound) _state.value = state
+        }
+    }
+
+    private fun dispatchEvent(event: TurnEvent) {
+        synchronized(eventLock) {
+            val turnKey = event.turnId
+            if (turnKey != null && turnKey in finishedTurns) return
+            if (turnKey != null && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
+                finishedTurns += turnKey
+                if (finishedTurns.size > 64) finishedTurns.remove(finishedTurns.first())
+            }
+            _events.tryEmit(event)
+            _activeTurn.value = TurnAssembler.reduce(_activeTurn.value, event)
+        }
+    }
+
+    override suspend fun disconnect() {
+        connectMutex.withLock {
+            closeTransport()
+            _state.value = ConnectionState.Disconnected
+        }
+    }
+
+    private suspend fun closeTransport() {
+        val t = transport
+        transport = null
+        t?.close()
+    }
+
+    override suspend fun healthCheck(config: GatewayConfig): HealthResult {
+        val started = clock()
+        val health = try {
+            val request = Request.Builder().url(GatewayUrls.httpUrl(config.baseUrl, "/health")).get().build()
+            httpClient.newCall(request).await().use { response ->
+                if (!response.isSuccessful) {
+                    return HealthResult(false, null, null, null, "Health check failed with HTTP ${response.code}")
+                }
+                runCatching { JsonRpcCodec.json.decodeFromString(HealthResponse.serializer(), response.body.string()) }
+                    .getOrDefault(HealthResponse())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return HealthResult(false, null, null, null, Redaction.redact(e.message ?: "Unreachable", config.token))
+        }
+        val latency = clock() - started
+        val noop = object : TransportListener {
+            override fun onEvent(event: TurnEvent) = Unit
+            override fun onStateChanged(state: ConnectionState) = Unit
+        }
+        var probe: GatewayTransport? = null
+        return try {
+            val connected = openTransport(config, noop) { probe = it }
+            HealthResult(true, connected.mode, latency, connected.runtime.serverVersion ?: health.version, "OK")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            HealthResult(
+                ok = false,
+                mode = null,
+                latencyMs = latency,
+                serverVersion = health.version,
+                message = Redaction.redact(e.message ?: "Handshake failed", config.token),
+            )
+        } finally {
+            probe?.close()
+        }
+    }
+
+    override suspend fun describeRuntime(): RuntimeInfo = requireTransport().describeRuntime()
+
+    override suspend fun listSessions(limit: Int): List<SessionSummary> = requireTransport().listSessions(limit)
+
+    override suspend fun getTranscript(sessionId: String): SessionTranscript =
+        requireTransport().getTranscript(sessionId)
+
+    override suspend fun createSession(title: String?): String = requireTransport().createSession(title)
+
+    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String =
+        requireTransport().submitPrompt(sessionId, text, model ?: config?.model)
+
+    override suspend fun resumeSession(sessionId: String) = requireTransport().resumeSession(sessionId)
+
+    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) =
+        requireTransport().respondToApproval(requestId, decision)
+
+    override suspend fun cancelTurn(sessionId: String) = requireTransport().cancelTurn(sessionId)
+
+    private fun requireTransport(): GatewayTransport = transport ?: throw IllegalStateException("Not connected")
+
+    companion object {
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+    }
+}

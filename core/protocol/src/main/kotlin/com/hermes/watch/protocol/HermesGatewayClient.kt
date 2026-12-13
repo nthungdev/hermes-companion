@@ -1,0 +1,201 @@
+package com.hermes.watch.protocol
+
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Public contract between the watch app and a Hermes gateway.
+ *
+ * Two transports implement it:
+ * - [TransportMode.WEBSOCKET_RPC]: `hermes-gateway-v1` JSON-RPC over `/api/ws`, with server-to-client
+ *   tool approval requests.
+ * - [TransportMode.HTTP_SSE]: the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`)
+ *   or OpenAI-compatible `/v1/chat/completions`. Interactive approvals are unavailable in this mode.
+ */
+interface HermesGatewayClient {
+    /** Current connection state. */
+    val connectionState: StateFlow<ConnectionState>
+
+    /** Raw turn events in arrival order, already de-duplicated by sequence number. */
+    val events: SharedFlow<TurnEvent>
+
+    /** The in-flight (or last finished) turn, assembled from [events]. Null before the first turn. */
+    val activeTurn: StateFlow<TurnSnapshot?>
+
+    /**
+     * Connects with [config]. Tries the WebSocket transport first unless [GatewayConfig.forceMode]
+     * says otherwise, and falls back to HTTP/SSE when `/api/ws` is unavailable.
+     */
+    suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected>
+
+    suspend fun disconnect()
+
+    /** Probes `/health` (and the WebSocket handshake when possible) without changing [connectionState]. */
+    suspend fun healthCheck(config: GatewayConfig): HealthResult
+
+    suspend fun describeRuntime(): RuntimeInfo
+
+    suspend fun listSessions(limit: Int = 20): List<SessionSummary>
+
+    /** Reads display history in chronological order without replaying turn events. */
+    suspend fun getTranscript(sessionId: String): SessionTranscript = SessionTranscript.Unavailable
+
+    /** Creates a session and returns its id. */
+    suspend fun createSession(title: String? = null): String
+
+    /** Submits [text] to [sessionId] and returns the turn id. Progress arrives on [events]. */
+    suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
+
+    /** Re-attaches to [sessionId] after a reconnect or process restart and replays missed events. */
+    suspend fun resumeSession(sessionId: String)
+
+    /** Answers a pending [ApprovalRequest]. Throws [UnsupportedOperationException] in HTTP/SSE mode. */
+    suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
+
+    suspend fun cancelTurn(sessionId: String)
+}
+
+data class GatewayConfig(
+    /** Base URL, for example `https://hermes.example.ts.net`. */
+    val baseUrl: String,
+    /** Bearer token (Hermes `API_SERVER_KEY`) or null. */
+    val token: String? = null,
+    /** Optional absolute or base-relative URL that exchanges the bearer token for a single-use WebSocket ticket. */
+    val ticketEndpoint: String? = null,
+    /** Optional model override sent with each prompt. */
+    val model: String? = null,
+    /** Force a transport instead of auto-detecting. */
+    val forceMode: TransportMode? = null,
+) {
+    /** Never prints the token, so configs are safe to log. */
+    override fun toString(): String =
+        "GatewayConfig(baseUrl=$baseUrl, token=${if (token.isNullOrEmpty()) "null" else Redaction.MASK}, " +
+            "ticketEndpoint=$ticketEndpoint, model=$model, forceMode=$forceMode)"
+}
+
+enum class TransportMode { WEBSOCKET_RPC, HTTP_SSE }
+
+sealed interface ConnectionState {
+    data object Disconnected : ConnectionState
+    data object Connecting : ConnectionState
+    data class Connected(
+        val mode: TransportMode,
+        val runtime: RuntimeInfo,
+        /** True only when the server accepted `server_requests` (WebSocket mode). */
+        val approvalsSupported: Boolean,
+    ) : ConnectionState
+    data class Reconnecting(val attempt: Int, val lastError: String?) : ConnectionState
+    data class Failed(val reason: String) : ConnectionState
+}
+
+data class RuntimeInfo(
+    val serverVersion: String? = null,
+    val protocol: String? = null,
+    val models: List<String> = emptyList(),
+    val defaultModel: String? = null,
+)
+
+data class HealthResult(
+    val ok: Boolean,
+    val mode: TransportMode?,
+    val latencyMs: Long?,
+    val serverVersion: String?,
+    val message: String,
+)
+
+data class SessionSummary(
+    val id: String,
+    val title: String?,
+    val updatedAtEpochMs: Long?,
+    val preview: String?,
+)
+
+sealed interface SessionTranscript {
+    data class Available(
+        val messages: List<TranscriptMessage>,
+        val hasOlderMessages: Boolean = false,
+    ) : SessionTranscript
+    data object Unavailable : SessionTranscript
+}
+
+data class TranscriptMessage(val speaker: Speaker, val text: String) {
+    enum class Speaker { USER, HERMES }
+}
+
+data class ApprovalRequest(
+    val requestId: String,
+    val sessionId: String?,
+    val turnId: String?,
+    val toolName: String,
+    /** One-line target or command summary for the card. */
+    val summary: String,
+    /** Full arguments as pretty JSON for the "Show details" view. */
+    val argumentsJson: String,
+    /** False in HTTP/SSE mode: the card is informational only. */
+    val actionable: Boolean,
+)
+
+enum class ApprovalDecision(val wireValue: String) {
+    ALLOW_ONCE("allow_once"),
+    ALWAYS_ALLOW_SESSION("always_allow"),
+    DECLINE("decline"),
+}
+
+/** Incremental turn events. Wire names follow the Hermes SSE event types (`run.started`, `assistant.delta`, ...). */
+sealed interface TurnEvent {
+    val sessionId: String?
+    val turnId: String?
+
+    /** Server sequence number when the transport provides one (WebSocket `turn.event`), else null. */
+    val seq: Long?
+
+    data class TurnStarted(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null) : TurnEvent
+    data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null) : TurnEvent
+    data class ToolStarted(
+        override val sessionId: String?,
+        override val turnId: String?,
+        val callId: String,
+        val toolName: String,
+        val summary: String?,
+        override val seq: Long? = null,
+    ) : TurnEvent
+    data class ToolFinished(
+        override val sessionId: String?,
+        override val turnId: String?,
+        val callId: String,
+        val toolName: String?,
+        val success: Boolean,
+        val summary: String?,
+        override val seq: Long? = null,
+    ) : TurnEvent
+    data class TextDelta(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null) : TurnEvent
+    data class ApprovalRequested(override val sessionId: String?, override val turnId: String?, val request: ApprovalRequest, override val seq: Long? = null) : TurnEvent
+    data class ApprovalResolved(
+        override val sessionId: String?,
+        override val turnId: String?,
+        val requestId: String,
+        val decision: ApprovalDecision?,
+        override val seq: Long? = null,
+    ) : TurnEvent
+    data class TurnCompleted(override val sessionId: String?, override val turnId: String?, val finalText: String?, override val seq: Long? = null) : TurnEvent
+    data class TurnFailed(override val sessionId: String?, override val turnId: String?, val message: String, val cancelled: Boolean = false, override val seq: Long? = null) : TurnEvent
+}
+
+enum class TurnPhase { THINKING, RUNNING_TOOL, AWAITING_APPROVAL, RESPONDING, COMPLETED, FAILED, CANCELLED }
+
+data class ToolStatus(val callId: String, val toolName: String, val summary: String?, val state: State) {
+    enum class State { RUNNING, SUCCEEDED, FAILED }
+}
+
+data class TurnSnapshot(
+    val sessionId: String,
+    val turnId: String?,
+    val phase: TurnPhase,
+    val text: String = "",
+    val statusLine: String? = null,
+    val tools: List<ToolStatus> = emptyList(),
+    val pendingApproval: ApprovalRequest? = null,
+    val error: String? = null,
+    /** Highest server sequence number folded into this snapshot, used to drop replayed events. */
+    val lastSeq: Long? = null,
+)
