@@ -68,6 +68,20 @@ class RoomChatHistoryRepositoryTest {
     }
 
     @Test
+    fun latestReplyDetailsNamesTheChatAndTimeOfTheNewestReplyPerProfile() = runTest {
+        val older = SessionSummary("older", "Older", 1L, null)
+        val newer = SessionSummary("newer", "Newer", 2L, null)
+        assertNull(repository.latestReplyDetails(first.id).first())
+
+        repository.saveChat(first.id, older, reply("Older reply"))
+        assertEquals(LatestReply("older", "Older reply", 100L), repository.latestReplyDetails(first.id).first())
+
+        repository.saveChat(first.id, newer, reply("Newer reply"))
+        assertEquals(LatestReply("newer", "Newer reply", 100L), repository.latestReplyDetails(first.id).first())
+        assertNull(repository.latestReplyDetails(second.id).first())
+    }
+
+    @Test
     fun purgesDeletedProfileHistoryAndIgnoresLateWritesForThatProfile() = runTest {
         val session = SessionSummary("shared", "Chat", 1L, null)
         val removedHistory = reply("Removed reply")

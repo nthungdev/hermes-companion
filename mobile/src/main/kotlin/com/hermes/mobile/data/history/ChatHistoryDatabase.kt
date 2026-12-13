@@ -41,6 +41,13 @@ internal interface ChatHistoryDao {
     """)
     fun latestReply(profileId: String): Flow<String?>
 
+    @Query("""
+        SELECT sessionId, latestReply AS text, latestReplyAt AS repliedAtEpochMs
+        FROM cached_session WHERE profileId = :profileId AND latestReply IS NOT NULL
+        ORDER BY latestReplyAt DESC, sessionId LIMIT 1
+    """)
+    fun latestReplyDetails(profileId: String): Flow<LatestReply?>
+
     @Query("SELECT * FROM cached_session WHERE profileId = :profileId AND sessionId = :sessionId")
     suspend fun session(profileId: String, sessionId: String): CachedSessionEntity?
 

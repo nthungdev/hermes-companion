@@ -16,7 +16,16 @@ import kotlinx.serialization.json.Json
 interface ChatHistoryReader {
     fun sessions(profileId: String): Flow<List<SessionSummary>>
     fun latestReply(profileId: String): Flow<String?>
+
+    /** Latest completed reply with the chat that holds it and when it was stored. */
+    fun latestReplyDetails(profileId: String): Flow<LatestReply?>
 }
+
+data class LatestReply(
+    val sessionId: String,
+    val text: String,
+    val repliedAtEpochMs: Long?,
+)
 
 interface ChatHistoryRepository : ChatHistoryReader {
     suspend fun cacheSessions(profileId: String, sessions: List<SessionSummary>)
@@ -71,6 +80,9 @@ internal class RoomChatHistoryRepository(
 
     override fun latestReply(profileId: String): Flow<String?> =
         dao.latestReply(profileId).distinctUntilChanged()
+
+    override fun latestReplyDetails(profileId: String): Flow<LatestReply?> =
+        dao.latestReplyDetails(profileId).distinctUntilChanged()
 
     override suspend fun cacheSessions(profileId: String, sessions: List<SessionSummary>) {
         database.withTransaction {
