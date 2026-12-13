@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 interface ChatHistoryReader {
@@ -203,7 +204,13 @@ internal class RoomChatHistoryRepository(
             .map { it.copy(tools = emptyList()) }
 
     private fun CachedSessionEntity.decodeStored(): StoredHistory? =
-        history?.let { json.decodeFromString<StoredHistory>(it) }
+        history?.let {
+            try {
+                json.decodeFromString<StoredHistory>(it)
+            } catch (_: SerializationException) {
+                null
+            }
+        }
 
     private fun CachedSessionEntity.summary() = SessionSummary(sessionId, title, updatedAtEpochMs, preview)
 
