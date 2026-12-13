@@ -1,5 +1,6 @@
 package com.hermes.watch.protocol
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -488,5 +489,250 @@ class WebSocketRpcTransportTest {
         assertTrue(state.reason.contains("401"))
         assertTrue(!state.reason.contains("secret-token-123"))
         assertEquals(1, gateway.server.requestCount)
+    }
+
+    @Test
+    fun eventDeliveriesFromSetsGapBeforeWhenMoreThan512EventsEmittedBeforeCollection() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            for (seq in 1L..520L) {
+                gateway.turnEvent(ws, seq, "assistant.delta", """{"delta":"x"}""")
+            }
+        }
+        client.connect(config()).getOrThrow()
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.lastSeq == 520L }
+
+        val first = withTimeout(5_000) { client.eventDeliveriesFrom(0L).first() }
+        assertTrue(first.gapBefore)
+        assertEquals(9L, first.ordinal)
+    }
+
+    @Test
+    fun eventDeliveriesFromSetsGapBeforeWhenOverflowDropsPrefixDuringCollection() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1L, "assistant.delta", """{"delta":"first"}""")
+        }
+        client.connect(config()).getOrThrow()
+        val socket = gateway.awaitSocket()
+
+        val firstReceived = CompletableDeferred<TurnEventDelivery>()
+        val releaseCollector = CompletableDeferred<Unit>()
+        val secondReceived = CompletableDeferred<TurnEventDelivery>()
+        val collector = launch(Dispatchers.Default) {
+            var count = 0
+            client.eventDeliveriesFrom(0L).collect { delivery ->
+                count++
+                if (count == 1) {
+                    firstReceived.complete(delivery)
+                    releaseCollector.await()
+                } else if (count == 2) {
+                    secondReceived.complete(delivery)
+                }
+            }
+        }
+
+        client.submitPrompt("s1", "hi")
+        val first = withTimeout(5_000) { firstReceived.await() }
+        assertFalse(first.gapBefore)
+        assertEquals(1L, first.ordinal)
+
+        for (seq in 2L..521L) {
+            gateway.turnEvent(socket, seq, "assistant.delta", """{"delta":"y"}""")
+        }
+        client.activeTurn.awaitFirst { it?.lastSeq == 521L }
+        releaseCollector.complete(Unit)
+
+        val second = withTimeout(5_000) { secondReceived.await() }
+        collector.cancel()
+        assertTrue(second.gapBefore)
+        assertTrue((second.ordinal ?: 0L) > 2L)
+    }
+
+    @Test
+    fun reconnectWithMismatchedEpochSkipsReplayBatchResetsCursorAndEmitsReplayReset() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1L, "assistant.delta", """{"delta":"Hello"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[
+                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":" stale"}}
+                ],"latest_seq":2,"truncated":false,"epoch":"ep-2"}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val firstSocket = gateway.awaitSocket()
+        val states = Collections.synchronizedList(mutableListOf<ConnectionState>())
+        val stateWatcher = launch(Dispatchers.Unconfined) {
+            client.connectionState.collect { states += it }
+        }
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hello" && it.lastSeq == 1L }
+
+        firstSocket.close(1001, "going away")
+
+        val reconnected = client.connectionState.awaitFirst {
+            it is ConnectionState.Connected && it.replayReset
+        } as ConnectionState.Connected
+        stateWatcher.cancel()
+
+        assertTrue(states.any { it is ConnectionState.Reconnecting })
+        assertTrue(reconnected.replayReset)
+        assertEquals("ep-2", reconnected.replayEpoch)
+        assertNull(client.activeTurn.value?.lastSeq)
+        assertEquals("Hello", client.activeTurn.value?.text)
+
+        val secondSocket = gateway.awaitSocket()
+        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" fresh"}""")
+        gateway.turnEvent(secondSocket, 2L, "done")
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hello fresh", done.text)
+        assertEquals(2L, done.lastSeq)
+    }
+
+    @Test
+    fun reconnectWhenLatestSeqBehindLastSeenSkipsReplayBatchResetsCursorAndEmitsReplayReset() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 10L, "assistant.delta", """{"delta":"Hello"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[
+                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":" stale"}}
+                ],"latest_seq":3,"truncated":false,"epoch":"ep-1"}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val firstSocket = gateway.awaitSocket()
+        val states = Collections.synchronizedList(mutableListOf<ConnectionState>())
+        val stateWatcher = launch(Dispatchers.Unconfined) {
+            client.connectionState.collect { states += it }
+        }
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hello" && it.lastSeq == 10L }
+
+        firstSocket.close(1001, "going away")
+
+        val reconnected = client.connectionState.awaitFirst {
+            it is ConnectionState.Connected && it.replayReset
+        } as ConnectionState.Connected
+        stateWatcher.cancel()
+
+        assertTrue(states.any { it is ConnectionState.Reconnecting })
+        assertTrue(reconnected.replayReset)
+        assertNull(client.activeTurn.value?.lastSeq)
+        assertEquals("Hello", client.activeTurn.value?.text)
+
+        val secondSocket = gateway.awaitSocket()
+        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" reset"}""")
+        gateway.turnEvent(secondSocket, 2L, "done")
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hello reset", done.text)
+        assertEquals(2L, done.lastSeq)
+    }
+
+    @Test
+    fun reconnectWithSessionReplayEpochMismatchResetsCursorIncrementsGenerationAndAcceptsLowerSeqs() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1L, "run.started")
+            gateway.turnEvent(ws, 2L, "assistant.delta", """{"delta":"Hello"}""")
+            gateway.turnEvent(ws, 10L, "assistant.delta", """{"delta":"!"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[],"latest_seq":0,"truncated":false,"replay_epoch":"ep-2"}""",
+            )
+        }
+        val initialConnected = client.connect(config()).getOrThrow()
+        assertEquals("ep-1", initialConnected.replayEpoch)
+        val firstSocket = gateway.awaitSocket()
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.lastSeq == 10L && it.text == "Hello!" }
+
+        firstSocket.close(1001, "going away")
+
+        val reconnected = client.connectionState.awaitFirst {
+            it is ConnectionState.Connected && it.replayReset
+        } as ConnectionState.Connected
+        assertTrue(reconnected.replayReset)
+        assertEquals("ep-2", reconnected.replayEpoch)
+        assertEquals(initialConnected.replayGeneration + 1L, reconnected.replayGeneration)
+        assertNull(client.activeTurn.value?.lastSeq)
+
+        val secondSocket = gateway.awaitSocket()
+        val liveSeqs = Collections.synchronizedList(mutableListOf<Long>())
+        val allReceived = CompletableDeferred<Unit>()
+        val collector = launch(Dispatchers.Unconfined) {
+            client.events.collect { event ->
+                if (event.sessionId == "s1") {
+                    event.seq?.let { liveSeqs += it }
+                    if (liveSeqs.size == 5) allReceived.complete(Unit)
+                }
+            }
+        }
+
+        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" a"}""")
+        gateway.turnEvent(secondSocket, 2L, "assistant.delta", """{"delta":" b"}""")
+        gateway.turnEvent(secondSocket, 3L, "assistant.delta", """{"delta":" c"}""")
+        gateway.turnEvent(secondSocket, 4L, "assistant.delta", """{"delta":" d"}""")
+        gateway.turnEvent(secondSocket, 5L, "done")
+
+        withTimeout(5_000) { allReceived.await() }
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        collector.cancel()
+
+        assertEquals((1L..5L).toList(), liveSeqs.toList())
+        assertEquals("Hello! a b c d", done.text)
+        assertEquals(5L, done.lastSeq)
+    }
+
+    @Test
+    fun resumeTurnWithTruncatedCursorAheadReturnsFalseAndResetsReplayCursor() = runBlocking {
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":50,"truncated":true,"epoch":"ep-1"}""")
+        }
+        client.connect(config()).getOrThrow()
+        val socket = gateway.awaitSocket()
+
+        assertFalse(client.resumeTurn("s1", "t1", TurnCursor(100L, "ep-1")))
+
+        val liveSeqs = Collections.synchronizedList(mutableListOf<Long>())
+        val allReceived = CompletableDeferred<Unit>()
+        val collector = launch(Dispatchers.Unconfined) {
+            client.events.collect { event ->
+                if (event.sessionId == "s1") {
+                    event.seq?.let { liveSeqs += it }
+                    if (liveSeqs.size == 10) allReceived.complete(Unit)
+                }
+            }
+        }
+
+        for (seq in 51L..59L) {
+            gateway.turnEvent(socket, seq, "assistant.delta", """{"delta":"x"}""", turn = "t2")
+        }
+        gateway.turnEvent(socket, 60L, "done", turn = "t2")
+
+        withTimeout(5_000) { allReceived.await() }
+        val done = client.activeTurn.awaitFirst { it?.turnId == "t2" && it.phase == TurnPhase.COMPLETED }!!
+        collector.cancel()
+
+        assertEquals((51L..60L).toList(), liveSeqs.toList())
+        assertEquals("xxxxxxxxx", done.text)
+        assertEquals(60L, done.lastSeq)
     }
 }
