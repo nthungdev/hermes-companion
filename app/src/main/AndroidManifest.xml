@@ -22,17 +22,17 @@
     </queries>
 
     <!--
-        usesCleartextTraffic: plain http is needed for LAN and Tailscale gateways. UrlPolicy is the
-        gate: it accepts http only for loopback, RFC 1918, 100.64.0.0/10 and *.ts.net hosts, and
-        requires https everywhere else.
+        networkSecurityConfig: release builds require HTTPS; debug builds override this to allow
+        cleartext http for localhost, LAN, and Tailscale dev gateways. UrlPolicy still restricts
+        http URLs to private hosts in all builds.
     -->
     <application
         android:name=".HermesApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <uses-library
