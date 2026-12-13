@@ -26,12 +26,20 @@ class TurnForegroundService : Service() {
         // Every startForegroundService call needs promotion, even if the turn ended before delivery.
         val key = notifications.activeKey.value ?: intent?.data?.lastPathSegment.orEmpty()
         turnKey = key
-        ServiceCompat.startForeground(
-            this,
-            WORK_NOTIFICATION_ID,
-            notifications.ongoingNotification(key),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this,
+                WORK_NOTIFICATION_ID,
+                notifications.ongoingNotification(key),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } catch (_: IllegalStateException) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        } catch (_: SecurityException) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         watcher?.cancel()
         watcher = scope.launch {
             notifications.activeKey.first { it != key }

@@ -39,8 +39,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        incomingConfigureUri = extractConfigureUri(intent)
-        notificationChat = container.turnNotifications.chatForIntent(intent)
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            incomingConfigureUri = extractConfigureUri(intent)
+            notificationChat = container.turnNotifications.chatForIntent(intent)
+        }
         setContent {
             HermesMobileTheme {
                 val companionVm = viewModel {
@@ -83,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         extractConfigureUri(intent)?.let { incomingConfigureUri = it }
         container.turnNotifications.chatForIntent(intent)?.let { notificationChat = it }
     }

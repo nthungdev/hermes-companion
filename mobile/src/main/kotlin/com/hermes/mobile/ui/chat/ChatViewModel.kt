@@ -95,13 +95,16 @@ class ChatViewModel internal constructor(
     private var sessionGateway: ChatGateway? = null
     private var cancelSubmittedTurn: (suspend (String) -> Unit)? = null
     private var notificationRedactor: (String) -> String = { it }
-    private val seenApprovalIds = mutableSetOf<String>()
+    private val resolvedApprovalIds = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
             gateway.connectionState.collect { conn ->
                 _state.update { it.copy(connectionState = conn) }
-                if (cancelSubmittedTurn != null && conn !is ConnectionState.Connected && !gateway.isConnected()) {
+                if (cancelSubmittedTurn != null &&
+                    (conn is ConnectionState.Disconnected || conn is ConnectionState.Failed) &&
+                    !gateway.isConnected()
+                ) {
                     failActiveTurn("Gateway connection lost")
                 }
             }
@@ -137,7 +140,7 @@ class ChatViewModel internal constructor(
     fun sendPrompt(overrideText: String? = null) {
         val prompt = (overrideText ?: _state.value.draftPrompt).trim()
         if (!canSendPrompt(overrideText)) return
-        seenApprovalIds.clear()
+        resolvedApprovalIds.clear()
         notifications?.started()
 
         _state.update { current ->
@@ -184,12 +187,18 @@ class ChatViewModel internal constructor(
                 pendingEvents = events
                 val turnId = gateway.submitPrompt(sessionId, prompt)
                 ensureActive()
+                cancelSubmittedTurn = gateway.turnCanceller()
+                notificationRedactor = gateway.notificationRedactor()
                 pendingEvents = null
                 _state.update { current ->
                     current.copy(submitting = false, liveTurn = current.liveTurn?.copy(turnId = turnId))
                 }
                 events.forEach(::handleTurnEvent)
-                if (cancelSubmittedTurn != null && !gateway.isConnected()) {
+                val conn = gateway.connectionState.value
+                if (cancelSubmittedTurn != null &&
+                    (conn is ConnectionState.Disconnected || conn is ConnectionState.Failed) &&
+                    !gateway.isConnected()
+                ) {
                     failActiveTurn("Gateway connection lost")
                 }
             } catch (e: CancellationException) {
@@ -216,6 +225,7 @@ class ChatViewModel internal constructor(
     }
 
     internal fun cancelFromNotification(): Job? {
+        if (_state.value.liveTurn == null) return null
         cancelTurn()
         return cancellation
     }
@@ -273,6 +283,13 @@ class ChatViewModel internal constructor(
         respondToApproval(requestId, decision)
     }
 
+    internal fun respondToApprovalFromNotification(requestId: String, decision: ApprovalDecision): Job? {
+        val pending = _state.value.liveTurn?.pendingApproval ?: return null
+        if (pending.requestId != requestId || !pending.actionable || _state.value.respondingApproval) return null
+        respondToApproval(requestId, decision)
+        return approvalResponse
+    }
+
     internal fun respondToApproval(requestId: String, decision: ApprovalDecision) {
         val pending = _state.value.liveTurn?.pendingApproval ?: return
         if (pending.requestId != requestId || !pending.actionable || _state.value.respondingApproval) return
@@ -282,6 +299,7 @@ class ChatViewModel internal constructor(
             try {
                 gateway.respondToApproval(pending, decision)
                 ensureActive()
+                resolvedApprovalIds.add(requestId)
                 _state.update { current ->
                     val live = current.liveTurn
                     if (live?.pendingApproval !== pending) {
@@ -446,12 +464,21 @@ class ChatViewModel internal constructor(
         ) {
             live = live.copy(phase = TurnPhase.THINKING, pendingApproval = null)
         }
-        if (event is TurnEvent.ApprovalRequested && !seenApprovalIds.add(event.request.requestId)) {
-            val becameActionable = previousApproval?.requestId == event.request.requestId &&
-                !previousApproval.actionable && event.request.actionable
-            if (!becameActionable) return
+        var shouldNotifyApproval = false
+        if (event is TurnEvent.ApprovalRequested) {
+            if (event.request.requestId in resolvedApprovalIds) return
+            if (previousApproval?.requestId == event.request.requestId) {
+                val becameActionable = !previousApproval.actionable && event.request.actionable
+                if (!becameActionable) return
+                shouldNotifyApproval = true
+            } else {
+                shouldNotifyApproval = true
+            }
         }
-        if (event is TurnEvent.ApprovalResolved && previousApproval?.requestId != event.requestId) return
+        if (event is TurnEvent.ApprovalResolved) {
+            if (event.decision != null) resolvedApprovalIds.add(event.requestId)
+            if (previousApproval?.requestId != event.requestId) return
+        }
 
         _state.update { state ->
             when (event) {
@@ -553,8 +580,10 @@ class ChatViewModel internal constructor(
             is TurnEvent.TurnFailed -> finishTurn(if (event.cancelled) TurnResult.Cancelled else TurnResult.Failed)
             else -> {
                 val approval = _state.value.liveTurn?.pendingApproval
-                if (approval != previousApproval) {
-                    notifications?.approvalChanged(approval, notificationRedactor(approval?.summary.orEmpty()))
+                if (approval == null && previousApproval != null) {
+                    notifications?.approvalChanged(null)
+                } else if (approval != null && shouldNotifyApproval) {
+                    notifications?.approvalChanged(approval, notificationRedactor(approval.summary))
                 }
             }
         }

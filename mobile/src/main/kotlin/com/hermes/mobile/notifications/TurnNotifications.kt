@@ -44,6 +44,7 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
     private var foreground = false
     private var destination: ChatDestination? = null
     private var pendingApproval: PendingApproval? = null
+    private val notifiedApprovalIds = mutableSetOf<String>()
 
     private data class PendingApproval(
         val key: String,
@@ -66,6 +67,8 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
 
     override fun started() {
         val key = UUID.randomUUID().toString()
+        pendingApproval = null
+        notifiedApprovalIds.clear()
         _activeKey.value = key
         try {
             ContextCompat.startForegroundService(
@@ -100,6 +103,7 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
         val key = _activeKey.value ?: return
         _activeKey.value = null
         approvalChanged(null)
+        notifiedApprovalIds.clear()
         if (!foreground && result != TurnResult.Cancelled) postResult(key, result)
         destination = null
     }
@@ -129,7 +133,13 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(chatIntent(key))
-            .addAction(0, context.getString(R.string.notification_cancel), actionIntent(CANCEL_TURN, key))
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    0,
+                    context.getString(R.string.notification_cancel),
+                    actionIntent(CANCEL_TURN, key),
+                ).setAuthenticationRequired(true).build(),
+            )
             .build()
     }
 
@@ -144,6 +154,7 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
         val notification = builder(APPROVAL_CHANNEL, title, text, title)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            .setSilent(!notifiedApprovalIds.add(pending.requestId))
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(chatIntent(key))
         if (pending.actionable) {

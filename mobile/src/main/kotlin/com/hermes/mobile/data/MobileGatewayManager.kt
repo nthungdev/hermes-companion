@@ -61,8 +61,9 @@ class MobileGatewayManager(
 
     private val activeClient = MutableStateFlow(realClient)
     private val connectMutex = Mutex()
-    private var connectedSignature: String? = null
-    private var connectedToken: String? = null
+    @Volatile private var connectedSignature: String? = null
+    @Volatile private var connectedToken: String? = null
+    @Volatile private var connectionGeneration = 0L
 
     override val connectionState: StateFlow<ConnectionState> =
         activeClient.flatMapLatest { it.connectionState }
@@ -79,16 +80,21 @@ class MobileGatewayManager(
     init {
         scope.launch {
             configStore.settings.collect { settings ->
-                val changedMode = demoModeFlow.value != settings.demoMode
-                demoModeFlow.value = settings.demoMode
-                val targetClient = if (settings.demoMode) demoClient else realClient
-                if (activeClient.value !== targetClient) {
-                    activeClient.value.disconnect()
-                    connectedSignature = null
-                    connectedToken = null
-                    activeClient.value = targetClient
-                } else if (changedMode) {
-                    connectedSignature = null
+                connectMutex.withLock {
+                    val changedMode = demoModeFlow.value != settings.demoMode
+                    demoModeFlow.value = settings.demoMode
+                    val targetClient = if (settings.demoMode) demoClient else realClient
+                    if (activeClient.value !== targetClient) {
+                        activeClient.value.disconnect()
+                        connectedSignature = null
+                        connectedToken = null
+                        connectionGeneration++
+                        activeClient.value = targetClient
+                    } else if (changedMode) {
+                        connectedSignature = null
+                        connectedToken = null
+                        connectionGeneration++
+                    }
                 }
             }
         }
@@ -101,12 +107,15 @@ class MobileGatewayManager(
             activeClient.value.disconnect()
             connectedSignature = null
             connectedToken = null
+            connectionGeneration++
             activeClient.value = client
         }
 
         if (settings.demoMode) {
+            connectedToken = null
             val current = client.connectionState.value
             if (current is ConnectionState.Connected) return@withLock Result.success(current)
+            connectionGeneration++
             return@withLock client.connect(GatewayConfig(baseUrl = "https://demo.hermes.local"))
         }
 
@@ -121,6 +130,7 @@ class MobileGatewayManager(
         if (current is ConnectionState.Connected && connectedSignature == signature) {
             return@withLock Result.success(current)
         }
+        connectionGeneration++
         val config = GatewayConfig(
             baseUrl = profile.gatewayUrl,
             token = token,
@@ -136,6 +146,7 @@ class MobileGatewayManager(
     override suspend fun reconnectActiveProfile(): Result<ConnectionState.Connected> = connectMutex.withLock {
         connectedSignature = null
         connectedToken = null
+        connectionGeneration++
         activeClient.value.disconnect()
         val settings = configStore.settings.first()
         val client = if (settings.demoMode) demoClient else realClient
@@ -202,9 +213,9 @@ class MobileGatewayManager(
 
     override fun turnCanceller(): suspend (String) -> Unit {
         val client = activeClient.value
-        val connection = client.connectionState.value
+        val generation = connectionGeneration
         return { sessionId ->
-            if (client === activeClient.value && client.connectionState.value === connection) {
+            if (client === activeClient.value && connectionGeneration == generation) {
                 client.cancelTurn(sessionId)
             }
         }
