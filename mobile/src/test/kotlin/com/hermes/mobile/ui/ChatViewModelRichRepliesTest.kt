@@ -126,6 +126,21 @@ class ChatViewModelRichRepliesTest {
     }
 
     @Test
+    fun restartingVoiceInputKeepsListeningStateOfNewJob() = runTest {
+        val vm = vm()
+        advanceUntilIdle()
+        vm.startVoiceInput()
+        advanceUntilIdle()
+        vm.startVoiceInput()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isListening)
+        input.events.emit(MobileSpeechEvent.Partial("again"))
+        advanceUntilIdle()
+        assertEquals("again", vm.state.value.partialTranscript)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun voiceUnavailableOffersSystemFallbackWhenPresent() = runTest {
         input.available = false
         input.fallback = true

@@ -35,6 +35,7 @@ import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
 import kotlinx.coroutines.CancellationException
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -385,7 +386,8 @@ class ChatViewModel internal constructor(
                 voiceFallbackAvailable = false,
             )
         }
-        listeningJob = viewModelScope.launch {
+        listeningJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
                 input.listen().collect { event ->
                     when (event) {
@@ -423,9 +425,12 @@ class ChatViewModel internal constructor(
                     }
                 }
             } finally {
-                _state.update { it.copy(isListening = false, partialTranscript = null) }
+                // A cancelled predecessor must not clear the state of the job that replaced it.
+                if (listeningJob === self) {
+                    _state.update { it.copy(isListening = false, partialTranscript = null) }
+                }
             }
-        }
+        }.also { it.start() }
     }
 
     fun stopVoiceInput(cancel: Boolean = false) {
