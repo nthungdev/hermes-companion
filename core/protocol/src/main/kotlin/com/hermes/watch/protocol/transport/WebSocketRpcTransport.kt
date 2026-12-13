@@ -549,15 +549,17 @@ class WebSocketRpcTransport(
 
     override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean {
         val turn = InFlightTurn(sessionId, turnId)
-        synchronized(emitLock) {
+        val checkpoint = synchronized(emitLock) {
             val knownEpoch = replayCursors.get(sessionId)?.epoch ?: gatewayReplayEpoch
             if (cursor?.epoch != null && knownEpoch != null && cursor.epoch != knownEpoch) return false
-            replayCursors.put(sessionId, ReplayCursor(cursor?.seq, cursor?.epoch ?: knownEpoch))
+            val epoch = cursor?.epoch ?: knownEpoch
+            replayCursors.put(sessionId, ReplayCursor(cursor?.seq, epoch))
             inFlight = turn
+            SessionEventsSinceParams(sessionId, cursor?.seq, epoch)
         }
         var resumed = false
         try {
-            resumed = resume(turn, fromCheckpoint = true)
+            resumed = resume(turn, checkpoint)
             return resumed
         } finally {
             if (!resumed) synchronized(emitLock) {
@@ -566,10 +568,10 @@ class WebSocketRpcTransport(
         }
     }
 
-    private suspend fun resume(turn: InFlightTurn, fromCheckpoint: Boolean = false): Boolean {
+    private suspend fun resume(turn: InFlightTurn, checkpoint: SessionEventsSinceParams? = null): Boolean {
         val sessionId = turn.sessionId
         val c = current()
-        val params = synchronized(emitLock) {
+        val params = checkpoint ?: synchronized(emitLock) {
             val cursor = replayCursors.get(sessionId)
             SessionEventsSinceParams(sessionId, cursor?.seq, cursor?.epoch ?: gatewayReplayEpoch)
         }
@@ -581,7 +583,7 @@ class WebSocketRpcTransport(
         ) { result ->
             val replay = result?.let { decodeOrNull(SessionEventsSinceResult.serializer(), it) }
             if (replay == null) {
-                if (!fromCheckpoint) synchronized(emitLock) { failReplay(turn, "replay result was invalid") }
+                if (checkpoint == null) synchronized(emitLock) { failReplay(turn, "replay result was invalid") }
                 return@rawCall
             }
             val epochChanged = synchronized(emitLock) {
@@ -590,17 +592,22 @@ class WebSocketRpcTransport(
                     ?: false
                 if (replay.truncated) {
                     // This transport cannot fetch a replacement transcript for the partial turn.
-                    if (!fromCheckpoint) failReplay(turn, "replay was truncated")
+                    if (checkpoint == null) failReplay(turn, "replay was truncated")
                     return@rawCall
                 }
                 changed
             }
-            if (epochChanged && fromCheckpoint) return@rawCall
+            val resultEpoch = replay.replayEpoch ?: replay.epoch
+            if (checkpoint != null) {
+                val epochMismatch = params.replayEpoch != null && resultEpoch != null && params.replayEpoch != resultEpoch
+                val cursorAhead = params.lastSeen != null && replay.latestSeq != null && params.lastSeen > replay.latestSeq
+                if (epochChanged || epochMismatch || cursorAhead) return@rawCall
+            }
             if (!epochChanged) {
                 replay.events.forEach { event ->
-                    if (event.sessionId == null || event.sessionId == sessionId) {
-                        handleTurnEvent(c, event.copy(sessionId = sessionId))
-                    }
+                    val expectedSession = event.sessionId == null || event.sessionId == sessionId
+                    val expectedTurn = checkpoint == null || event.turnId == turn.turnId
+                    if (expectedSession && expectedTurn) handleTurnEvent(c, event.copy(sessionId = sessionId))
                 }
             }
             replayed = true
