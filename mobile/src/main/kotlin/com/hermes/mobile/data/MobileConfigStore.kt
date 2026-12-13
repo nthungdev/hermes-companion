@@ -47,6 +47,7 @@ data class MobileSettingsState(
     val activeProfileId: String? = null,
     val demoMode: Boolean = false,
     val quickPrompts: List<String> = DEFAULT_QUICK_PROMPTS,
+    val autoReadReplies: Boolean = false,
 ) {
     val activeProfile: GatewayProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -69,10 +70,12 @@ interface MobileConfigRepository {
     suspend fun deleteProfile(profileId: String)
     suspend fun setDemoMode(enabled: Boolean)
     suspend fun setQuickPrompts(prompts: List<String>)
+    suspend fun setAutoReadReplies(enabled: Boolean) {}
 }
 
 class DataStoreMobileConfigRepository(
     private val store: DataStore<Preferences>,
+    private val onProfileRemoved: suspend (String) -> Unit = {},
     aeadProvider: () -> Aead,
 ) : MobileConfigRepository {
     private val aead by lazy(aeadProvider)
@@ -120,7 +123,7 @@ class DataStoreMobileConfigRepository(
         val current = settings.first()
         val existing = current.activeProfile
         val profile = GatewayProfile(
-            id = existing?.id ?: MobileSettingsState.DEFAULT_PROFILE_ID,
+            id = existing?.id.orEmpty(),
             name = existing?.name?.takeIf { it.isNotBlank() } ?: defaultProfileName(config.gatewayUrl),
             gatewayUrl = config.gatewayUrl,
             ticketEndpoint = config.ticketEndpoint,
@@ -149,16 +152,19 @@ class DataStoreMobileConfigRepository(
             null
         }
 
+        var saved = normalized
         store.edit { prefs ->
             val state = parseSettings(prefs)
             val updatedProfiles = state.profiles.toMutableList()
             val idx = updatedProfiles.indexOfFirst { it.id == assignedId }
-            if (idx >= 0) updatedProfiles[idx] = normalized else updatedProfiles += normalized
+            // Changing the gateway URL creates a new history and credential boundary.
+            val replacingGateway = idx >= 0 && updatedProfiles[idx].gatewayUrl != normalized.gatewayUrl
+            saved = if (replacingGateway) normalized.copy(id = UUID.randomUUID().toString()) else normalized
+            if (idx >= 0) updatedProfiles[idx] = saved else updatedProfiles += saved
 
             val tokenMap = profileTokens(prefs).toMutableMap()
-            if (ciphertext != null) {
-                tokenMap[assignedId] = ciphertext
-            }
+            if (replacingGateway) tokenMap.remove(assignedId)
+            if (ciphertext != null) tokenMap[saved.id] = ciphertext
 
             prefs[Keys.PROFILES_JSON] = json.encodeToString(ListSerializer(GatewayProfile.serializer()), updatedProfiles)
             prefs[Keys.PROFILE_TOKENS] = json.encodeToString(
@@ -166,8 +172,8 @@ class DataStoreMobileConfigRepository(
                 tokenMap,
             )
             prefs.remove(Keys.TOKEN_CIPHERTEXT)
-            if (activate || state.activeProfile == null) {
-                prefs[Keys.ACTIVE_PROFILE_ID] = assignedId
+            if (activate || state.activeProfile == null || state.activeProfile?.id == assignedId && replacingGateway) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = saved.id
                 prefs[Keys.GATEWAY_URL] = normalized.gatewayUrl
                 if (normalized.ticketEndpoint == null) {
                     prefs.remove(Keys.TICKET_ENDPOINT)
@@ -181,7 +187,8 @@ class DataStoreMobileConfigRepository(
                 }
             }
         }
-        return normalized
+        if (saved.id != assignedId) onProfileRemoved(assignedId)
+        return saved
     }
 
     override suspend fun selectProfile(profileId: String) {
@@ -220,6 +227,7 @@ class DataStoreMobileConfigRepository(
                 if (nextActive.modelOverride == null) prefs.remove(Keys.MODEL) else prefs[Keys.MODEL] = nextActive.modelOverride
             }
         }
+        onProfileRemoved(profileId)
     }
 
     override suspend fun setDemoMode(enabled: Boolean) {
@@ -232,6 +240,12 @@ class DataStoreMobileConfigRepository(
         val cleaned = normalizeQuickPrompts(prompts)
         store.edit { prefs ->
             prefs[Keys.QUICK_PROMPTS] = json.encodeToString(ListSerializer(String.serializer()), cleaned)
+        }
+    }
+
+    override suspend fun setAutoReadReplies(enabled: Boolean) {
+        store.edit { prefs ->
+            prefs[Keys.AUTO_READ_REPLIES] = enabled
         }
     }
 
@@ -268,6 +282,7 @@ class DataStoreMobileConfigRepository(
             activeProfileId = activeId,
             demoMode = prefs[Keys.DEMO_MODE] ?: false,
             quickPrompts = quickPrompts,
+            autoReadReplies = prefs[Keys.AUTO_READ_REPLIES] ?: false,
         )
     }
 
@@ -301,6 +316,7 @@ class DataStoreMobileConfigRepository(
         val PROFILE_TOKENS = stringPreferencesKey("mobile_profile_tokens_v2")
         val DEMO_MODE = booleanPreferencesKey("mobile_demo_mode_v2")
         val QUICK_PROMPTS = stringPreferencesKey("mobile_quick_prompts_v2")
+        val AUTO_READ_REPLIES = booleanPreferencesKey("mobile_auto_read_replies_v1")
     }
 
     private companion object {

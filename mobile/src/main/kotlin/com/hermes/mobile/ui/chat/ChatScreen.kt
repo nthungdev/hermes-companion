@@ -1,5 +1,11 @@
 package com.hermes.mobile.ui.chat
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,19 +20,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
@@ -35,6 +46,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,23 +55,47 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.hermes.mobile.ui.CachedHistoryNotice
+import com.hermes.mobile.ui.markdown.HermesMarkdownText
+import com.hermes.mobile.voice.AndroidMobileSpeechInput
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnPhase
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -73,13 +110,144 @@ fun ChatScreen(
     onToggleApprovalDetails: () -> Unit,
     onNewChat: () -> Unit,
     onOpenSetup: () -> Unit,
+    onRetrySync: () -> Unit = {},
+    chatOpenCount: Int = 0,
+    onToggleReadAloud: (ChatMessage) -> Unit = {},
+    onStopSpeaking: () -> Unit = {},
+    onSetAutoReadReplies: (Boolean) -> Unit = {},
+    onStartVoiceInput: () -> Unit = {},
+    onStopVoiceInput: () -> Unit = {},
+    onVoicePermissionDenied: () -> Unit = {},
+    onSystemVoiceResult: (String?) -> Unit = {},
+    onDismissVoiceError: () -> Unit = {},
+    onDismissSharedDraftNotice: () -> Unit = {},
+    onChatActiveChange: (Boolean) -> Unit = {},
+    composerFocusRequest: Int = 0,
+    onComposerFocusHandled: () -> Unit = {},
+    voiceStartRequest: Int = 0,
+    onVoiceStartHandled: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.liveTurn?.streamingText, state.liveTurn?.pendingApproval) {
-        val total = state.messages.size + if (state.liveTurn != null) 1 else 0
+    val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
+    var topMenuExpanded by remember { mutableStateOf(false) }
+    var selectingText by remember { mutableStateOf<String?>(null) }
+
+    fun showNotice(message: String) {
+        uiScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    fun copyMessageText(label: String, text: String) {
+        if (MessageSystemActions.copyText(context, label, text)) {
+            showNotice("Copied to clipboard")
+        }
+    }
+
+    fun shareMessageText(text: String) {
+        if (!MessageSystemActions.shareText(context, text)) {
+            showNotice("No app available to share text")
+        }
+    }
+
+    val requestMicPermission = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) onStartVoiceInput() else onVoicePermissionDenied()
+    }
+
+    val systemVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            onSystemVoiceResult(spoken)
+        }
+    }
+
+    val composerFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
+
+    fun startVoice() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            onStartVoiceInput()
+        } else {
+            requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Opened from the widget, tile, or a shortcut. The root resets the request after this runs.
+    LaunchedEffect(composerFocusRequest) {
+        if (composerFocusRequest == 0) return@LaunchedEffect
+        // The keyboard only opens once the window has focus, which is not yet true when a shortcut resumes the app.
+        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+        runCatching { composerFocus.requestFocus() }
+        if (voiceStartRequest == 0) keyboard?.show()
+        onComposerFocusHandled()
+    }
+    LaunchedEffect(voiceStartRequest) {
+        if (voiceStartRequest == 0) return@LaunchedEffect
+        // Voice input replaces the keyboard, so hide it while the recognizer listens.
+        keyboard?.hide()
+        startVoice()
+        onVoiceStartHandled()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        onChatActiveChange(true)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> onChatActiveChange(true)
+                Lifecycle.Event.ON_STOP -> onChatActiveChange(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onChatActiveChange(false)
+        }
+    }
+
+    LaunchedEffect(chatOpenCount, state.messages.size, state.liveTurn?.pendingApproval) {
+        val liveItems = when {
+            state.liveTurn?.pendingApproval != null -> 2
+            state.liveTurn != null -> 1
+            else -> 0
+        }
+        val total = state.messages.size + liveItems
         if (total > 0) {
             listState.animateScrollToItem(total - 1)
         }
+    }
+
+    LaunchedEffect(state.liveTurn?.streamingText) {
+        val streaming = state.liveTurn?.streamingText ?: return@LaunchedEffect
+        if (streaming.isEmpty()) return@LaunchedEffect
+        val liveItems = if (state.liveTurn.pendingApproval != null) 2 else 1
+        val total = state.messages.size + liveItems
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (total > 0 && lastVisible >= (total - 3).coerceAtLeast(0)) {
+            delay(150L)
+            listState.scrollToItem(total - 1)
+        }
+    }
+
+    selectingText?.let { text ->
+        SelectMessageTextDialog(
+            text = text,
+            onCopyAll = { copyMessageText("Hermes message", text) },
+            onDismiss = { selectingText = null },
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -101,93 +269,272 @@ fun ChatScreen(
                 }
             },
             actions = {
-                IconButton(onClick = onNewChat, enabled = !state.isTurnActive) {
+                IconButton(
+                    onClick = onNewChat,
+                    enabled = !state.isTurnActive,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
                     Icon(Icons.Filled.Add, contentDescription = "New chat")
+                }
+                Box {
+                    IconButton(
+                        onClick = { topMenuExpanded = true },
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
+                    }
+                    DropdownMenu(
+                        expanded = topMenuExpanded,
+                        onDismissRequest = { topMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Auto-read replies") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (state.autoReadReplies) Icons.Filled.Check else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                topMenuExpanded = false
+                                onSetAutoReadReplies(!state.autoReadReplies)
+                            },
+                        )
+                        if (state.speakingMessageId != null) {
+                            DropdownMenuItem(
+                                text = { Text("Stop reading aloud") },
+                                leadingIcon = { Icon(Icons.Filled.Stop, contentDescription = null) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onStopSpeaking()
+                                },
+                            )
+                        }
+                    }
                 }
             },
         )
 
-        if (state.loadingSession) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+        if (state.showingCached || state.offline) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator()
-                    Text("Loading transcript...", style = MaterialTheme.typography.bodyMedium)
+                CachedHistoryNotice(offline = state.offline)
+                if (state.offline) {
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(onClick = onRetrySync) { Text("Retry") }
                 }
             }
-        } else if (state.messages.isEmpty() && state.liveTurn == null) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (state.loadingSession) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        "Ask Hermes anything",
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Text(
-                        if (state.isDemoMode) {
-                            "Demo mode is active. Send a prompt to see streaming, tools, and approvals."
-                        } else {
-                            "Responses stream live. Tool approvals appear here in WebSocket mode."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (state.connectionState is ConnectionState.Failed ||
-                        (state.connectionState is ConnectionState.Disconnected && !state.isDemoMode)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator()
+                        Text("Loading transcript...", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else if (state.messages.isEmpty() && state.liveTurn == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        OutlinedButton(onClick = onOpenSetup) {
-                            Text("Configure gateway")
+                        Text(
+                            "Ask Hermes anything",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            if (state.isDemoMode) {
+                                "Demo mode is active. Send a prompt to see streaming, tools, and approvals."
+                            } else {
+                                "Responses stream live. Tool approvals appear here in WebSocket mode."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (state.connectionState is ConnectionState.Failed ||
+                            (state.connectionState is ConnectionState.Disconnected && !state.isDemoMode)
+                        ) {
+                            OutlinedButton(onClick = onOpenSetup) {
+                                Text("Configure gateway")
+                            }
+                        }
+                        if (state.quickPrompts.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                state.quickPrompts.forEach { prompt ->
+                                    AssistChip(
+                                        onClick = { onSelectQuickPrompt(prompt) },
+                                        label = { Text(prompt) },
+                                    )
+                                }
+                            }
                         }
                     }
-                    if (state.quickPrompts.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            state.quickPrompts.forEach { prompt ->
-                                AssistChip(
-                                    onClick = { onSelectQuickPrompt(prompt) },
-                                    label = { Text(prompt) },
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(state.messages, key = { it.id }) { msg ->
+                        MessageBubble(
+                            message = msg,
+                            isSpeaking = state.speakingMessageId == msg.id,
+                            onCopy = { copyMessageText("Hermes message", msg.text) },
+                            onCopyCode = { code -> copyMessageText("Code snippet", code) },
+                            onShare = { shareMessageText(msg.text) },
+                            onSelectText = { selectingText = msg.text },
+                            onToggleReadAloud = if (msg.author == ChatAuthor.HERMES) {
+                                { onToggleReadAloud(msg) }
+                            } else {
+                                null
+                            },
+                            onLinkBlocked = { showNotice("Only http and https links can open in the browser") },
+                        )
+                    }
+                    state.liveTurn?.let { live ->
+                        item(key = "live-turn") {
+                            LiveTurnCard(
+                                live = live,
+                                onCopyCode = { code -> copyMessageText("Code snippet", code) },
+                                onLinkBlocked = { showNotice("Only http and https links can open in the browser") },
+                            )
+                        }
+                        live.pendingApproval?.let { approval ->
+                            item(key = "pending-approval") {
+                                ApprovalCard(
+                                    approval = approval,
+                                    responding = state.respondingApproval,
+                                    detailsExpanded = state.approvalDetailsExpanded,
+                                    onRespond = onRespondApproval,
+                                    onToggleDetails = onToggleApprovalDetails,
                                 )
                             }
                         }
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                state = listState,
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        state.sharedDraftNotice?.let { notice ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
-                items(state.messages, key = { it.id }) { msg ->
-                    MessageBubble(msg)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onDismissSharedDraftNotice,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss shared text notice")
+                    }
                 }
-                state.liveTurn?.let { live ->
-                    item(key = "live-turn") {
-                        LiveTurnCard(
-                            live = live,
-                            respondingApproval = state.respondingApproval,
-                            approvalDetailsExpanded = state.approvalDetailsExpanded,
-                            onRespondApproval = onRespondApproval,
-                            onToggleApprovalDetails = onToggleApprovalDetails,
-                        )
+            }
+        }
+
+        if (state.isListening) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = state.partialTranscript?.takeIf { it.isNotBlank() } ?: "Listening...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(onClick = onStopVoiceInput) {
+                        Text("Stop")
+                    }
+                }
+            }
+        }
+
+        state.voiceError?.let { voiceErr ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = voiceErr,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.voiceFallbackAvailable) {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    systemVoiceLauncher.launch(AndroidMobileSpeechInput.recognizerIntent(context))
+                                }.onFailure {
+                                    showNotice("System voice input is unavailable")
+                                }
+                            },
+                        ) {
+                            Text("System voice")
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismissVoiceError,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss voice error")
                     }
                 }
             }
@@ -230,24 +577,49 @@ fun ChatScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            IconButton(
+                onClick = {
+                    if (state.isListening) {
+                        onStopVoiceInput()
+                    } else {
+                        startVoice()
+                    }
+                },
+                enabled = !state.isTurnActive && !state.loadingSession,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.isListening) Icons.Filled.MicOff else Icons.Filled.Mic,
+                    contentDescription = if (state.isListening) "Stop voice input" else "Voice input",
+                    tint = if (state.isListening) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
             OutlinedTextField(
                 value = state.draftPrompt,
                 onValueChange = onDraftChange,
                 placeholder = { Text("Message Hermes...") },
                 maxLines = 4,
                 enabled = !state.isTurnActive,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(composerFocus),
             )
             if (state.isTurnActive) {
-                Button(onClick = onCancelTurn) {
+                Button(
+                    onClick = onCancelTurn,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
                     Icon(Icons.Filled.Stop, contentDescription = "Cancel turn")
                 }
             } else {
                 Button(
                     onClick = onSendPrompt,
                     enabled = state.draftPrompt.isNotBlank(),
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send prompt")
                 }
@@ -257,104 +629,93 @@ fun ChatScreen(
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage) {
+private fun MessageBubble(
+    message: ChatMessage,
+    isSpeaking: Boolean,
+    onCopy: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onShare: () -> Unit,
+    onSelectText: () -> Unit,
+    onToggleReadAloud: (() -> Unit)?,
+    onLinkBlocked: (String) -> Unit,
+) {
     val isUser = message.author == ChatAuthor.USER
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-    ) {
-        Surface(
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = if (isUser) "You" else "Hermes",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (message.tools.isNotEmpty()) {
-                    ToolStatusList(message.tools)
-                }
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+    RichMessageBubble(
+        authorLabel = when {
+            message.interrupted -> "Hermes · Interrupted"
+            isUser -> "You"
+            else -> "Hermes"
+        },
+        isUser = isUser,
+        text = message.text,
+        isSpeaking = isSpeaking,
+        onCopy = onCopy,
+        onCopyCode = onCopyCode,
+        onShare = onShare,
+        onSelectText = onSelectText,
+        onToggleReadAloud = onToggleReadAloud,
+        onLinkBlocked = onLinkBlocked,
+        headerExtra = {
+            if (message.tools.isNotEmpty()) {
+                ToolStatusList(message.tools, modifier = Modifier.padding(end = 6.dp, bottom = 6.dp))
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun LiveTurnCard(
     live: LiveTurnUi,
-    respondingApproval: Boolean,
-    approvalDetailsExpanded: Boolean,
-    onRespondApproval: (ApprovalDecision) -> Unit,
-    onToggleApprovalDetails: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onLinkBlocked: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    val phaseLabel = when (live.phase) {
-                        TurnPhase.THINKING -> "Thinking"
-                        TurnPhase.RUNNING_TOOL -> "Running tool"
-                        TurnPhase.AWAITING_APPROVAL -> "Awaiting approval"
-                        TurnPhase.RESPONDING -> "Responding"
-                        TurnPhase.COMPLETED -> "Completed"
-                        TurnPhase.FAILED -> "Failed"
-                        TurnPhase.CANCELLED -> "Cancelled"
-                    }
-                    Text(phaseLabel, style = MaterialTheme.typography.labelLarge)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                val phaseLabel = when (live.phase) {
+                    TurnPhase.THINKING -> "Thinking"
+                    TurnPhase.RUNNING_TOOL -> "Running tool"
+                    TurnPhase.AWAITING_APPROVAL -> "Awaiting approval"
+                    TurnPhase.RESPONDING -> "Responding"
+                    TurnPhase.COMPLETED -> "Completed"
+                    TurnPhase.FAILED -> "Failed"
+                    TurnPhase.CANCELLED -> "Cancelled"
                 }
-                live.statusLine?.let { status ->
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (live.tools.isNotEmpty()) {
-                    ToolStatusList(live.tools)
-                }
-                if (live.streamingText.isNotEmpty()) {
-                    Text(
-                        text = live.streamingText,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                Text(if (live.interrupted) "Interrupted" else phaseLabel, style = MaterialTheme.typography.labelLarge)
             }
-        }
-
-        live.pendingApproval?.let { approval ->
-            ApprovalCard(
-                approval = approval,
-                responding = respondingApproval,
-                detailsExpanded = approvalDetailsExpanded,
-                onRespond = onRespondApproval,
-                onToggleDetails = onToggleApprovalDetails,
-            )
+            live.statusLine?.let { status ->
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (live.tools.isNotEmpty()) {
+                ToolStatusList(live.tools)
+            }
+            if (live.streamingText.isNotEmpty()) {
+                HermesMarkdownText(
+                    markdown = live.streamingText,
+                    streaming = true,
+                    onCopyCode = onCopyCode,
+                    onLinkBlocked = onLinkBlocked,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ToolStatusList(tools: List<ToolStatus>) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun ToolStatusList(tools: List<ToolStatus>, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         tools.forEach { tool ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,

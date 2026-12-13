@@ -80,6 +80,9 @@ class MobileFlowsComposeTest {
                     sessionsViewModel = sessionsVm,
                     incomingConfigureUri = incomingConfigureUri,
                     onIncomingConfigureHandled = onIncomingConfigureHandled,
+                    notificationChat = null,
+                    onNotificationChatHandled = {},
+                    onFirstSend = {},
                 )
             }
         }

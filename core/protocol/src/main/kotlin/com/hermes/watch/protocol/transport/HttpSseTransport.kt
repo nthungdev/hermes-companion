@@ -9,7 +9,6 @@ import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
-import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.dto.ApiErrorEnvelope
@@ -20,7 +19,6 @@ import com.hermes.watch.protocol.dto.ChatStreamBody
 import com.hermes.watch.protocol.dto.CreateSessionBody
 import com.hermes.watch.protocol.dto.HealthResponse
 import com.hermes.watch.protocol.dto.ModelsResponse
-import com.hermes.watch.protocol.dto.SessionMessagesResponse
 import com.hermes.watch.protocol.dto.WireSession
 import com.hermes.watch.protocol.rpc.JsonRpcCodec
 import com.hermes.watch.protocol.sse.HermesEventMapper
@@ -120,59 +118,25 @@ class HttpSseTransport(
     override suspend fun describeRuntime(): RuntimeInfo = runtime
 
     override suspend fun listSessions(limit: Int): List<SessionSummary> {
-        // The session list endpoint is unverified on 0.21.5, so any failure degrades to the local list.
-        val remote = runCatching {
+        val remote = redactingIo("List sessions", config.token) {
             get("/api/sessions?limit=$limit", auth = true).use { response ->
-                if (!response.isSuccessful) null else parseSessionList(response.body.string())
+                when (response.code) {
+                    404, 405, 501 -> null
+                    in 200..299 -> parseSessionList(response.body.string())
+                    else -> throw GatewayException("Could not list sessions: HTTP ${response.code}", httpCode = response.code)
+                }
             }
-        }.getOrNull()
+        }
         return remote ?: localSessions.values
             .sortedByDescending { it.updatedAtEpochMs ?: 0L }
             .take(limit)
     }
 
-    override suspend fun getTranscript(sessionId: String): SessionTranscript = withContext(ioDispatcher) {
-        if (completionsMode) return@withContext SessionTranscript.Unavailable
-        require(sessionId.isNotBlank() && sessionId != "." && sessionId != "..") { "Invalid session id" }
-        val segment = sessionPathSegment(sessionId)
-        // The Hermes session API returns its latest page in chronological display order.
-        val path = "/api/sessions/$segment/messages?order=latest&limit=500&include_compacted=true&tool_preview_chars=256"
-        redactingIo("Read session transcript", config.token) {
-            get(path, auth = true).use { response ->
-                when (response.code) {
-                    404, 405, 501 -> return@use SessionTranscript.Unavailable
-                }
-                if (!response.isSuccessful) {
-                    throw GatewayException("Could not read transcript: HTTP ${response.code}", httpCode = response.code)
-                }
-                val source = response.body.source()
-                if (source.request(MAX_TRANSCRIPT_BYTES + 1)) {
-                    throw GatewayException("Session transcript is too large")
-                }
-                val page = decodeOrNull(SessionMessagesResponse.serializer(), source.readUtf8())
-                    ?: throw GatewayException("Invalid session transcript")
-                val messages = page.data.mapNotNull { message ->
-                    if (message.displayKind == "hidden") return@mapNotNull null
-                    val speaker = when (message.role) {
-                        "user" -> TranscriptMessage.Speaker.USER
-                        "assistant" -> TranscriptMessage.Speaker.HERMES
-                        else -> return@mapNotNull null
-                    }
-                    val content = when (val value = message.content) {
-                        is JsonPrimitive -> value.textContent().orEmpty()
-                        is JsonArray -> value.mapNotNull textBlock@{ part ->
-                            val block = part as? JsonObject ?: return@textBlock null
-                            val type = (block["type"] as? JsonPrimitive)?.textContent()
-                            if (type == "text") (block["text"] as? JsonPrimitive)?.textContent() else null
-                        }.joinToString("\n")
-                        else -> ""
-                    }
-                    content.takeIf { it.isNotBlank() }?.let { TranscriptMessage(speaker, it) }
-                }
-                knownSessions += sessionId
-                SessionTranscript.Available(messages, hasOlderMessages = page.pagination?.hasMore == true)
-            }
-        }
+    override suspend fun getTranscript(sessionId: String): SessionTranscript {
+        if (completionsMode) return SessionTranscript.Unavailable
+        val transcript = readSessionTranscript(client, base, config.token, sessionId, ioDispatcher)
+        if (transcript is SessionTranscript.Available) knownSessions += sessionId
+        return transcript
     }
 
     override suspend fun createSession(title: String?): String {
@@ -248,12 +212,16 @@ class HttpSseTransport(
                 }
                 if (isCompletions) readCompletions(it, emitter, sessionId, text) else readSessionStream(it, emitter)
             }
-            if (!emitter.terminated) emitter.emit(TurnEvent.TurnCompleted(sessionId, turnId, null))
+            if (!emitter.terminated) {
+                emitter.emit(TurnEvent.TurnFailed(sessionId, turnId, "Reply stream ended early", replayUnavailable = true))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (firstCall.isCanceled() || active[sessionId]?.turnId != turnId) return
-            emitter.emit(TurnEvent.TurnFailed(sessionId, turnId, redact(e.message ?: e.javaClass.simpleName)))
+            emitter.emit(TurnEvent.TurnFailed(
+                sessionId, turnId, redact(e.message ?: e.javaClass.simpleName), replayUnavailable = true,
+            ))
         }
     }
 
@@ -289,7 +257,9 @@ class HttpSseTransport(
             if (choice?.finishReason != null) finished = true
         }
         if (!finished) {
-            emitter.emit(TurnEvent.TurnFailed(emitter.sessionId, emitter.turnId, "Reply stream ended early"))
+            emitter.emit(TurnEvent.TurnFailed(
+                emitter.sessionId, emitter.turnId, "Reply stream ended early", replayUnavailable = true,
+            ))
             return
         }
         val history = histories.getOrPut(sessionId) { mutableListOf() }
@@ -395,12 +365,6 @@ class HttpSseTransport(
     private fun redact(text: String): String = Redaction.redact(text, config.token)
 
     private companion object {
-        const val MAX_TRANSCRIPT_BYTES = 4L * 1024 * 1024
-
-        fun sessionPathSegment(id: String): String = java.net.URLEncoder.encode(id, Charsets.UTF_8).replace("+", "%20")
-
-        fun JsonPrimitive.textContent(): String? = contentOrNull.takeIf { isString }
-
         val JSON_MEDIA = "application/json".toMediaType()
     }
 }

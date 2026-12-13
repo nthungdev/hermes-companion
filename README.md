@@ -126,11 +126,19 @@ Plain `http` works only for private hosts: `localhost`, `10/8`, `172.16/12`, `19
 
 **Settings > Demo mode** swaps in a scripted gateway after an app restart. It plays a thinking step, a tool call, an approval request for a `terminal` command, and a streamed reply. Use it to try the UI without a gateway.
 
+## Phone chat history
+
+The phone app keeps the 50 most recently used or updated sessions per gateway profile in app-private Room storage. Chat restores the last selected session. Chat and Sessions show saved history while the gateway refreshes. The Watch tab can delete a profile and its saved history. Changing a profile's gateway URL creates a fresh cache and clears the previous gateway's saved token. Credentials stay in the Tink-backed profile store. Phone Demo mode keeps scripted history in memory.
+
+When a turn stops mid-reply, Chat shows the partial text as interrupted. On restart it requests the remaining WebSocket events using the saved sequence and replay epoch. If replay is unavailable, Chat requests the session transcript and keeps the interrupted text when that transcript has no finished reply.
+
+The phone exposes session summaries and the latest completed reply as profile-scoped flows through `ChatHistoryReader`. Room exports the schema to [mobile/schemas](mobile/schemas). For each schema change, increment the database version, add and test the migration from the previous version, and commit the new schema snapshot alongside the existing ones.
+
 ## Project layout
 
 | Path | Contents |
 | :--- | :--- |
-| `app/` | Wear OS app: Compose screens, view models, voice and TTS, DataStore and Tink storage, `ConfigureActivity`, Tile, complication. See `app/README.md` for the configure and launch rules. |
-| `mobile/` | Phone companion app: Compose chat, sessions, QR setup, multi-profile DataStore and Tink storage, Wear OS Data Layer sync |
+| `app/` | Wear OS app, Compose screens, voice and TTS, settings, Tile, and complication. See [app/README.md](app/README.md) for configuration and launch rules. |
+| `mobile/` | Phone companion, gateway profiles, QR setup, watch sync, chat and session history |
 | `core/protocol/` | `HermesGatewayClient`, WebSocket JSON-RPC and HTTP/SSE transports, `TurnAssembler`, DTOs, tests against MockWebServer |
 | `scripts/install-watch.sh` | Wireless ADB pairing, install and config push |

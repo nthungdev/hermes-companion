@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -63,6 +64,23 @@ class MobileConfigStoreTest {
         assertNull(repository.readToken())
         assertEquals("legacy-token", repository.readToken(defaultId))
         assertNull(store.data.first()[legacyToken])
+    }
+
+    @Test
+    fun changingGatewayUrlDropsPreviousProfileIdAndToken() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(temporaryFolder.root, "settings.preferences_pb")
+        }
+        val repository = DataStoreMobileConfigRepository(store) { PassthroughAead }
+        repository.saveProfile(first, "first-token")
+
+        val updated = repository.saveProfile(first.copy(gatewayUrl = second.gatewayUrl), null)
+
+        assertNotEquals(first.id, updated.id)
+        assertEquals(listOf(updated), repository.settings.first().profiles)
+        assertEquals(updated.id, repository.settings.first().activeProfileId)
+        assertNull(repository.readToken(first.id))
+        assertNull(repository.readToken(updated.id))
     }
 
     private fun encode(token: String): String = Base64.getEncoder().encodeToString(token.toByteArray())

@@ -1,5 +1,6 @@
 package com.hermes.watch.protocol
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.long
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -204,6 +206,46 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun resumesKnownTurnFromCheckpointOnFreshClient() = runBlocking {
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[
+                {"seq":4,"turn_id":"old","type":"done"},
+                {"seq":5,"turn_id":"t1","type":"assistant.delta","payload":{"delta":"tail"}},
+                {"seq":6,"turn_id":"t1","type":"done"}
+            ],"latest_seq":6,"replay_epoch":"ep-1"}""")
+        }
+        assertTrue(client.connect(config()).isSuccess)
+
+        val complete = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000) { client.events.filterIsInstance<TurnEvent.TurnCompleted>().first() }
+        }
+        assertTrue(client.resumeTurn("s1", "t1", TurnCursor(3L, "ep-1")))
+        val params = gateway.awaitMethod("session.events.since")["params"]!!.jsonObject
+        assertEquals(3L, params["last_seen"]!!.jsonPrimitive.long)
+        assertEquals("ep-1", params["replay_epoch"]!!.jsonPrimitive.content)
+        assertEquals("t1", complete.await().turnId)
+        assertEquals("ep-1", complete.await().replayEpoch)
+    }
+
+    @Test
+    fun rejectsTruncatedCheckpointReplayAndReadsTranscriptOverHttp() = runBlocking {
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":9,"truncated":true,"epoch":"ep-1"}""")
+        }
+        gateway.routes["GET /api/sessions/s1/messages"] = { request ->
+            assertEquals("Bearer secret-token-123", request.getHeader("Authorization"))
+            MockResponse().setBody("""{"data":[{"role":"assistant","content":"Recovered reply"}]}""")
+        }
+        assertTrue(client.connect(config()).isSuccess)
+
+        assertFalse(client.resumeTurn("s1", "t1", TurnCursor(3L, "ep-1")))
+        assertEquals(
+            SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Recovered reply"))),
+            client.getTranscript("s1"),
+        )
+    }
+
+    @Test
     fun reconnectDropsTheOldCursorWhenGatewayReadyChangesEpoch() = reconnectWithNewEpoch(changedOnReady = true)
 
     @Test
@@ -287,14 +329,17 @@ class WebSocketRpcTransportTest {
         client.connect(config()).getOrThrow()
         val firstSocket = gateway.awaitSocket()
         client.submitPrompt("s1", "hi")
-        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }
+        val oldRequest = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }!!
+            .pendingApproval!!
 
         firstSocket.close(1001, "going away")
 
         val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.summary == "ls -la" }!!
         assertEquals("ap-reopen", waiting.pendingApproval!!.requestId)
         assertEquals("terminal", waiting.pendingApproval.toolName)
-        client.respondToApproval("ap-reopen", ApprovalDecision.ALLOW_ONCE)
+        val failure = runCatching { client.respondToApproval(oldRequest, ApprovalDecision.ALLOW_ONCE) }
+        assertTrue(failure.exceptionOrNull() is GatewayException)
+        client.respondToApproval(waiting.pendingApproval, ApprovalDecision.ALLOW_ONCE)
 
         val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-99" }
         assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
@@ -438,6 +483,34 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun coOccurringTurnEventApprovalDoesNotOverwriteRpcBoundApproval() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-12\"", "ap-dup")
+            gateway.turnEvent(
+                ws,
+                2,
+                "approval.request",
+                """{"request_id":"ap-dup","tool_name":"terminal","summary":"from event"}""",
+            )
+            gateway.turnEvent(ws, 3, "assistant.commentary", """{"text":"waiting"}""")
+        }
+        client.connect(config()).getOrThrow()
+        client.submitPrompt("s1", "hi")
+        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-dup" }!!
+        client.activeTurn.awaitFirst { it?.lastSeq == 3L }
+
+        val currentApproval = client.activeTurn.value!!.pendingApproval!!
+        assertTrue(currentApproval === waiting.pendingApproval)
+        assertTrue(currentApproval.actionable)
+        client.respondToApproval(currentApproval, ApprovalDecision.ALLOW_ONCE)
+
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-12" }
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun unauthorizedUpgradeFailsWithoutFallbackAndWithoutLeakingToken() = runBlocking {
         gateway.upgradeStatus = 401
         val result = client.connect(config())
@@ -447,5 +520,250 @@ class WebSocketRpcTransportTest {
         assertTrue(state.reason.contains("401"))
         assertTrue(!state.reason.contains("secret-token-123"))
         assertEquals(1, gateway.server.requestCount)
+    }
+
+    @Test
+    fun eventDeliveriesFromSetsGapBeforeWhenMoreThan512EventsEmittedBeforeCollection() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            for (seq in 1L..520L) {
+                gateway.turnEvent(ws, seq, "assistant.delta", """{"delta":"x"}""")
+            }
+        }
+        client.connect(config()).getOrThrow()
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.lastSeq == 520L }
+
+        val first = withTimeout(5_000) { client.eventDeliveriesFrom(0L).first() }
+        assertTrue(first.gapBefore)
+        assertEquals(9L, first.ordinal)
+    }
+
+    @Test
+    fun eventDeliveriesFromSetsGapBeforeWhenOverflowDropsPrefixDuringCollection() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1L, "assistant.delta", """{"delta":"first"}""")
+        }
+        client.connect(config()).getOrThrow()
+        val socket = gateway.awaitSocket()
+
+        val firstReceived = CompletableDeferred<TurnEventDelivery>()
+        val releaseCollector = CompletableDeferred<Unit>()
+        val secondReceived = CompletableDeferred<TurnEventDelivery>()
+        val collector = launch(Dispatchers.Default) {
+            var count = 0
+            client.eventDeliveriesFrom(0L).collect { delivery ->
+                count++
+                if (count == 1) {
+                    firstReceived.complete(delivery)
+                    releaseCollector.await()
+                } else if (count == 2) {
+                    secondReceived.complete(delivery)
+                }
+            }
+        }
+
+        client.submitPrompt("s1", "hi")
+        val first = withTimeout(5_000) { firstReceived.await() }
+        assertFalse(first.gapBefore)
+        assertEquals(1L, first.ordinal)
+
+        for (seq in 2L..521L) {
+            gateway.turnEvent(socket, seq, "assistant.delta", """{"delta":"y"}""")
+        }
+        client.activeTurn.awaitFirst { it?.lastSeq == 521L }
+        releaseCollector.complete(Unit)
+
+        val second = withTimeout(5_000) { secondReceived.await() }
+        collector.cancel()
+        assertTrue(second.gapBefore)
+        assertTrue((second.ordinal ?: 0L) > 2L)
+    }
+
+    @Test
+    fun reconnectWithMismatchedEpochSkipsReplayBatchResetsCursorAndEmitsReplayReset() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1L, "assistant.delta", """{"delta":"Hello"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[
+                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":" stale"}}
+                ],"latest_seq":2,"truncated":false,"epoch":"ep-2"}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val firstSocket = gateway.awaitSocket()
+        val states = Collections.synchronizedList(mutableListOf<ConnectionState>())
+        val stateWatcher = launch(Dispatchers.Unconfined) {
+            client.connectionState.collect { states += it }
+        }
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hello" && it.lastSeq == 1L }
+
+        firstSocket.close(1001, "going away")
+
+        val reconnected = client.connectionState.awaitFirst {
+            it is ConnectionState.Connected && it.replayReset
+        } as ConnectionState.Connected
+        stateWatcher.cancel()
+
+        assertTrue(states.any { it is ConnectionState.Reconnecting })
+        assertTrue(reconnected.replayReset)
+        assertEquals("ep-2", reconnected.replayEpoch)
+        assertNull(client.activeTurn.value?.lastSeq)
+        assertEquals("Hello", client.activeTurn.value?.text)
+
+        val secondSocket = gateway.awaitSocket()
+        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" fresh"}""")
+        gateway.turnEvent(secondSocket, 2L, "done")
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hello fresh", done.text)
+        assertEquals(2L, done.lastSeq)
+    }
+
+    @Test
+    fun reconnectWhenLatestSeqBehindLastSeenSkipsReplayBatchResetsCursorAndEmitsReplayReset() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 10L, "assistant.delta", """{"delta":"Hello"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[
+                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":" stale"}}
+                ],"latest_seq":3,"truncated":false,"epoch":"ep-1"}""",
+            )
+        }
+        client.connect(config()).getOrThrow()
+        val firstSocket = gateway.awaitSocket()
+        val states = Collections.synchronizedList(mutableListOf<ConnectionState>())
+        val stateWatcher = launch(Dispatchers.Unconfined) {
+            client.connectionState.collect { states += it }
+        }
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.text == "Hello" && it.lastSeq == 10L }
+
+        firstSocket.close(1001, "going away")
+
+        val reconnected = client.connectionState.awaitFirst {
+            it is ConnectionState.Connected && it.replayReset
+        } as ConnectionState.Connected
+        stateWatcher.cancel()
+
+        assertTrue(states.any { it is ConnectionState.Reconnecting })
+        assertTrue(reconnected.replayReset)
+        assertNull(client.activeTurn.value?.lastSeq)
+        assertEquals("Hello", client.activeTurn.value?.text)
+
+        val secondSocket = gateway.awaitSocket()
+        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" reset"}""")
+        gateway.turnEvent(secondSocket, 2L, "done")
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Hello reset", done.text)
+        assertEquals(2L, done.lastSeq)
+    }
+
+    @Test
+    fun reconnectWithSessionReplayEpochMismatchResetsCursorIncrementsGenerationAndAcceptsLowerSeqs() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1L, "run.started")
+            gateway.turnEvent(ws, 2L, "assistant.delta", """{"delta":"Hello"}""")
+            gateway.turnEvent(ws, 10L, "assistant.delta", """{"delta":"!"}""")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws,
+                frame,
+                """{"events":[],"latest_seq":0,"truncated":false,"replay_epoch":"ep-2"}""",
+            )
+        }
+        val initialConnected = client.connect(config()).getOrThrow()
+        assertEquals("ep-1", initialConnected.replayEpoch)
+        val firstSocket = gateway.awaitSocket()
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.lastSeq == 10L && it.text == "Hello!" }
+
+        firstSocket.close(1001, "going away")
+
+        val reconnected = client.connectionState.awaitFirst {
+            it is ConnectionState.Connected && it.replayReset
+        } as ConnectionState.Connected
+        assertTrue(reconnected.replayReset)
+        assertEquals("ep-2", reconnected.replayEpoch)
+        assertEquals(initialConnected.replayGeneration + 1L, reconnected.replayGeneration)
+        assertNull(client.activeTurn.value?.lastSeq)
+
+        val secondSocket = gateway.awaitSocket()
+        val liveSeqs = Collections.synchronizedList(mutableListOf<Long>())
+        val allReceived = CompletableDeferred<Unit>()
+        val collector = launch(Dispatchers.Unconfined) {
+            client.events.collect { event ->
+                if (event.sessionId == "s1") {
+                    event.seq?.let { liveSeqs += it }
+                    if (liveSeqs.size == 5) allReceived.complete(Unit)
+                }
+            }
+        }
+
+        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" a"}""")
+        gateway.turnEvent(secondSocket, 2L, "assistant.delta", """{"delta":" b"}""")
+        gateway.turnEvent(secondSocket, 3L, "assistant.delta", """{"delta":" c"}""")
+        gateway.turnEvent(secondSocket, 4L, "assistant.delta", """{"delta":" d"}""")
+        gateway.turnEvent(secondSocket, 5L, "done")
+
+        withTimeout(5_000) { allReceived.await() }
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+        collector.cancel()
+
+        assertEquals((1L..5L).toList(), liveSeqs.toList())
+        assertEquals("Hello! a b c d", done.text)
+        assertEquals(5L, done.lastSeq)
+    }
+
+    @Test
+    fun resumeTurnWithTruncatedCursorAheadReturnsFalseAndResetsReplayCursor() = runBlocking {
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":50,"truncated":true,"epoch":"ep-1"}""")
+        }
+        client.connect(config()).getOrThrow()
+        val socket = gateway.awaitSocket()
+
+        assertFalse(client.resumeTurn("s1", "t1", TurnCursor(100L, "ep-1")))
+
+        val liveSeqs = Collections.synchronizedList(mutableListOf<Long>())
+        val allReceived = CompletableDeferred<Unit>()
+        val collector = launch(Dispatchers.Unconfined) {
+            client.events.collect { event ->
+                if (event.sessionId == "s1") {
+                    event.seq?.let { liveSeqs += it }
+                    if (liveSeqs.size == 10) allReceived.complete(Unit)
+                }
+            }
+        }
+
+        for (seq in 51L..59L) {
+            gateway.turnEvent(socket, seq, "assistant.delta", """{"delta":"x"}""", turn = "t2")
+        }
+        gateway.turnEvent(socket, 60L, "done", turn = "t2")
+
+        withTimeout(5_000) { allReceived.await() }
+        val done = client.activeTurn.awaitFirst { it?.turnId == "t2" && it.phase == TurnPhase.COMPLETED }!!
+        collector.cancel()
+
+        assertEquals((51L..60L).toList(), liveSeqs.toList())
+        assertEquals("xxxxxxxxx", done.text)
+        assertEquals(60L, done.lastSeq)
     }
 }
