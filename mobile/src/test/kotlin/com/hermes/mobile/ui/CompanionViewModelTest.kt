@@ -169,6 +169,55 @@ class CompanionViewModelTest {
     }
 
     @Test
+    fun qrImportPreservesExistingProfileAndSavingKeepsActiveGateway() = runTest {
+        val home = GatewayProfile("home", "Home", "https://home.example.com")
+        val office = GatewayProfile("office", "My office", "https://office.example.com", "/ticket", "office-model")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(home, office))
+        store.saveProfile(office, "office-token", activate = false)
+        val gateway = FakeMobileGateway()
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), FakeWatchSync(), gateway)
+        advanceUntilIdle()
+
+        assertTrue(vm.importQrLink("hermes-watch://configure?url=https%3A%2F%2Foffice.example.com"))
+        advanceUntilIdle()
+        assertEquals(office.id, vm.state.value.editingProfileId)
+        assertEquals(office.name, vm.state.value.profileName)
+        assertEquals(office.modelOverride, vm.state.value.model)
+        assertEquals(office.ticketEndpoint, vm.state.value.ticketEndpoint)
+        assertTrue(vm.state.value.hasSavedToken)
+
+        vm.onTokenChange("updated-office-token")
+        vm.saveProfileOnly()
+        advanceUntilIdle()
+
+        assertEquals(home.id, vm.state.value.activeProfileId)
+        assertEquals(office.id, vm.state.value.editingProfileId)
+        assertEquals(office, vm.state.value.profiles.single { it.id == office.id })
+        assertEquals("updated-office-token", store.readToken(office.id))
+        assertEquals(0, gateway.reconnectCount)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun savingNewProfileActivatesAndReconnects() = runTest {
+        val home = GatewayProfile("home", "Home", "https://home.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(home))
+        val gateway = FakeMobileGateway()
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), FakeWatchSync(), gateway)
+        advanceUntilIdle()
+
+        vm.startNewProfile()
+        vm.onUrlChange("https://office.example.com")
+        vm.saveProfileOnly()
+        advanceUntilIdle()
+
+        assertEquals(vm.state.value.editingProfileId, vm.state.value.activeProfileId)
+        assertEquals("https://office.example.com", vm.state.value.profiles.last().gatewayUrl)
+        assertEquals(1, gateway.reconnectCount)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun editsAndSyncsQuickPromptsAndHandlesAck() = runTest {
         val store = FakeMobileConfigStore()
         val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch 5", isNearby = true)))

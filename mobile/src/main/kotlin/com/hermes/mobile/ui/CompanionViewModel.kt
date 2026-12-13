@@ -69,11 +69,9 @@ class CompanionViewModel(
         viewModelScope.launch {
             configStore.settings.collect { settings ->
                 val active = settings.activeProfile
-                val hasToken = active?.let { configStore.hasTokenFor(it.id) } ?: configStore.hasToken.first()
+                val hasToken = active?.let { configStore.hasTokenFor(it.id) } ?: false
                 _state.update { current ->
-                    val shouldLoadFields = current.editingProfileId == null ||
-                        (active != null && current.editingProfileId != active.id && current.qrPrefilledBanner == null)
-                    if (shouldLoadFields && active != null) {
+                    if (current.editingProfileId == null && active != null) {
                         current.copy(
                             profiles = settings.profiles,
                             activeProfileId = settings.activeProfileId,
@@ -90,17 +88,11 @@ class CompanionViewModel(
                         current.copy(
                             profiles = settings.profiles,
                             activeProfileId = settings.activeProfileId,
-                            hasSavedToken = hasToken,
                             demoMode = settings.demoMode,
                             quickPrompts = settings.quickPrompts,
                         )
                     }
                 }
-            }
-        }
-        viewModelScope.launch {
-            configStore.hasToken.collect { hasToken ->
-                _state.update { it.copy(hasSavedToken = hasToken) }
             }
         }
         viewModelScope.launch {
@@ -234,7 +226,16 @@ class CompanionViewModel(
             try {
                 val runtime = if (gateway != null) {
                     if (!state.value.demoMode) {
-                        validateInputs()?.let { saveValidatedProfile(it) }
+                        val validated = validateInputs()
+                        if (validated != null) {
+                            saveValidatedProfile(validated)
+                            if (_state.value.editingProfileId != _state.value.activeProfileId) {
+                                _state.update {
+                                    it.copy(loadingModels = false, modelError = "Select this gateway to fetch its models")
+                                }
+                                return@launch
+                            }
+                        }
                     }
                     gateway.describeRuntime()
                 } else {
@@ -350,19 +351,29 @@ class CompanionViewModel(
             }
             is QrConfigureParseResult.Valid -> {
                 val cfg = result.config
-                val existingId = _state.value.profiles.firstOrNull { it.gatewayUrl == cfg.url }?.id
+                val existing = _state.value.profiles.firstOrNull { it.gatewayUrl == cfg.url }
+                val editingId = existing?.id ?: UUID.randomUUID().toString()
                 _state.update {
                     it.copy(
-                        editingProfileId = existingId ?: UUID.randomUUID().toString(),
-                        profileName = defaultProfileName(cfg.url),
+                        editingProfileId = editingId,
+                        profileName = existing?.name ?: defaultProfileName(cfg.url),
                         url = cfg.url,
                         token = cfg.token.orEmpty(),
-                        model = cfg.model.orEmpty(),
-                        ticketEndpoint = cfg.ticketEndpoint.orEmpty(),
+                        hasSavedToken = false,
+                        model = (cfg.model ?: existing?.modelOverride).orEmpty(),
+                        ticketEndpoint = (cfg.ticketEndpoint ?: existing?.ticketEndpoint).orEmpty(),
                         validationError = null,
                         qrError = null,
                         qrPrefilledBanner = "Imported ${cfg.host}. Tap Sync to Watch to push without typing.",
                     )
+                }
+                if (existing != null) {
+                    viewModelScope.launch {
+                        val hasToken = configStore.hasTokenFor(editingId)
+                        _state.update {
+                            if (it.editingProfileId == editingId) it.copy(hasSavedToken = hasToken) else it
+                        }
+                    }
                 }
                 true
             }
@@ -491,18 +502,10 @@ class CompanionViewModel(
     }
 
     private suspend fun saveValidatedProfile(validated: ValidatedInput) {
-        val current = _state.value
-        val existingProfiles = current.profiles
-        if (existingProfiles.isEmpty() && current.editingProfileId == null) {
-            configStore.save(
-                MobileConfig(validated.url, validated.ticketEndpoint, validated.model),
-                validated.token,
-            )
-            return
-        }
-        val targetId = current.editingProfileId
-            ?: current.activeProfileId
-            ?: MobileSettingsState.DEFAULT_PROFILE_ID
+        val settings = configStore.settings.first()
+        val active = settings.activeProfile
+        val targetId = validated.profileId ?: active?.id ?: MobileSettingsState.DEFAULT_PROFILE_ID
+        val existing = settings.profiles.firstOrNull { it.id == targetId }
         val profile = GatewayProfile(
             id = targetId,
             name = validated.profileName,
@@ -510,8 +513,31 @@ class CompanionViewModel(
             ticketEndpoint = validated.ticketEndpoint,
             modelOverride = validated.model,
         )
-        val saved = configStore.saveProfile(profile, validated.token, activate = true)
-        _state.update { it.copy(editingProfileId = saved.id, activeProfileId = saved.id, profileName = saved.name) }
+        val activate = existing == null || active?.id == targetId
+        val previousToken = if (activate) configStore.readToken(active?.id) else null
+        val saved = if (settings.profiles.isEmpty() && validated.profileId == null) {
+            configStore.save(MobileConfig(validated.url, validated.ticketEndpoint, validated.model), validated.token)
+            profile
+        } else {
+            configStore.saveProfile(profile, validated.token, activate)
+        }
+        val updated = configStore.settings.first()
+        val hasToken = configStore.hasTokenFor(saved.id)
+        _state.update {
+            val refreshed = it.copy(profiles = updated.profiles, activeProfileId = updated.activeProfileId)
+            if (it.editingProfileId == validated.profileId || it.editingProfileId == saved.id) {
+                refreshed.copy(editingProfileId = saved.id, profileName = saved.name, hasSavedToken = hasToken)
+            } else {
+                refreshed
+            }
+        }
+        if (activate && !updated.demoMode && (
+                active?.id != saved.id || active.gatewayUrl != saved.gatewayUrl ||
+                    active.ticketEndpoint != saved.ticketEndpoint || previousToken != validated.token
+                )
+        ) {
+            gateway?.reconnectActiveProfile()
+        }
     }
 
     private suspend fun validateInputs(): ValidatedInput? {
@@ -548,6 +574,7 @@ class CompanionViewModel(
 
         val profileName = current.profileName.trim().ifBlank { defaultProfileName(normalizedUrl) }
         return ValidatedInput(
+            profileId = current.editingProfileId,
             profileName = profileName,
             url = normalizedUrl,
             token = effectiveToken,
@@ -557,6 +584,7 @@ class CompanionViewModel(
     }
 
     private data class ValidatedInput(
+        val profileId: String?,
         val profileName: String,
         val url: String,
         val token: String?,
