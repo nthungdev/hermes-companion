@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.hermes.mobile.MainActivity
 import com.hermes.mobile.R
+import com.hermes.mobile.ui.markdown.MarkdownPlainText
 import com.hermes.watch.protocol.ApprovalRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -262,7 +263,8 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
 }
 
 internal fun notificationPreview(text: String): String {
-    val preview = text.trim().lineSequence().take(3).joinToString("\n", limit = 2, truncated = "…")
+    val plain = MarkdownPlainText.strip(text)
+    val preview = plain.lineSequence().take(3).joinToString("\n", limit = 2, truncated = "…")
     if (preview.length <= 240) return preview
     val end = if (preview[239].isHighSurrogate()) 239 else 240
     return preview.take(end).trimEnd() + "…"
