@@ -76,6 +76,7 @@ fun CompanionScreen(
     onSaveProfile: () -> Unit,
     onDeleteProfile: (String) -> Unit,
     onDemoModeChange: (Boolean) -> Unit,
+    onAutoReadRepliesChange: (Boolean) -> Unit = {},
     onLoadModels: () -> Unit,
     onNewQuickPromptChange: (String) -> Unit,
     onAddQuickPrompt: () -> Unit,
@@ -149,6 +150,27 @@ fun CompanionScreen(
                     Switch(
                         checked = state.demoMode,
                         onCheckedChange = onDemoModeChange,
+                    )
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-read replies", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Read completed Hermes replies aloud in Chat using text-to-speech.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.autoReadReplies,
+                        onCheckedChange = onAutoReadRepliesChange,
                     )
                 }
             }

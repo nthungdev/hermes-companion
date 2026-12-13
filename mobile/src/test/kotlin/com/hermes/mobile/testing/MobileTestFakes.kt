@@ -156,6 +156,10 @@ class FakeMobileConfigStore(
     override suspend fun setQuickPrompts(prompts: List<String>) {
         settingsFlow.value = settingsFlow.value.copy(quickPrompts = normalizeQuickPrompts(prompts))
     }
+
+    override suspend fun setAutoReadReplies(enabled: Boolean) {
+        settingsFlow.value = settingsFlow.value.copy(autoReadReplies = enabled)
+    }
 }
 
 class FakeWatchSync(

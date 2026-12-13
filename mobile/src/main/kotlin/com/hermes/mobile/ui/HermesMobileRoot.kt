@@ -2,6 +2,7 @@ package com.hermes.mobile.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -15,11 +16,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.config.SharedDraft
+import com.hermes.mobile.launch.PendingLaunch
+import com.hermes.mobile.launch.LaunchRequests
+import com.hermes.mobile.notifications.NotificationChat
+import kotlinx.coroutines.delay
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -33,15 +41,26 @@ enum class MobileTab(val label: String) {
 }
 
 @Composable
-fun HermesMobileRoot(
+internal fun HermesMobileRoot(
     companionViewModel: CompanionViewModel,
     chatViewModel: ChatViewModel,
     sessionsViewModel: SessionsViewModel,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
+    incomingSharedDraft: SharedDraft? = null,
+    onIncomingSharedDraftHandled: () -> Unit = {},
+    notificationChat: NotificationChat?,
+    onNotificationChatHandled: () -> Unit,
+    launch: PendingLaunch? = null,
+    onLaunchHandled: () -> Unit = {},
+    onFirstSend: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
+    var chatOpenCount by remember { mutableIntStateOf(0) }
+    // One-shot requests for the chat screen. It resets each to 0 after acting, so a tab switch does not repeat them.
+    var composerFocusRequest by remember { mutableIntStateOf(0) }
+    var voiceStartRequest by remember { mutableIntStateOf(0) }
 
     val companionState by companionViewModel.state.collectAsStateWithLifecycle()
     val chatState by chatViewModel.state.collectAsStateWithLifecycle()
@@ -53,6 +72,52 @@ fun HermesMobileRoot(
             showQrScanner = false
             selectedTab = MobileTab.WATCH
             onIncomingConfigureHandled()
+        }
+    }
+
+    LaunchedEffect(incomingSharedDraft) {
+        val draft = incomingSharedDraft ?: return@LaunchedEffect
+        chatViewModel.applySharedDraft(draft)
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        onIncomingSharedDraftHandled()
+    }
+
+    LaunchedEffect(notificationChat, chatState.isTurnActive, chatState.loadingSession) {
+        val target = notificationChat ?: return@LaunchedEffect
+        val opened = chatViewModel.openNotification(target.destination)
+        if (!opened && (chatState.isTurnActive || chatState.loadingSession)) return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        onNotificationChatHandled()
+    }
+
+    // Drop a request that the chat could not apply in time, such as while the first profile loads.
+    // Keyed on the id-carrying launch, so a replacement, even an equal request, restarts its own timeout.
+    LaunchedEffect(launch) {
+        if (launch == null) return@LaunchedEffect
+        delay(LaunchRequests.READY_TIMEOUT_MS)
+        onLaunchHandled()
+    }
+
+    LaunchedEffect(launch, chatState.loadingSession) {
+        val request = launch?.request ?: return@LaunchedEffect
+        val outcome = chatViewModel.applyLaunchRequest(request) ?: return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        if (outcome.focusComposer) composerFocusRequest++
+        if (outcome.startVoice) voiceStartRequest++
+        if (outcome.sentPrompt) onFirstSend()
+        onLaunchHandled()
+    }
+
+    fun send(prompt: String? = null) {
+        if (chatViewModel.canSendPrompt(prompt)) {
+            chatViewModel.sendPrompt(prompt)
+            onFirstSend()
         }
     }
 
@@ -84,6 +149,8 @@ fun HermesMobileRoot(
     }
 
     Scaffold(
+        // Targeting API 36 ignores adjustResize, so lift the composer above the keyboard it just focused.
+        modifier = Modifier.imePadding(),
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
@@ -118,25 +185,42 @@ fun HermesMobileRoot(
             when (selectedTab) {
                 MobileTab.CHAT -> ChatScreen(
                     state = chatState,
+                    chatOpenCount = chatOpenCount,
                     onDraftChange = chatViewModel::onDraftChange,
-                    onSendPrompt = { chatViewModel.sendPrompt() },
-                    onSelectQuickPrompt = { prompt -> chatViewModel.sendPrompt(prompt) },
+                    onSendPrompt = { send() },
+                    onSelectQuickPrompt = { send(it) },
                     onCancelTurn = chatViewModel::cancelTurn,
-                    onRetryLast = chatViewModel::retryLast,
+                    onRetryLast = { chatState.lastFailedPrompt?.let { send(it) } },
                     onRespondApproval = chatViewModel::respondToApproval,
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
+                    onRetrySync = chatViewModel::retrySync,
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
+                    onToggleReadAloud = chatViewModel::toggleReadAloud,
+                    onStopSpeaking = chatViewModel::stopSpeaking,
+                    onSetAutoReadReplies = chatViewModel::setAutoReadReplies,
+                    onStartVoiceInput = chatViewModel::startVoiceInput,
+                    onStopVoiceInput = { chatViewModel.stopVoiceInput(cancel = false) },
+                    onVoicePermissionDenied = chatViewModel::onVoicePermissionDenied,
+                    onSystemVoiceResult = chatViewModel::onSystemVoiceResult,
+                    onDismissVoiceError = chatViewModel::dismissVoiceError,
+                    onDismissSharedDraftNotice = chatViewModel::dismissSharedDraftNotice,
+                    onChatActiveChange = chatViewModel::setChatActive,
+                    composerFocusRequest = composerFocusRequest,
+                    onComposerFocusHandled = { composerFocusRequest = 0 },
+                    voiceStartRequest = voiceStartRequest,
+                    onVoiceStartHandled = { voiceStartRequest = 0 },
                 )
                 MobileTab.SESSIONS -> SessionsScreen(
                     state = sessionsState,
                     onRefresh = sessionsViewModel::refresh,
-                    onSelectSession = sessionsViewModel::openTranscript,
+                    onSelectSession = { session -> sessionsViewModel.openTranscript(session, sessionsState.profile) },
                     onCloseTranscript = sessionsViewModel::closeTranscript,
                     onReloadTranscript = sessionsViewModel::reloadSelectedTranscript,
+                    canContinueInChat = !chatState.isTurnActive,
                     onContinueInChat = { session ->
                         sessionsViewModel.closeTranscript()
-                        chatViewModel.openSession(session)
+                        chatViewModel.openSession(session, sessionsState.profile)
                         selectedTab = MobileTab.CHAT
                     },
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
@@ -153,6 +237,7 @@ fun HermesMobileRoot(
                     onSaveProfile = companionViewModel::saveProfileOnly,
                     onDeleteProfile = companionViewModel::deleteProfile,
                     onDemoModeChange = companionViewModel::setDemoMode,
+                    onAutoReadRepliesChange = companionViewModel::setAutoReadReplies,
                     onLoadModels = companionViewModel::loadRuntimeModels,
                     onNewQuickPromptChange = companionViewModel::onNewQuickPromptChange,
                     onAddQuickPrompt = companionViewModel::addQuickPrompt,

@@ -1,25 +1,43 @@
 package com.hermes.mobile
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hermes.mobile.config.QrConfigureParser
+import com.hermes.mobile.config.ShareIntentParser
+import com.hermes.mobile.config.SharedDraft
+import com.hermes.mobile.launch.LaunchRoutes
+import com.hermes.mobile.launch.PendingLaunch
+import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.HermesMobileRoot
 import com.hermes.mobile.ui.HermesMobileTheme
-import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.sessions.SessionsViewModel
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as HermesMobileApp).container
     private var incomingConfigureUri by mutableStateOf<String?>(null)
+    private var incomingSharedDraft by mutableStateOf<SharedDraft?>(null)
+    private var notificationChat by mutableStateOf<NotificationChat?>(null)
+    private var launch by mutableStateOf<PendingLaunch?>(null)
+    // The fragment version check applies to FragmentActivity. This activity uses ComponentActivity.
+    @SuppressLint("InvalidFragmentVersionForActivityResult")
+    private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        container.turnNotifications.refreshPermission()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,8 +45,12 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        incomingConfigureUri = extractConfigureUri(intent)
-        val container = (applicationContext as HermesMobileApp).container
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            incomingConfigureUri = extractConfigureUri(intent)
+            incomingSharedDraft = ShareIntentParser.parse(intent)
+            notificationChat = container.turnNotifications.chatForIntent(intent)
+        }
+        takeLaunchRequest()
         setContent {
             HermesMobileTheme {
                 val companionVm = viewModel {
@@ -39,31 +61,67 @@ class MainActivity : ComponentActivity() {
                         gateway = container.gateway,
                     )
                 }
-                val chatVm = viewModel {
-                    ChatViewModel(
-                        gateway = container.gateway,
-                        configStore = container.configStore,
-                    )
-                }
                 val sessionsVm = viewModel {
                     SessionsViewModel(
                         gateway = container.gateway,
+                        configStore = container.configStore,
+                        history = container.history,
                     )
                 }
                 HermesMobileRoot(
                     companionViewModel = companionVm,
-                    chatViewModel = chatVm,
+                    chatViewModel = container.chatViewModel,
                     sessionsViewModel = sessionsVm,
                     incomingConfigureUri = incomingConfigureUri,
                     onIncomingConfigureHandled = { incomingConfigureUri = null },
+                    incomingSharedDraft = incomingSharedDraft,
+                    onIncomingSharedDraftHandled = { incomingSharedDraft = null },
+                    notificationChat = notificationChat,
+                    onNotificationChatHandled = { notificationChat = null },
+                    launch = launch,
+                    onLaunchHandled = { launch = null },
+                    onFirstSend = ::requestNotificationPermission,
+
                 )
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        container.turnNotifications.setForeground(true)
+    }
+
+    override fun onStop() {
+        container.turnNotifications.setForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         extractConfigureUri(intent)?.let { incomingConfigureUri = it }
+        ShareIntentParser.parse(intent)?.let { incomingSharedDraft = it }
+        container.turnNotifications.chatForIntent(intent)?.let { notificationChat = it }
+        takeLaunchRequest()
+    }
+
+    /**
+     * Requests from the widget, tile, and shortcuts arrive in process memory. The intent carries only the
+     * id of the request, so this takes it before composition and no timer runs during a slow cold start.
+     */
+    private fun takeLaunchRequest() {
+        container.launchRequests.take(intent?.getStringExtra(LaunchRoutes.EXTRA_LAUNCH_ID))?.let { launch = it }
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) return
+        val preferences = getSharedPreferences("notification_permission", MODE_PRIVATE)
+        if (preferences.getBoolean("requested", false)) return
+        preferences.edit().putBoolean("requested", true).apply()
+        requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun extractConfigureUri(intent: Intent?): String? {
