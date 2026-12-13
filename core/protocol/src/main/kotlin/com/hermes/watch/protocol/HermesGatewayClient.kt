@@ -2,6 +2,7 @@ package com.hermes.watch.protocol
 
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 
 /**
  * Public contract between the watch app and a Hermes gateway.
@@ -48,6 +49,9 @@ interface HermesGatewayClient {
 
     /** Re-attaches to [sessionId] after a reconnect or process restart and replays missed events. */
     suspend fun resumeSession(sessionId: String)
+
+    /** Replays a known turn from a durable checkpoint. False means the caller must reload history. */
+    suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean = false
 
     /** Answers a pending [ApprovalRequest]. Throws [UnsupportedOperationException] in HTTP/SSE mode. */
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
@@ -141,6 +145,9 @@ enum class ApprovalDecision(val wireValue: String) {
     DECLINE("decline"),
 }
 
+@Serializable
+data class TurnCursor(val seq: Long, val epoch: String?)
+
 /** Incremental turn events. Wire names follow the Hermes SSE event types (`run.started`, `assistant.delta`, ...). */
 sealed interface TurnEvent {
     val sessionId: String?
@@ -148,9 +155,10 @@ sealed interface TurnEvent {
 
     /** Server sequence number when the transport provides one (WebSocket `turn.event`), else null. */
     val seq: Long?
+    val replayEpoch: String?
 
-    data class TurnStarted(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null) : TurnEvent
-    data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null) : TurnEvent
+    data class TurnStarted(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
+    data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class ToolStarted(
         override val sessionId: String?,
         override val turnId: String?,
@@ -158,6 +166,7 @@ sealed interface TurnEvent {
         val toolName: String,
         val summary: String?,
         override val seq: Long? = null,
+        override val replayEpoch: String? = null,
     ) : TurnEvent
     data class ToolFinished(
         override val sessionId: String?,
@@ -167,22 +176,33 @@ sealed interface TurnEvent {
         val success: Boolean,
         val summary: String?,
         override val seq: Long? = null,
+        override val replayEpoch: String? = null,
     ) : TurnEvent
-    data class TextDelta(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null) : TurnEvent
-    data class ApprovalRequested(override val sessionId: String?, override val turnId: String?, val request: ApprovalRequest, override val seq: Long? = null) : TurnEvent
+    data class TextDelta(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
+    data class ApprovalRequested(override val sessionId: String?, override val turnId: String?, val request: ApprovalRequest, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class ApprovalResolved(
         override val sessionId: String?,
         override val turnId: String?,
         val requestId: String,
         val decision: ApprovalDecision?,
         override val seq: Long? = null,
+        override val replayEpoch: String? = null,
     ) : TurnEvent
-    data class TurnCompleted(override val sessionId: String?, override val turnId: String?, val finalText: String?, override val seq: Long? = null) : TurnEvent
-    data class TurnFailed(override val sessionId: String?, override val turnId: String?, val message: String, val cancelled: Boolean = false, override val seq: Long? = null) : TurnEvent
+    data class TurnCompleted(override val sessionId: String?, override val turnId: String?, val finalText: String?, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
+    data class TurnFailed(
+        override val sessionId: String?,
+        override val turnId: String?,
+        val message: String,
+        val cancelled: Boolean = false,
+        override val seq: Long? = null,
+        override val replayEpoch: String? = null,
+        val replayUnavailable: Boolean = false,
+    ) : TurnEvent
 }
 
 enum class TurnPhase { THINKING, RUNNING_TOOL, AWAITING_APPROVAL, RESPONDING, COMPLETED, FAILED, CANCELLED }
 
+@Serializable
 data class ToolStatus(val callId: String, val toolName: String, val summary: String?, val state: State) {
     enum class State { RUNNING, SUCCEEDED, FAILED }
 }

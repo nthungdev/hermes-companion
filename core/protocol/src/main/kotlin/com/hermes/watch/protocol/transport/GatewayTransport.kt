@@ -6,6 +6,7 @@ import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 
 /** Callbacks a transport uses to report events and state changes after [GatewayTransport.connect]. */
@@ -40,6 +41,8 @@ interface GatewayTransport {
     suspend fun submitPrompt(sessionId: String, text: String, model: String?): String
 
     suspend fun resumeSession(sessionId: String)
+
+    suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean = false
 
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
 

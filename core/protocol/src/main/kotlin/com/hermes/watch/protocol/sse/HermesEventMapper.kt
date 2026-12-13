@@ -37,14 +37,15 @@ object HermesEventMapper {
         turnId: String?,
         seq: Long?,
         approvalsActionable: Boolean,
+        replayEpoch: String? = null,
     ): TurnEvent? {
         val d = data ?: JsonObject(emptyMap())
         return when (type) {
-            RUN_STARTED -> TurnEvent.TurnStarted(sessionId, turnId, seq)
-            COMMENTARY -> d.str("text")?.let { TurnEvent.Commentary(sessionId, turnId, it, seq) }
+            RUN_STARTED -> TurnEvent.TurnStarted(sessionId, turnId, seq, replayEpoch)
+            COMMENTARY -> d.str("text")?.let { TurnEvent.Commentary(sessionId, turnId, it, seq, replayEpoch) }
             TOOL_STARTED -> {
                 val name = d.str("tool_name") ?: d.str("tool") ?: d.str("name") ?: "tool"
-                TurnEvent.ToolStarted(sessionId, turnId, callId(d, name), name, d.str("preview") ?: d.str("summary"), seq)
+                TurnEvent.ToolStarted(sessionId, turnId, callId(d, name), name, d.str("preview") ?: d.str("summary"), seq, replayEpoch)
             }
             TOOL_COMPLETED, TOOL_FAILED -> {
                 val name = d.str("tool_name") ?: d.str("tool") ?: d.str("name")
@@ -53,9 +54,10 @@ object HermesEventMapper {
                     success = type == TOOL_COMPLETED,
                     summary = d.str("preview") ?: d.str("summary") ?: d.str("error"),
                     seq = seq,
+                    replayEpoch = replayEpoch,
                 )
             }
-            DELTA -> (d.str("delta") ?: d.str("text"))?.let { TurnEvent.TextDelta(sessionId, turnId, it, seq) }
+            DELTA -> (d.str("delta") ?: d.str("text"))?.let { TurnEvent.TextDelta(sessionId, turnId, it, seq, replayEpoch) }
             APPROVAL_REQUEST -> TurnEvent.ApprovalRequested(
                 sessionId, turnId,
                 ApprovalRequest(
@@ -68,13 +70,14 @@ object HermesEventMapper {
                     actionable = approvalsActionable,
                 ),
                 seq,
+                replayEpoch,
             )
             APPROVAL_RESOLVED -> d.str("request_id")?.let { id ->
-                TurnEvent.ApprovalResolved(sessionId, turnId, id, decisionFromWire(d.str("decision")), seq)
+                TurnEvent.ApprovalResolved(sessionId, turnId, id, decisionFromWire(d.str("decision")), seq, replayEpoch)
             }
-            COMPLETED -> TurnEvent.TurnCompleted(sessionId, turnId, d.str("content"), seq)
-            ERROR -> TurnEvent.TurnFailed(sessionId, turnId, d.str("message") ?: "Unknown error", seq = seq)
-            DONE -> TurnEvent.TurnCompleted(sessionId, turnId, null, seq)
+            COMPLETED -> TurnEvent.TurnCompleted(sessionId, turnId, d.str("content"), seq, replayEpoch)
+            ERROR -> TurnEvent.TurnFailed(sessionId, turnId, d.str("message") ?: "Unknown error", seq = seq, replayEpoch = replayEpoch)
+            DONE -> TurnEvent.TurnCompleted(sessionId, turnId, null, seq, replayEpoch)
             else -> null
         }
     }

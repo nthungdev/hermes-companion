@@ -209,6 +209,11 @@ class DefaultHermesGatewayClient(
 
     override suspend fun resumeSession(sessionId: String) = requireTransport().resumeSession(sessionId)
 
+    override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean {
+        synchronized(eventLock) { finishedTurns.remove(turnId) }
+        return requireTransport().resumeTurn(sessionId, turnId, cursor)
+    }
+
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) =
         requireTransport().respondToApproval(requestId, decision)
 
