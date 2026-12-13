@@ -149,6 +149,45 @@ class ChatViewModelPersistenceTest {
     }
 
     @Test
+    fun submissionBufferOverflowReadsTranscriptWithoutAttemptingReplay() = runTest {
+        val serverReply = "All services are healthy."
+        val delegate = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                session.id to SessionTranscript.Available(
+                    listOf(
+                        TranscriptMessage(prompt.speaker, prompt.text),
+                        TranscriptMessage(TranscriptMessage.Speaker.HERMES, serverReply),
+                    ),
+                ),
+            ),
+        )
+        val gateway = ReplayGateway(canResume = true, delegate = delegate)
+        delegate.beforeSubmitReturns = {
+            repeat(513) {
+                gateway.emitDelivery(TurnEventDelivery(TurnEvent.TextDelta(session.id, turnId, "partial")))
+            }
+        }
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt(prompt.text)
+                val recovered = vm.state.first {
+                    it.errorMessage != null || it.messages.size == 2
+                }
+                assertNull(recovered.errorMessage)
+                assertTrue(gateway.resumeRequests.isEmpty())
+                assertEquals(listOf(session.id), gateway.transcriptRequests)
+                assertEquals(listOf(prompt.text, serverReply), recovered.messages.map { it.text })
+                assertNull(repository.history(profile.id, session.id)?.unfinishedTurn)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
     fun gapBeforeDuringReplayFallsBackToTranscriptInsteadOfPersistingTruncatedSuffix() = runTest {
         saveCheckpoint()
         val serverReply = "All services are healthy."
