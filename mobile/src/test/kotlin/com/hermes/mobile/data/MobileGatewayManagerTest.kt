@@ -1,0 +1,160 @@
+package com.hermes.mobile.data
+
+import com.hermes.mobile.testing.FakeMobileConfigStore
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.HealthResult
+import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.protocol.RuntimeInfo
+import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.SessionTranscript
+import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.TurnSnapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MobileGatewayManagerTest {
+    @Test
+    fun turnCancellerSurvivesAutoReconnectButStopsAfterReconnectActiveProfileOrDemoModeSwitch() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://gw.example"),
+            initialToken = "profile-secret-1",
+        )
+        val realClient = ControllableGatewayClient()
+        val demoClient = ControllableGatewayClient()
+        val managerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val manager = MobileGatewayManager(store, realClient, demoClient, managerScope)
+            advanceUntilIdle()
+
+            assertTrue(manager.ensureConnected().isSuccess)
+            val canceller = manager.turnCanceller()
+
+            // Auto-reconnect on the same socket/client keeps the canceller valid.
+            realClient._connectionState.value = ConnectionState.Reconnecting(attempt = 1, lastError = "socket drop")
+            advanceUntilIdle()
+            realClient._connectionState.value = ConnectionState.Connected(
+                mode = TransportMode.WEBSOCKET_RPC,
+                runtime = RuntimeInfo(),
+                approvalsSupported = true,
+            )
+            advanceUntilIdle()
+
+            canceller("session-1")
+            assertEquals(listOf("session-1"), realClient.cancelledSessions)
+
+            // Manual reconnectActiveProfile bumps generation and invalidates the old canceller.
+            assertTrue(manager.reconnectActiveProfile().isSuccess)
+            canceller("session-stale-1")
+            assertEquals(listOf("session-1"), realClient.cancelledSessions)
+
+            val postReconnectCanceller = manager.turnCanceller()
+            postReconnectCanceller("session-2")
+            assertEquals(listOf("session-1", "session-2"), realClient.cancelledSessions)
+
+            // Switching to demo mode disconnects realClient and invalidates postReconnectCanceller.
+            store.setDemoMode(true)
+            advanceUntilIdle()
+            assertTrue("expected isDemoMode=true", manager.isDemoMode.value)
+            postReconnectCanceller("session-stale-2")
+            assertEquals(listOf("session-1", "session-2"), realClient.cancelledSessions)
+            assertTrue(demoClient.cancelledSessions.isEmpty())
+        } finally {
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun notificationRedactorMasksActiveProfileTokenBearerAndQuerySecrets() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://gw.example"),
+            initialToken = "super-secret-profile-token",
+        )
+        val managerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val manager = MobileGatewayManager(
+                configStore = store,
+                realClient = ControllableGatewayClient(),
+                demoClient = ControllableGatewayClient(),
+                scope = managerScope,
+            )
+            advanceUntilIdle()
+
+            // Before connecting, Bearer and query secrets are still redacted without a profile token.
+            val preConnectRedactor = manager.notificationRedactor()
+            assertEquals(
+                "Bearer *** https://gw.example/ws?ticket=***&token=***",
+                preConnectRedactor("Bearer hdr-secret https://gw.example/ws?ticket=t-1&token=q-2"),
+            )
+
+            assertTrue(manager.ensureConnected().isSuccess)
+            val redactor = manager.notificationRedactor()
+
+            assertEquals("Key is *** here", redactor("Key is super-secret-profile-token here"))
+            assertEquals("Auth: Bearer ***", redactor("Auth: Bearer ephem-999"))
+            assertEquals(
+                "https://gw.example/ws?ticket=***&token=***&access_token=***&api_key=***",
+                redactor("https://gw.example/ws?ticket=abc&token=def&access_token=ghi&api_key=jkl"),
+            )
+            assertEquals(
+                "tok=*** auth=Bearer *** url=https://gw.example?ticket=***",
+                redactor("tok=super-secret-profile-token auth=Bearer other-tok url=https://gw.example?ticket=xyz"),
+            )
+        } finally {
+            managerScope.cancel()
+        }
+    }
+}
+
+private class ControllableGatewayClient : HermesGatewayClient {
+    val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+    override val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+    override val events: SharedFlow<TurnEvent> = MutableSharedFlow<TurnEvent>().asSharedFlow()
+    override val activeTurn: StateFlow<TurnSnapshot?> = MutableStateFlow<TurnSnapshot?>(null).asStateFlow()
+
+    val cancelledSessions = mutableListOf<String>()
+
+    override suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected> {
+        val connected = ConnectionState.Connected(
+            mode = TransportMode.WEBSOCKET_RPC,
+            runtime = RuntimeInfo(),
+            approvalsSupported = true,
+        )
+        _connectionState.value = connected
+        return Result.success(connected)
+    }
+
+    override suspend fun disconnect() {
+        _connectionState.value = ConnectionState.Disconnected
+    }
+
+    override suspend fun healthCheck(config: GatewayConfig): HealthResult =
+        HealthResult(true, TransportMode.WEBSOCKET_RPC, 10, null, "ok")
+
+    override suspend fun describeRuntime(): RuntimeInfo = RuntimeInfo()
+    override suspend fun listSessions(limit: Int): List<SessionSummary> = emptyList()
+    override suspend fun getTranscript(sessionId: String): SessionTranscript = SessionTranscript.Unavailable
+    override suspend fun createSession(title: String?): String = "s1"
+    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String = "t1"
+    override suspend fun resumeSession(sessionId: String) = Unit
+    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) = Unit
+    override suspend fun cancelTurn(sessionId: String) {
+        cancelledSessions += sessionId
+    }
+}

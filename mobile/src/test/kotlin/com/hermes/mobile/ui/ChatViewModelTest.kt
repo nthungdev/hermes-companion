@@ -1,6 +1,7 @@
 package com.hermes.mobile.ui
 
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.data.MobileGateway
 import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
 import com.hermes.mobile.notifications.ChatTurnNotifications
@@ -32,6 +33,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -378,6 +380,183 @@ class ChatViewModelTest {
         assertNull(vm.state.value.liveTurn)
         assertEquals(listOf("First prompt", "Second prompt", "New answer"), vm.state.value.messages.map { it.text })
         vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun reconnectingKeepsActiveTurnAndNotificationAliveWhileFailedEndsThem() = runTest {
+        val gateway = FakeMobileGateway()
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
+        advanceUntilIdle()
+        vm.sendPrompt("Check status")
+        advanceUntilIdle()
+
+        gateway._connectionState.value = ConnectionState.Reconnecting(attempt = 1, lastError = "socket drop")
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.connectionState is ConnectionState.Reconnecting)
+        assertTrue(vm.state.value.isTurnActive)
+        assertNotNull(vm.state.value.liveTurn)
+        assertTrue(notifications.results.isEmpty())
+
+        gateway._connectionState.value = ConnectionState.Failed("reconnect exhausted")
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.liveTurn)
+        assertEquals("Gateway connection lost", vm.state.value.errorMessage)
+        assertEquals("Check status", vm.state.value.lastFailedPrompt)
+        assertEquals(listOf(TurnResult.Failed), notifications.results)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun socketReconnectMidTurnRestoresPendingApprovalBoundToNewInstanceAndSuppressesResolvedDuplicates() = runTest {
+        val fake = FakeMobileGateway()
+        val gateway = RecordingApprovalGateway(fake)
+        val notifications = RecordingTurnNotifications()
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore(), notifications)
+        advanceUntilIdle()
+        vm.sendPrompt("Run tool")
+        advanceUntilIdle()
+
+        val req1 = ApprovalRequest(
+            requestId = "req-1",
+            sessionId = "session-1",
+            turnId = "turn-1",
+            toolName = "terminal",
+            summary = "docker ps",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", req1))
+        advanceUntilIdle()
+        assertSame(req1, vm.state.value.liveTurn?.pendingApproval)
+
+        // Socket drop clears approval without decision (decision == null).
+        fake._events.emit(TurnEvent.ApprovalResolved("session-1", "turn-1", "req-1", decision = null))
+        advanceUntilIdle()
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+        assertEquals(TurnPhase.THINKING, vm.state.value.liveTurn?.phase)
+
+        // Reconnect replays same requestId as a new instance; must rebind and allow response.
+        val req2 = req1.copy(summary = "docker ps")
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", req2))
+        advanceUntilIdle()
+        assertSame(req2, vm.state.value.liveTurn?.pendingApproval)
+
+        vm.respondToApproval(ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+        assertEquals(1, gateway.respondedRequests.size)
+        assertSame(req2, gateway.respondedRequests.single())
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+
+        // Replay after respondToApproval success is suppressed.
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", req2.copy()))
+        advanceUntilIdle()
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+
+        // Replay after ApprovalResolved with non-null decision is also suppressed.
+        val req3 = req1.copy(requestId = "req-3")
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", req3))
+        advanceUntilIdle()
+        fake._events.emit(TurnEvent.ApprovalResolved("session-1", "turn-1", "req-3", ApprovalDecision.ALLOW_ONCE))
+        advanceUntilIdle()
+        val approvalsBeforeReplay = notifications.approvals.size
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", req3.copy()))
+        advanceUntilIdle()
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+        assertEquals(approvalsBeforeReplay, notifications.approvals.size)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun respondToApprovalFromNotificationValidatesStateAndReturnsInFlightJob() = runTest {
+        val fake = FakeMobileGateway()
+        val approvalGate = CompletableDeferred<Unit>()
+        val gateway = RecordingApprovalGateway(fake, beforeApprovalReturns = { approvalGate.await() })
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        assertNull(vm.respondToApprovalFromNotification("req-1", ApprovalDecision.ALLOW_ONCE))
+
+        vm.sendPrompt("Run tool")
+        advanceUntilIdle()
+
+        val readOnly = ApprovalRequest(
+            requestId = "req-ro",
+            sessionId = "session-1",
+            turnId = "turn-1",
+            toolName = "terminal",
+            summary = "ls",
+            argumentsJson = "{}",
+            actionable = false,
+        )
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", readOnly))
+        advanceUntilIdle()
+        assertNull(vm.respondToApprovalFromNotification("req-ro", ApprovalDecision.ALLOW_ONCE))
+
+        val actionable = readOnly.copy(requestId = "req-1", actionable = true)
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", actionable))
+        advanceUntilIdle()
+
+        assertNull(vm.respondToApprovalFromNotification("wrong-id", ApprovalDecision.ALLOW_ONCE))
+
+        val job = vm.respondToApprovalFromNotification("req-1", ApprovalDecision.ALLOW_ONCE)
+        assertNotNull(job)
+        assertTrue(job!!.isActive)
+        assertTrue(vm.state.value.respondingApproval)
+        assertNull(vm.respondToApprovalFromNotification("req-1", ApprovalDecision.DECLINE))
+
+        approvalGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(job.isCompleted)
+        assertFalse(vm.state.value.respondingApproval)
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+        assertEquals(listOf("req-1" to ApprovalDecision.ALLOW_ONCE), fake.approvalDecisions)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun duplicateApprovalEventWithSameRequestIdKeepsOriginalBoundInstance() = runTest {
+        val fake = FakeMobileGateway()
+        val vm = ChatViewModel(fake, FakeMobileConfigStore())
+        advanceUntilIdle()
+
+        vm.sendPrompt("Run tool")
+        advanceUntilIdle()
+
+        val original = ApprovalRequest(
+            requestId = "req-bind",
+            sessionId = "session-1",
+            turnId = "turn-1",
+            toolName = "terminal",
+            summary = "original",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", original))
+        advanceUntilIdle()
+
+        val duplicate = original.copy(summary = "overwritten")
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", duplicate))
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.liveTurn?.pendingApproval === original)
+        vm.viewModelScope.cancel()
+    }
+}
+
+private class RecordingApprovalGateway(
+    private val delegate: FakeMobileGateway,
+    private val beforeApprovalReturns: suspend () -> Unit = {},
+) : MobileGateway by delegate {
+    val respondedRequests = mutableListOf<ApprovalRequest>()
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        beforeApprovalReturns()
+        respondedRequests += request
+        delegate.respondToApproval(request.requestId, decision)
     }
 }
 
