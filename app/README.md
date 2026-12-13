@@ -39,7 +39,7 @@ Android cannot restrict an exported activity to the adb shell, so any installed 
 
 ## Cleartext http
 
-The manifest sets `usesCleartextTraffic="true"` so LAN and Tailscale gateways work over http. `UrlPolicy` is the gate: it allows http only for the private hosts listed above.
+`src/main/res/xml/network_security_config.xml` disables cleartext traffic in release builds so production traffic requires HTTPS. `src/debug/res/xml/network_security_config.xml` enables cleartext traffic in debug builds so LAN and Tailscale gateways work over http during development. `UrlPolicy` still restricts `http://` URLs to the private hosts listed above.
 
 ## Demo mode
 

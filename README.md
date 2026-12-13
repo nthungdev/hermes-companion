@@ -34,12 +34,42 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 ## Build and test
 
 ```sh
-./gradlew testDebugUnitTest   # protocol tests plus Robolectric app tests, including 408 px and 456 px round-screen layout checks
-./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease     # minified with R8, signed with the debug key so you can sideload it
+./gradlew testDebugUnitTest   # :core:protocol tests plus Robolectric unit and Compose UI tests for :app and :mobile
+./gradlew assembleDebug       # debug APKs for :app and :mobile
+./gradlew assembleRelease     # R8-minified release APKs (falls back to debug signing if release props are unset)
+./gradlew lintDebug           # Android lint checks
 ```
 
-CI runs the same tasks on each pull request (`.github/workflows/android.yml`) and uploads both APKs as build artifacts.
+CI runs `testDebugUnitTest` and `assembleDebug assembleRelease` on each pull request (`.github/workflows/android.yml`) and uploads the watch APKs as build artifacts. The phone Compose UI tests in `:mobile` run headless under Robolectric inside `:mobile:testDebugUnitTest`.
+
+## Release builds and signing
+
+`:app` and `:mobile` share the same `applicationId` (`app.hungnguyen.hermes`), version properties (`VERSION_CODE` and `VERSION_NAME` in `gradle.properties`), and release signing key so the Wear OS Data Layer can deliver messages between the phone and watch.
+
+To build release APKs signed with a release keystore:
+
+1. Generate a keystore outside the repository (never commit keystores or passwords):
+
+```sh
+keytool -genkeypair -v -keystore ~/hermes-release.jks -storetype PKCS12 \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias hermes-release
+```
+
+2. Provide the signing properties via environment variables or `~/.gradle/gradle.properties`:
+
+```sh
+export HERMES_RELEASE_STORE_FILE="$HOME/hermes-release.jks"
+export HERMES_RELEASE_STORE_PASSWORD="..."
+export HERMES_RELEASE_KEY_ALIAS="hermes-release"
+export HERMES_RELEASE_KEY_PASSWORD="..."
+./gradlew :app:assembleRelease :mobile:assembleRelease
+```
+
+If all four signing properties are absent, Gradle logs a warning and falls back to the debug signing key so local and CI builds continue to work. Partial signing configuration fails the build.
+
+### Cleartext HTTP policy
+
+Release builds enforce HTTPS-only traffic via `src/main/res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`). Use HTTPS (for example Tailscale Serve or a TLS reverse proxy) for release installs. Debug builds include `src/debug/res/xml/network_security_config.xml` with `cleartextTrafficPermitted="true"` so local, LAN, and Tailscale `http://` gateways work during development.
 
 ## Install on a Pixel Watch 5
 
@@ -82,6 +112,7 @@ Plain `http` works only for private hosts: `localhost`, `10/8`, `172.16/12`, `19
 
 | Path | Contents |
 | :--- | :--- |
-| `app/` | Compose screens, view models, voice and TTS, DataStore and Tink storage, `ConfigureActivity`, Tile, complication. See `app/README.md` for the configure and launch rules. |
+| `app/` | Wear OS app: Compose screens, view models, voice and TTS, DataStore and Tink storage, `ConfigureActivity`, Tile, complication. See `app/README.md` for the configure and launch rules. |
+| `mobile/` | Phone companion app: Compose chat, sessions, QR setup, multi-profile DataStore and Tink storage, Wear OS Data Layer sync |
 | `core/protocol/` | `HermesGatewayClient`, WebSocket JSON-RPC and HTTP/SSE transports, `TurnAssembler`, DTOs, tests against MockWebServer |
 | `scripts/install-watch.sh` | Wireless ADB pairing, install and config push |
