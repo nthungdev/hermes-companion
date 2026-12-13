@@ -76,7 +76,12 @@ fun ChatScreen(
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.messages.size, state.liveTurn?.streamingText, state.liveTurn?.pendingApproval) {
-        val total = state.messages.size + if (state.liveTurn != null) 1 else 0
+        val liveItems = when {
+            state.liveTurn?.pendingApproval != null -> 2
+            state.liveTurn != null -> 1
+            else -> 0
+        }
+        val total = state.messages.size + liveItems
         if (total > 0) {
             listState.animateScrollToItem(total - 1)
         }
@@ -181,13 +186,18 @@ fun ChatScreen(
                 }
                 state.liveTurn?.let { live ->
                     item(key = "live-turn") {
-                        LiveTurnCard(
-                            live = live,
-                            respondingApproval = state.respondingApproval,
-                            approvalDetailsExpanded = state.approvalDetailsExpanded,
-                            onRespondApproval = onRespondApproval,
-                            onToggleApprovalDetails = onToggleApprovalDetails,
-                        )
+                        LiveTurnCard(live)
+                    }
+                    live.pendingApproval?.let { approval ->
+                        item(key = "pending-approval") {
+                            ApprovalCard(
+                                approval = approval,
+                                responding = state.respondingApproval,
+                                detailsExpanded = state.approvalDetailsExpanded,
+                                onRespond = onRespondApproval,
+                                onToggleDetails = onToggleApprovalDetails,
+                            )
+                        }
                     }
                 }
             }
@@ -291,63 +301,45 @@ private fun MessageBubble(message: ChatMessage) {
 }
 
 @Composable
-private fun LiveTurnCard(
-    live: LiveTurnUi,
-    respondingApproval: Boolean,
-    approvalDetailsExpanded: Boolean,
-    onRespondApproval: (ApprovalDecision) -> Unit,
-    onToggleApprovalDetails: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    val phaseLabel = when (live.phase) {
-                        TurnPhase.THINKING -> "Thinking"
-                        TurnPhase.RUNNING_TOOL -> "Running tool"
-                        TurnPhase.AWAITING_APPROVAL -> "Awaiting approval"
-                        TurnPhase.RESPONDING -> "Responding"
-                        TurnPhase.COMPLETED -> "Completed"
-                        TurnPhase.FAILED -> "Failed"
-                        TurnPhase.CANCELLED -> "Cancelled"
-                    }
-                    Text(phaseLabel, style = MaterialTheme.typography.labelLarge)
+private fun LiveTurnCard(live: LiveTurnUi) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                val phaseLabel = when (live.phase) {
+                    TurnPhase.THINKING -> "Thinking"
+                    TurnPhase.RUNNING_TOOL -> "Running tool"
+                    TurnPhase.AWAITING_APPROVAL -> "Awaiting approval"
+                    TurnPhase.RESPONDING -> "Responding"
+                    TurnPhase.COMPLETED -> "Completed"
+                    TurnPhase.FAILED -> "Failed"
+                    TurnPhase.CANCELLED -> "Cancelled"
                 }
-                live.statusLine?.let { status ->
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (live.tools.isNotEmpty()) {
-                    ToolStatusList(live.tools)
-                }
-                if (live.streamingText.isNotEmpty()) {
-                    Text(
-                        text = live.streamingText,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                Text(phaseLabel, style = MaterialTheme.typography.labelLarge)
             }
-        }
-
-        live.pendingApproval?.let { approval ->
-            ApprovalCard(
-                approval = approval,
-                responding = respondingApproval,
-                detailsExpanded = approvalDetailsExpanded,
-                onRespond = onRespondApproval,
-                onToggleDetails = onToggleApprovalDetails,
-            )
+            live.statusLine?.let { status ->
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (live.tools.isNotEmpty()) {
+                ToolStatusList(live.tools)
+            }
+            if (live.streamingText.isNotEmpty()) {
+                Text(
+                    text = live.streamingText,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 }

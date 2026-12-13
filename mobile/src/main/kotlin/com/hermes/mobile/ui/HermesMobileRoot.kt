@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -33,12 +34,15 @@ enum class MobileTab(val label: String) {
 }
 
 @Composable
-fun HermesMobileRoot(
+internal fun HermesMobileRoot(
     companionViewModel: CompanionViewModel,
     chatViewModel: ChatViewModel,
     sessionsViewModel: SessionsViewModel,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
+    notificationChat: NotificationChat?,
+    onNotificationChatHandled: () -> Unit,
+    onFirstSend: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
@@ -53,6 +57,24 @@ fun HermesMobileRoot(
             showQrScanner = false
             selectedTab = MobileTab.WATCH
             onIncomingConfigureHandled()
+        }
+    }
+
+    LaunchedEffect(notificationChat, chatState.isTurnActive) {
+        val target = notificationChat ?: return@LaunchedEffect
+        if (chatViewModel.openNotification(target.destination)) {
+            showQrScanner = false
+            selectedTab = MobileTab.CHAT
+            onNotificationChatHandled()
+        } else if (!chatState.isTurnActive) {
+            onNotificationChatHandled()
+        }
+    }
+
+    fun send(prompt: String? = null) {
+        if (chatViewModel.canSendPrompt(prompt)) {
+            chatViewModel.sendPrompt(prompt)
+            onFirstSend()
         }
     }
 
@@ -119,10 +141,10 @@ fun HermesMobileRoot(
                 MobileTab.CHAT -> ChatScreen(
                     state = chatState,
                     onDraftChange = chatViewModel::onDraftChange,
-                    onSendPrompt = { chatViewModel.sendPrompt() },
-                    onSelectQuickPrompt = { prompt -> chatViewModel.sendPrompt(prompt) },
+                    onSendPrompt = { send() },
+                    onSelectQuickPrompt = { send(it) },
                     onCancelTurn = chatViewModel::cancelTurn,
-                    onRetryLast = chatViewModel::retryLast,
+                    onRetryLast = { send(chatState.lastFailedPrompt) },
                     onRespondApproval = chatViewModel::respondToApproval,
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
@@ -134,6 +156,7 @@ fun HermesMobileRoot(
                     onSelectSession = sessionsViewModel::openTranscript,
                     onCloseTranscript = sessionsViewModel::closeTranscript,
                     onReloadTranscript = sessionsViewModel::reloadSelectedTranscript,
+                    canContinueInChat = !chatState.isTurnActive,
                     onContinueInChat = { session ->
                         sessionsViewModel.closeTranscript()
                         chatViewModel.openSession(session)

@@ -1,10 +1,12 @@
 package com.hermes.mobile.data
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
@@ -39,7 +41,12 @@ interface MobileGateway {
     suspend fun createSession(title: String? = null): String
     suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
+    suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        respondToApproval(request.requestId, decision)
     suspend fun cancelTurn(sessionId: String)
+    fun turnCanceller(): suspend (String) -> Unit = ::cancelTurn
+    fun isConnected(): Boolean = connectionState.value is ConnectionState.Connected
+    fun notificationRedactor(): (String) -> String = { Redaction.redact(it) }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,6 +62,7 @@ class MobileGatewayManager(
     private val activeClient = MutableStateFlow(realClient)
     private val connectMutex = Mutex()
     private var connectedSignature: String? = null
+    private var connectedToken: String? = null
 
     override val connectionState: StateFlow<ConnectionState> =
         activeClient.flatMapLatest { it.connectionState }
@@ -77,6 +85,7 @@ class MobileGatewayManager(
                 if (activeClient.value !== targetClient) {
                     activeClient.value.disconnect()
                     connectedSignature = null
+                    connectedToken = null
                     activeClient.value = targetClient
                 } else if (changedMode) {
                     connectedSignature = null
@@ -91,6 +100,7 @@ class MobileGatewayManager(
         if (activeClient.value !== client) {
             activeClient.value.disconnect()
             connectedSignature = null
+            connectedToken = null
             activeClient.value = client
         }
 
@@ -119,11 +129,13 @@ class MobileGatewayManager(
         )
         return@withLock client.connect(config).onSuccess {
             connectedSignature = signature
+            connectedToken = token
         }
     }
 
     override suspend fun reconnectActiveProfile(): Result<ConnectionState.Connected> = connectMutex.withLock {
         connectedSignature = null
+        connectedToken = null
         activeClient.value.disconnect()
         val settings = configStore.settings.first()
         val client = if (settings.demoMode) demoClient else realClient
@@ -147,6 +159,7 @@ class MobileGatewayManager(
             ),
         ).onSuccess {
             connectedSignature = signature
+            connectedToken = token
         }
     }
 
@@ -181,6 +194,27 @@ class MobileGatewayManager(
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
         activeClient.value.respondToApproval(requestId, decision)
+    }
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        activeClient.value.respondToApproval(request, decision)
+    }
+
+    override fun turnCanceller(): suspend (String) -> Unit {
+        val client = activeClient.value
+        val connection = client.connectionState.value
+        return { sessionId ->
+            if (client === activeClient.value && client.connectionState.value === connection) {
+                client.cancelTurn(sessionId)
+            }
+        }
+    }
+
+    override fun isConnected(): Boolean = activeClient.value.connectionState.value is ConnectionState.Connected
+
+    override fun notificationRedactor(): (String) -> String {
+        val token = connectedToken?.takeIf { it.isNotEmpty() }
+        return { text -> Redaction.redact(token?.let { text.replace(it, Redaction.MASK) } ?: text) }
     }
 
     override suspend fun cancelTurn(sessionId: String) {

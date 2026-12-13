@@ -173,6 +173,11 @@ class DemoHermesGatewayClient(
         pendingApprovals.remove(requestId)?.complete(decision)
     }
 
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        check(_activeTurn.value?.pendingApproval === request) { "Approval is no longer pending" }
+        respondToApproval(request.requestId, decision)
+    }
+
     override suspend fun cancelTurn(sessionId: String) {
         turnJob?.cancel()
         pendingApprovals.clear()
@@ -193,6 +198,11 @@ class DemoHermesGatewayClient(
         delay(stepDelayMs)
         emit(TurnEvent.ToolFinished(sessionId, turnId, "call-1", "web_search", true, "3 healthy nodes"))
         delay(stepDelayMs)
+
+        if (prompt.equals("Demo failure", ignoreCase = true)) {
+            emit(TurnEvent.TurnFailed(sessionId, turnId, "Demo gateway could not finish the check"))
+            return
+        }
 
         val request = ApprovalRequest(
             requestId = "approval-$turnId",
