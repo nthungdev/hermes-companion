@@ -80,6 +80,25 @@ class TurnForegroundServiceTest {
     }
 
     @Test
+    fun startCommandStopsServiceWithoutCrashingWhenNotificationBuildThrows() {
+        app.container.turnNotifications.started()
+        val key = app.container.turnNotifications.activeKey.value!!
+        val intent = Intent(app, TurnForegroundService::class.java)
+            .setData(Uri.parse("hermes-notification://chat/$key"))
+
+        val controller = Robolectric.buildService(ThrowingNotificationService::class.java, intent)
+            .create()
+            .startCommand(0, 1)
+        val shadowService = shadowOf(controller.get())
+
+        assertTrue(shadowService.isStoppedBySelf)
+        assertEquals(1, shadowService.stopSelfResultId)
+        assertFalse(shadowService.isLastForegroundNotificationAttached)
+        assertNotNull(app.container.turnNotifications.activeKey.value)
+        controller.destroy()
+    }
+
+    @Test
     fun onTimeoutStopsForegroundStopsSelfAndFailsMatchingActiveTurn() {
         runBlocking { app.container.configStore.setDemoMode(true) }
         shadowOf(Looper.getMainLooper()).idle()
@@ -256,4 +275,9 @@ class TurnForegroundServiceTest {
         app.sendBroadcast(intent)
         shadowOf(Looper.getMainLooper()).idle()
     }
+}
+
+class ThrowingNotificationService : TurnForegroundService() {
+    override fun foregroundNotification(notifications: TurnNotifications, key: String): Notification =
+        throw IllegalArgumentException("notification build failed")
 }
