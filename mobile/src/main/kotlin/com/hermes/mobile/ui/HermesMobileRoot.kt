@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
@@ -42,6 +43,8 @@ internal fun HermesMobileRoot(
     sessionsViewModel: SessionsViewModel,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
+    incomingSharedDraft: SharedDraft? = null,
+    onIncomingSharedDraftHandled: () -> Unit = {},
     notificationChat: NotificationChat?,
     onNotificationChatHandled: () -> Unit,
     onFirstSend: () -> Unit,
@@ -61,6 +64,15 @@ internal fun HermesMobileRoot(
             selectedTab = MobileTab.WATCH
             onIncomingConfigureHandled()
         }
+    }
+
+    LaunchedEffect(incomingSharedDraft) {
+        val draft = incomingSharedDraft ?: return@LaunchedEffect
+        chatViewModel.applySharedDraft(draft)
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        onIncomingSharedDraftHandled()
     }
 
     LaunchedEffect(notificationChat, chatState.isTurnActive, chatState.loadingSession) {
@@ -153,6 +165,16 @@ internal fun HermesMobileRoot(
                     onNewChat = chatViewModel::newChat,
                     onRetrySync = chatViewModel::retrySync,
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
+                    onToggleReadAloud = chatViewModel::toggleReadAloud,
+                    onStopSpeaking = chatViewModel::stopSpeaking,
+                    onSetAutoReadReplies = chatViewModel::setAutoReadReplies,
+                    onStartVoiceInput = chatViewModel::startVoiceInput,
+                    onStopVoiceInput = { chatViewModel.stopVoiceInput(cancel = false) },
+                    onVoicePermissionDenied = chatViewModel::onVoicePermissionDenied,
+                    onSystemVoiceResult = chatViewModel::onSystemVoiceResult,
+                    onDismissVoiceError = chatViewModel::dismissVoiceError,
+                    onDismissSharedDraftNotice = chatViewModel::dismissSharedDraftNotice,
+                    onChatActiveChange = chatViewModel::setChatActive,
                 )
                 MobileTab.SESSIONS -> SessionsScreen(
                     state = sessionsState,
@@ -180,6 +202,7 @@ internal fun HermesMobileRoot(
                     onSaveProfile = companionViewModel::saveProfileOnly,
                     onDeleteProfile = companionViewModel::deleteProfile,
                     onDemoModeChange = companionViewModel::setDemoMode,
+                    onAutoReadRepliesChange = companionViewModel::setAutoReadReplies,
                     onLoadModels = companionViewModel::loadRuntimeModels,
                     onNewQuickPromptChange = companionViewModel::onNewQuickPromptChange,
                     onAddQuickPrompt = companionViewModel::addQuickPrompt,

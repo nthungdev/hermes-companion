@@ -21,6 +21,10 @@ import com.hermes.mobile.notifications.TurnNotifications
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
+import com.hermes.mobile.voice.AndroidMobileSpeechInput
+import com.hermes.mobile.voice.AndroidMobileSpeechOutput
+import com.hermes.mobile.voice.MobileSpeechInput
+import com.hermes.mobile.voice.MobileSpeechOutput
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.DefaultHermesGatewayClient
 import com.hermes.watch.protocol.TransportMode
@@ -100,8 +104,21 @@ class MobileContainer(private val context: Context) {
 
     internal val turnNotifications by lazy { TurnNotifications(context) }
 
+    internal val speechInput: MobileSpeechInput by lazy { AndroidMobileSpeechInput(context) }
+
+    internal val speechOutput: MobileSpeechOutput by lazy { AndroidMobileSpeechOutput(context) }
+
     // The foreground service and every activity instance operate on the same phone chat.
-    internal val chatViewModel by lazy { ChatViewModel(gateway, configStore, history, turnNotifications) }
+    internal val chatViewModel by lazy {
+        ChatViewModel(
+            gateway = gateway,
+            configStore = configStore,
+            history = history,
+            notifications = turnNotifications,
+            speechInput = speechInput,
+            speechOutput = speechOutput,
+        )
+    }
 
     val watchSync: WatchSyncGateway by lazy {
         PlayServicesWatchSyncGateway(context)

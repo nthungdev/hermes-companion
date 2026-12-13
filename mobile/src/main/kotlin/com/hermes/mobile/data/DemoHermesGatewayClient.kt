@@ -87,9 +87,28 @@ class DemoHermesGatewayClient(
         mapOf(
             "demo-homelab" to listOf(
                 TranscriptMessage(USER, "Are the homelab containers running?"),
-                TranscriptMessage(HERMES, "All six containers are running. Jellyfin restarted 2h ago after an automatic image update."),
+                TranscriptMessage(
+                    HERMES,
+                    """
+                    ## Homelab status
+
+                    All **six containers** are healthy (`nas.local`). Jellyfin restarted `2h ago` after an automatic image update.
+
+                    | Service | Status | Uptime |
+                    | :--- | :--- | :--- |
+                    | jellyfin | healthy | 2h |
+                    | immich | healthy | 14d |
+                    | caddy | healthy | 14d |
+
+                    ```sh
+                    docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+                    ```
+
+                    See the [status runbook](https://hermes.example.com/runbook) for alert thresholds.
+                    """.trimIndent(),
+                ),
                 TranscriptMessage(USER, "How much disk space is used on the NAS?"),
-                TranscriptMessage(HERMES, "The ZFS pool is at 61% capacity (7.3 TB of 12 TB used) with no SMART warnings."),
+                TranscriptMessage(HERMES, "The ZFS pool is at **61% capacity** (`7.3 TB` of `12 TB` used) with no SMART warnings."),
             ),
             "demo-inbox" to listOf(
                 TranscriptMessage(USER, "Summarize my unread inbox."),
@@ -240,7 +259,19 @@ class DemoHermesGatewayClient(
             delay(stepDelayMs)
             emit(TurnEvent.ToolFinished(sessionId, turnId, "call-2", "terminal", true, "6 containers"))
             delay(stepDelayMs / 2)
-            "All six homelab containers are healthy$modelNote. NAS pool usage is 61% and no alerts are pending."
+            """
+            ### Cluster health summary$modelNote
+
+            All **six containers** are healthy and NAS pool usage is **61%** with no pending alerts.
+
+            - **Compute:** 3 healthy nodes (`nas.local`)
+            - **Storage:** `7.3 TB / 12 TB` used
+            - **Reference:** [homelab dashboard](https://hermes.example.com/homelab)
+
+            ```sh
+            docker ps --filter status=running --format "{{.Names}}: {{.Status}}"
+            ```
+            """.trimIndent()
         }
 
         for (piece in answer.chunkedByWords(3)) {

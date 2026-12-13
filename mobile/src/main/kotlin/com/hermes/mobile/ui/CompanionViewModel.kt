@@ -40,6 +40,7 @@ data class CompanionUiState(
     val model: String = "",
     val ticketEndpoint: String = "",
     val demoMode: Boolean = false,
+    val autoReadReplies: Boolean = false,
     val availableModels: List<String> = emptyList(),
     val loadingModels: Boolean = false,
     val modelError: String? = null,
@@ -84,6 +85,7 @@ class CompanionViewModel(
                             ticketEndpoint = active.ticketEndpoint.orEmpty(),
                             hasSavedToken = hasToken,
                             demoMode = settings.demoMode,
+                            autoReadReplies = settings.autoReadReplies,
                             quickPrompts = settings.quickPrompts,
                         )
                     } else {
@@ -91,6 +93,7 @@ class CompanionViewModel(
                             profiles = settings.profiles,
                             activeProfileId = settings.activeProfileId,
                             demoMode = settings.demoMode,
+                            autoReadReplies = settings.autoReadReplies,
                             quickPrompts = settings.quickPrompts,
                         )
                     }
@@ -158,6 +161,12 @@ class CompanionViewModel(
             if (enabled) {
                 loadRuntimeModels()
             }
+        }
+    }
+
+    fun setAutoReadReplies(enabled: Boolean) {
+        viewModelScope.launch {
+            configStore.setAutoReadReplies(enabled)
         }
     }
 

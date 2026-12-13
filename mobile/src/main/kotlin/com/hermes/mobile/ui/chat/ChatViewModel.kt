@@ -2,6 +2,8 @@ package com.hermes.mobile.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.config.ShareIntentParser
+import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.data.GatewayProfileScope
 import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.gatewayScope
@@ -17,6 +19,11 @@ import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
 import com.hermes.mobile.notifications.ChatTurnNotifications
 import com.hermes.mobile.notifications.TurnResult
+import com.hermes.mobile.voice.MobileSpeechErrorKind
+import com.hermes.mobile.voice.MobileSpeechEvent
+import com.hermes.mobile.voice.MobileSpeechInput
+import com.hermes.mobile.voice.MobileSpeechOutput
+import com.hermes.mobile.voice.ReadAloudState
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
@@ -78,6 +85,13 @@ data class ChatUiState(
     val lastFailedPrompt: String? = null,
     val showingCached: Boolean = false,
     val offline: Boolean = false,
+    val isListening: Boolean = false,
+    val partialTranscript: String? = null,
+    val voiceError: String? = null,
+    val voiceFallbackAvailable: Boolean = false,
+    val speakingMessageId: String? = null,
+    val autoReadReplies: Boolean = false,
+    val sharedDraftNotice: String? = null,
 ) {
     val isTurnActive: Boolean
         get() = submitting || (liveTurn != null && liveTurn.phase in ACTIVE_PHASES)
@@ -100,6 +114,8 @@ class ChatViewModel internal constructor(
     private val configStore: MobileConfigRepository,
     private val history: ChatHistoryRepository? = null,
     private val notifications: ChatTurnNotifications? = null,
+    private val speechInput: MobileSpeechInput? = null,
+    private val speechOutput: MobileSpeechOutput? = null,
 ) : ViewModel() {
     internal constructor(
         gateway: MobileGateway,
@@ -148,6 +164,9 @@ class ChatViewModel internal constructor(
     private var cancelSubmittedTurn: (suspend (String) -> Unit)? = null
     private var notificationRedactor: (String) -> String = { it }
     private val resolvedApprovalIds = mutableSetOf<String>()
+    private var listeningJob: Job? = null
+    private var chatScreenActive = false
+    private var pendingSharedDraft: String? = null
 
     init {
         viewModelScope.launch {
@@ -212,7 +231,21 @@ class ChatViewModel internal constructor(
                 } else if (history == null && turnGateway?.let { it != ChatGateway(settings) } == true) {
                     failActiveTurn("Gateway profile changed")
                 }
-                _state.update { it.copy(quickPrompts = settings.quickPrompts, isDemoMode = settings.demoMode) }
+                _state.update {
+                    it.copy(
+                        quickPrompts = settings.quickPrompts,
+                        isDemoMode = settings.demoMode,
+                        autoReadReplies = settings.autoReadReplies,
+                    )
+                }
+            }
+        }
+        speechOutput?.let { output ->
+            viewModelScope.launch {
+                output.state.collect { speechState ->
+                    val activeId = (speechState as? ReadAloudState.Speaking)?.messageId
+                    _state.update { it.copy(speakingMessageId = activeId) }
+                }
             }
         }
     }
@@ -229,6 +262,9 @@ class ChatViewModel internal constructor(
         _state.value = ChatUiState(
             quickPrompts = _state.value.quickPrompts,
             isDemoMode = scope.demo,
+            autoReadReplies = _state.value.autoReadReplies,
+            draftPrompt = pendingSharedDraft ?: "",
+            sharedDraftNotice = _state.value.sharedDraftNotice.takeIf { pendingSharedDraft != null },
             loadingSession = true,
         )
         eventsJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -268,7 +304,175 @@ class ChatViewModel internal constructor(
     }
 
     fun onDraftChange(value: String) {
-        _state.update { it.copy(draftPrompt = value, errorMessage = null) }
+        pendingSharedDraft = null
+        _state.update { it.copy(draftPrompt = value, errorMessage = null, sharedDraftNotice = null) }
+    }
+
+    fun applySharedDraft(draft: SharedDraft) {
+        pendingSharedDraft = draft.text
+        _state.update {
+            it.copy(
+                draftPrompt = draft.text,
+                errorMessage = null,
+                sharedDraftNotice = if (draft.wasTruncated) {
+                    "Shared text was trimmed to ${ShareIntentParser.MAX_SHARED_TEXT_LENGTH} characters."
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
+    fun dismissSharedDraftNotice() {
+        _state.update { it.copy(sharedDraftNotice = null) }
+    }
+
+    fun setChatActive(active: Boolean) {
+        chatScreenActive = active
+        if (!active) {
+            stopVoiceInput(cancel = true)
+            stopSpeaking()
+        }
+    }
+
+    fun setAutoReadReplies(enabled: Boolean) {
+        viewModelScope.launch {
+            configStore.setAutoReadReplies(enabled)
+        }
+    }
+
+    fun toggleReadAloud(message: ChatMessage) {
+        if (_state.value.speakingMessageId == message.id) {
+            stopSpeaking()
+        } else {
+            speechOutput?.speak(message.id, message.text)
+        }
+    }
+
+    fun stopSpeaking() {
+        speechOutput?.stop()
+    }
+
+    fun startVoiceInput() {
+        if (_state.value.isTurnActive || _state.value.loadingSession) return
+        stopSpeaking()
+        val input = speechInput ?: run {
+            _state.update { it.copy(voiceError = "Voice input is unavailable on this device.", voiceFallbackAvailable = false) }
+            return
+        }
+        if (!input.isAvailable()) {
+            val fallback = input.hasSystemFallback()
+            _state.update {
+                it.copy(
+                    isListening = false,
+                    partialTranscript = null,
+                    voiceError = if (fallback) {
+                        "In-app speech recognizer is unavailable. Use system voice input."
+                    } else {
+                        "Voice input is unavailable on this device."
+                    },
+                    voiceFallbackAvailable = fallback,
+                )
+            }
+            return
+        }
+        listeningJob?.cancel()
+        _state.update {
+            it.copy(
+                isListening = true,
+                partialTranscript = null,
+                voiceError = null,
+                voiceFallbackAvailable = false,
+            )
+        }
+        listeningJob = viewModelScope.launch {
+            try {
+                input.listen().collect { event ->
+                    when (event) {
+                        MobileSpeechEvent.Ready -> {
+                            _state.update { it.copy(isListening = true, voiceError = null) }
+                        }
+                        is MobileSpeechEvent.Partial -> {
+                            _state.update { it.copy(partialTranscript = event.text) }
+                        }
+                        is MobileSpeechEvent.Final -> {
+                            pendingSharedDraft = null
+                            _state.update { current ->
+                                current.copy(
+                                    draftPrompt = appendSpokenText(current.draftPrompt, event.text),
+                                    isListening = false,
+                                    partialTranscript = null,
+                                    voiceError = null,
+                                    voiceFallbackAvailable = false,
+                                    errorMessage = null,
+                                )
+                            }
+                        }
+                        is MobileSpeechEvent.Error -> {
+                            val fallback = (event.kind == MobileSpeechErrorKind.UNAVAILABLE ||
+                                event.kind == MobileSpeechErrorKind.PERMISSION) && input.hasSystemFallback()
+                            _state.update {
+                                it.copy(
+                                    isListening = false,
+                                    partialTranscript = null,
+                                    voiceError = event.message,
+                                    voiceFallbackAvailable = fallback,
+                                )
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _state.update { it.copy(isListening = false, partialTranscript = null) }
+            }
+        }
+    }
+
+    fun stopVoiceInput(cancel: Boolean = false) {
+        if (cancel) {
+            listeningJob?.cancel()
+            listeningJob = null
+            _state.update { it.copy(isListening = false, partialTranscript = null) }
+        } else {
+            speechInput?.stopListening()
+        }
+    }
+
+    fun onVoicePermissionDenied() {
+        listeningJob?.cancel()
+        listeningJob = null
+        val fallback = speechInput?.hasSystemFallback() == true
+        _state.update {
+            it.copy(
+                isListening = false,
+                partialTranscript = null,
+                voiceError = if (fallback) {
+                    "Microphone permission denied. Type a message or use system voice input."
+                } else {
+                    "Microphone permission denied. Type your message instead."
+                },
+                voiceFallbackAvailable = fallback,
+            )
+        }
+    }
+
+    fun onSystemVoiceResult(text: String?) {
+        val cleaned = text?.take(ShareIntentParser.MAX_SHARED_TEXT_LENGTH)?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        pendingSharedDraft = null
+        _state.update { current ->
+            current.copy(
+                draftPrompt = appendSpokenText(current.draftPrompt, cleaned),
+                isListening = false,
+                partialTranscript = null,
+                voiceError = null,
+                voiceFallbackAvailable = false,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun dismissVoiceError() {
+        _state.update { it.copy(voiceError = null, voiceFallbackAvailable = false) }
     }
 
     fun canSendPrompt(overrideText: String? = null): Boolean =
@@ -280,6 +484,9 @@ class ChatViewModel internal constructor(
         if (!profileReady || !canSendPrompt(overrideText)) return
         // Do not let a background refresh replace messages once the user starts a turn.
         sessionLoad?.cancel()
+        stopVoiceInput(cancel = true)
+        stopSpeaking()
+        if (overrideText == null) pendingSharedDraft = null
         streamGap = false
         resolvedApprovalIds.clear()
         notifications?.started()
@@ -288,6 +495,7 @@ class ChatViewModel internal constructor(
         _state.update { current ->
             current.copy(
                 draftPrompt = if (overrideText == null) "" else current.draftPrompt,
+                sharedDraftNotice = if (overrideText == null) null else current.sharedDraftNotice,
                 submitting = true,
                 errorMessage = null,
                 lastFailedPrompt = null,
@@ -541,6 +749,7 @@ class ChatViewModel internal constructor(
         expectedGateway: ChatGateway?,
     ) {
         if (!profileReady || expectedProfile != profile) return
+        pendingSharedDraft = null
         discardChatWork()
         val scope = profile
         showCachedChat(CachedChat(session, null))
@@ -586,7 +795,8 @@ class ChatViewModel internal constructor(
                         streamingText = unfinished.partialText, cursor = unfinished.cursor, interrupted = true,
                     )
                 },
-                draftPrompt = "",
+                draftPrompt = pendingSharedDraft ?: "",
+                sharedDraftNotice = it.sharedDraftNotice.takeIf { pendingSharedDraft != null },
                 submitting = false,
                 respondingApproval = false,
                 approvalDetailsExpanded = false,
@@ -729,12 +939,19 @@ class ChatViewModel internal constructor(
 
     fun newChat() {
         if (!profileReady) return
+        pendingSharedDraft = null
         discardChatWork()
         sessionSummary = null
         hasOlderMessages = false
         sessionGateway = null
         _state.update {
-            ChatUiState(quickPrompts = it.quickPrompts, connectionState = it.connectionState, isDemoMode = it.isDemoMode)
+            ChatUiState(
+                quickPrompts = it.quickPrompts,
+                connectionState = it.connectionState,
+                isDemoMode = it.isDemoMode,
+                autoReadReplies = it.autoReadReplies,
+                speakingMessageId = it.speakingMessageId,
+            )
         }
         val profileId = profile?.cacheId ?: return
         clearSelection = viewModelScope.launch {
@@ -812,6 +1029,8 @@ class ChatViewModel internal constructor(
         cancellation?.cancel()
         approvalResponse?.cancel()
         sessionLoad?.cancel()
+        stopVoiceInput(cancel = true)
+        stopSpeaking()
         pendingEvents = null
         streamGap = false
         resolvedApprovalIds.clear()
@@ -890,6 +1109,7 @@ class ChatViewModel internal constructor(
             if (previousApproval?.requestId != event.requestId) return
         }
 
+        var completedReplyMessage: ChatMessage? = null
         _state.update { state ->
             when (event) {
                 is TurnEvent.TurnStarted -> state.copy(
@@ -943,16 +1163,18 @@ class ChatViewModel internal constructor(
                 )
                 is TurnEvent.TurnCompleted -> {
                     val finalText = (event.finalText?.takeIf { it.isNotBlank() } ?: live.streamingText).trim()
-                    val nextMessages = if (finalText.isNotEmpty()) {
-                        state.messages + ChatMessage(
+                    val replyMessage = if (finalText.isNotEmpty()) {
+                        ChatMessage(
                             id = "msg-${++messageCounter}",
                             author = ChatAuthor.HERMES,
                             text = finalText,
                             tools = live.tools,
                         )
                     } else {
-                        state.messages
+                        null
                     }
+                    completedReplyMessage = replyMessage
+                    val nextMessages = if (replyMessage != null) state.messages + replyMessage else state.messages
                     state.copy(
                         submitting = false,
                         messages = nextMessages,
@@ -1009,9 +1231,22 @@ class ChatViewModel internal constructor(
             is TurnEvent.TurnCompleted -> {
                 val reply = event.finalText?.takeIf { it.isNotBlank() } ?: live.streamingText
                 finishTurn(TurnResult.Reply(notificationRedactor(reply)))
+                completedReplyMessage?.let { msg ->
+                    if (chatScreenActive && _state.value.autoReadReplies) {
+                        speechOutput?.speak(msg.id, msg.text)
+                    }
+                }
             }
             is TurnEvent.TurnFailed -> finishTurn(if (event.cancelled) TurnResult.Cancelled else TurnResult.Failed)
             else -> Unit
         }
+    }
+
+    private fun appendSpokenText(existing: String, spoken: String): String {
+        val cleaned = spoken.trim()
+        if (cleaned.isEmpty()) return existing
+        if (existing.isBlank()) return cleaned
+        val separator = if (existing.last().isWhitespace()) "" else " "
+        return existing + separator + cleaned
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hermes.mobile.config.QrConfigureParser
+import com.hermes.mobile.config.ShareIntentParser
+import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.HermesMobileRoot
@@ -26,6 +28,7 @@ import com.hermes.mobile.ui.sessions.SessionsViewModel
 class MainActivity : ComponentActivity() {
     private val container get() = (application as HermesMobileApp).container
     private var incomingConfigureUri by mutableStateOf<String?>(null)
+    private var incomingSharedDraft by mutableStateOf<SharedDraft?>(null)
     private var notificationChat by mutableStateOf<NotificationChat?>(null)
     // The fragment version check applies to FragmentActivity. This activity uses ComponentActivity.
     @SuppressLint("InvalidFragmentVersionForActivityResult")
@@ -41,6 +44,7 @@ class MainActivity : ComponentActivity() {
         )
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             incomingConfigureUri = extractConfigureUri(intent)
+            incomingSharedDraft = ShareIntentParser.parse(intent)
             notificationChat = container.turnNotifications.chatForIntent(intent)
         }
         setContent {
@@ -66,6 +70,8 @@ class MainActivity : ComponentActivity() {
                     sessionsViewModel = sessionsVm,
                     incomingConfigureUri = incomingConfigureUri,
                     onIncomingConfigureHandled = { incomingConfigureUri = null },
+                    incomingSharedDraft = incomingSharedDraft,
+                    onIncomingSharedDraftHandled = { incomingSharedDraft = null },
                     notificationChat = notificationChat,
                     onNotificationChatHandled = { notificationChat = null },
                     onFirstSend = ::requestNotificationPermission,
@@ -89,6 +95,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractConfigureUri(intent)?.let { incomingConfigureUri = it }
+        ShareIntentParser.parse(intent)?.let { incomingSharedDraft = it }
         container.turnNotifications.chatForIntent(intent)?.let { notificationChat = it }
     }
 

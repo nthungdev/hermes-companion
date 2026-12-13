@@ -47,6 +47,7 @@ data class MobileSettingsState(
     val activeProfileId: String? = null,
     val demoMode: Boolean = false,
     val quickPrompts: List<String> = DEFAULT_QUICK_PROMPTS,
+    val autoReadReplies: Boolean = false,
 ) {
     val activeProfile: GatewayProfile?
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -69,6 +70,7 @@ interface MobileConfigRepository {
     suspend fun deleteProfile(profileId: String)
     suspend fun setDemoMode(enabled: Boolean)
     suspend fun setQuickPrompts(prompts: List<String>)
+    suspend fun setAutoReadReplies(enabled: Boolean) {}
 }
 
 class DataStoreMobileConfigRepository(
@@ -241,6 +243,12 @@ class DataStoreMobileConfigRepository(
         }
     }
 
+    override suspend fun setAutoReadReplies(enabled: Boolean) {
+        store.edit { prefs ->
+            prefs[Keys.AUTO_READ_REPLIES] = enabled
+        }
+    }
+
     private fun parseSettings(prefs: Preferences): MobileSettingsState {
         val rawProfiles = prefs[Keys.PROFILES_JSON]
         val parsedProfiles = if (rawProfiles != null) {
@@ -274,6 +282,7 @@ class DataStoreMobileConfigRepository(
             activeProfileId = activeId,
             demoMode = prefs[Keys.DEMO_MODE] ?: false,
             quickPrompts = quickPrompts,
+            autoReadReplies = prefs[Keys.AUTO_READ_REPLIES] ?: false,
         )
     }
 
@@ -307,6 +316,7 @@ class DataStoreMobileConfigRepository(
         val PROFILE_TOKENS = stringPreferencesKey("mobile_profile_tokens_v2")
         val DEMO_MODE = booleanPreferencesKey("mobile_demo_mode_v2")
         val QUICK_PROMPTS = stringPreferencesKey("mobile_quick_prompts_v2")
+        val AUTO_READ_REPLIES = booleanPreferencesKey("mobile_auto_read_replies_v1")
     }
 
     private companion object {
