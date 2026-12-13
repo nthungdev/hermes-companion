@@ -35,6 +35,7 @@ data class CachedHistory(
     val messages: List<CachedMessage> = emptyList(),
     val hasOlderMessages: Boolean = false,
     val unfinishedTurn: UnfinishedTurn? = null,
+    val locallyUpdated: Boolean = false,
 )
 
 @Serializable
@@ -118,7 +119,7 @@ internal class RoomChatHistoryRepository(
             if (!profileExists(profileId)) return@withTransaction
             val savedAt = now()
             val row = sessionRow(profileId, session, activityAt = savedAt)
-            putHistory(row, row.decodeHistory(), history, replyAt = savedAt)
+            putHistory(row, row.decodeHistory(), history.copy(locallyUpdated = true), replyAt = savedAt)
             dao.evictSessions(profileId, SESSION_LIMIT)
         }
     }
@@ -183,11 +184,16 @@ internal fun reconcileHistory(local: CachedHistory, remote: CachedHistory): Cach
     val lastUser = local.messages.indexOfLast { it.speaker == TranscriptMessage.Speaker.USER }
     if (lastUser < 0) return remote
     val localPrompt = local.messages[lastUser]
-    val remoteUser = remote.messages.indexOfLast { it.speaker == TranscriptMessage.Speaker.USER }
-    if (remote.messages.getOrNull(remoteUser) != localPrompt) return local
-    val remoteReply = remote.messages.drop(remoteUser + 1)
-    val localReply = local.messages.drop(lastUser + 1)
-    if (remoteReply.isEmpty() && localReply.isNotEmpty()) return local
+    val remoteUser = remote.messages.indexOfLast { it == localPrompt }
+    if (local.locallyUpdated) {
+        if (remoteUser < 0) return local
+        val previousLocal = local.messages.getOrNull(lastUser - 1)?.copy(tools = emptyList())
+        val previousRemote = remote.messages.getOrNull(remoteUser - 1)
+        if (previousLocal != null && previousRemote != null && previousLocal != previousRemote) return local
+        val localReply = local.messages.drop(lastUser + 1)
+        val remoteReply = remote.messages.drop(remoteUser + 1).takeWhile { it.speaker != TranscriptMessage.Speaker.USER }
+        if (remoteReply.isEmpty() && localReply.isNotEmpty()) return local
+    }
     // Preserve tool results for replies already cached by the chat.
     val matchingSuffix = remote.messages.asReversed().zip(local.messages.asReversed())
         .takeWhile { (server, cached) -> server == cached.copy(tools = emptyList()) }
