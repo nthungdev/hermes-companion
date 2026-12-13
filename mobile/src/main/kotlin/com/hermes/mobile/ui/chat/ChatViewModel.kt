@@ -258,6 +258,7 @@ class ChatViewModel(
                     ensureActive()
                     val session = SessionSummary(id, title, null, null)
                     scope?.cacheId?.let { history?.openChat(it, session) }
+                    ensureActive()
                     sessionSummary = session
                     _state.update { it.copy(sessionId = id, sessionTitle = title) }
                 }
@@ -389,8 +390,8 @@ class ChatViewModel(
         }
     }
 
-    fun openSession(session: SessionSummary) {
-        if (!profileReady) return
+    fun openSession(session: SessionSummary, expectedProfile: GatewayProfileScope? = profile) {
+        if (!profileReady || expectedProfile != profile) return
         discardChatWork()
         val scope = profile
         showCachedChat(CachedChat(session, null))

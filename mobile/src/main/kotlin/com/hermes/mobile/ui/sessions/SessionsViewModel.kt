@@ -47,6 +47,7 @@ data class SessionsUiState(
     val selectedSession: SessionSummary? = null,
     val transcriptState: TranscriptViewerState? = null,
     val offline: Boolean = false,
+    val profile: GatewayProfileScope? = null,
 )
 
 class SessionsViewModel(
@@ -74,7 +75,7 @@ class SessionsViewModel(
                     profile = scope
                     loadingProfile = false
                     offlineConnection = false
-                    _state.value = SessionsUiState(loading = true)
+                    _state.value = SessionsUiState(loading = true, profile = scope)
                     refresh()
                     scope.cacheId?.let { id ->
                         history?.sessions(id)?.collect { sessions -> _state.update { it.copy(sessions = sessions) } }
@@ -140,8 +141,8 @@ class SessionsViewModel(
         }
     }
 
-    fun openTranscript(session: SessionSummary) {
-        if (loadingProfile) return
+    fun openTranscript(session: SessionSummary, expectedProfile: GatewayProfileScope? = profile) {
+        if (loadingProfile || expectedProfile != profile) return
         transcriptRefresh?.cancel()
         val scope = profile
         val profileId = scope?.cacheId
@@ -190,7 +191,7 @@ class SessionsViewModel(
     }
 
     fun reloadSelectedTranscript() {
-        _state.value.selectedSession?.let(::openTranscript)
+        _state.value.selectedSession?.let { openTranscript(it) }
     }
 
     fun closeTranscript() {

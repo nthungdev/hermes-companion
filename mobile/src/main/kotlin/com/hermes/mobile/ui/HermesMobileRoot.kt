@@ -132,12 +132,12 @@ fun HermesMobileRoot(
                 MobileTab.SESSIONS -> SessionsScreen(
                     state = sessionsState,
                     onRefresh = sessionsViewModel::refresh,
-                    onSelectSession = sessionsViewModel::openTranscript,
+                    onSelectSession = { session -> sessionsViewModel.openTranscript(session, sessionsState.profile) },
                     onCloseTranscript = sessionsViewModel::closeTranscript,
                     onReloadTranscript = sessionsViewModel::reloadSelectedTranscript,
                     onContinueInChat = { session ->
                         sessionsViewModel.closeTranscript()
-                        chatViewModel.openSession(session)
+                        chatViewModel.openSession(session, sessionsState.profile)
                         selectedTab = MobileTab.CHAT
                     },
                     onOpenSetup = { selectedTab = MobileTab.WATCH },
