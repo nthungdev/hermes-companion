@@ -18,6 +18,7 @@ import kotlinx.serialization.json.long
 import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -201,6 +202,46 @@ class WebSocketRpcTransportTest {
         assertTrue(states.any { it is ConnectionState.Reconnecting })
         assertTrue(client.connectionState.value is ConnectionState.Connected)
         assertEquals(2, gateway.upgradeRequests.size)
+    }
+
+    @Test
+    fun resumesKnownTurnFromCheckpointOnFreshClient() = runBlocking {
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[
+                {"seq":4,"turn_id":"old","type":"done"},
+                {"seq":5,"turn_id":"t1","type":"assistant.delta","payload":{"delta":"tail"}},
+                {"seq":6,"turn_id":"t1","type":"done"}
+            ],"latest_seq":6,"replay_epoch":"ep-1"}""")
+        }
+        assertTrue(client.connect(config()).isSuccess)
+
+        val complete = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000) { client.events.filterIsInstance<TurnEvent.TurnCompleted>().first() }
+        }
+        assertTrue(client.resumeTurn("s1", "t1", TurnCursor(3L, "ep-1")))
+        val params = gateway.awaitMethod("session.events.since")["params"]!!.jsonObject
+        assertEquals(3L, params["last_seen"]!!.jsonPrimitive.long)
+        assertEquals("ep-1", params["replay_epoch"]!!.jsonPrimitive.content)
+        assertEquals("t1", complete.await().turnId)
+        assertEquals("ep-1", complete.await().replayEpoch)
+    }
+
+    @Test
+    fun rejectsTruncatedCheckpointReplayAndReadsTranscriptOverHttp() = runBlocking {
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":9,"truncated":true,"epoch":"ep-1"}""")
+        }
+        gateway.routes["GET /api/sessions/s1/messages"] = { request ->
+            assertEquals("Bearer secret-token-123", request.getHeader("Authorization"))
+            MockResponse().setBody("""{"data":[{"role":"assistant","content":"Recovered reply"}]}""")
+        }
+        assertTrue(client.connect(config()).isSuccess)
+
+        assertFalse(client.resumeTurn("s1", "t1", TurnCursor(3L, "ep-1")))
+        assertEquals(
+            SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Recovered reply"))),
+            client.getTranscript("s1"),
+        )
     }
 
     @Test
