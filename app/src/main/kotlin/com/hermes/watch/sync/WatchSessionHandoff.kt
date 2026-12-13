@@ -147,3 +147,7 @@ internal class WatchSessionHandoffHandler(
         return true
     }
 }
+
+/** A phone handoff naming a profile mismatches unless the watch has that same profile; an unknown watch profile counts as a mismatch. */
+internal fun isHandoffProfileMismatch(watchProfileId: String?, payloadProfileId: String?): Boolean =
+    payloadProfileId != null && watchProfileId != payloadProfileId

@@ -86,4 +86,13 @@ class WatchSessionHandoffTest {
         }
         assertTrue(opened.isEmpty())
     }
+
+    @Test
+    fun profileMismatch_nullWatchProfileIsMismatchWhenPhoneNamesOne() {
+        assertTrue(isHandoffProfileMismatch(watchProfileId = null, payloadProfileId = "p1"))
+        assertTrue(isHandoffProfileMismatch(watchProfileId = "p2", payloadProfileId = "p1"))
+        assertFalse(isHandoffProfileMismatch(watchProfileId = "p1", payloadProfileId = "p1"))
+        assertFalse(isHandoffProfileMismatch(watchProfileId = "p1", payloadProfileId = null))
+        assertFalse(isHandoffProfileMismatch(watchProfileId = null, payloadProfileId = null))
+    }
 }
