@@ -270,15 +270,16 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
-    fun reconnectReDeliversOpenApprovalRequestFromEventsSince() = runBlocking {
+    fun reconnectReDeliversApprovalWithTheSameRequestIdOnTheNewSocket() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
             gateway.reply(ws, frame, """{"turn_id":"t1"}""")
             gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-old\"", "ap-reopen")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws, frame,
-                """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-2","open_requests":[
+                """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
                   {"id":"srv-99","method":"approval","params":{"request_id":"ap-reopen","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls -la","description":"List files"}}
                 ]}""",
             )
@@ -286,17 +287,18 @@ class WebSocketRpcTransportTest {
         client.connect(config()).getOrThrow()
         val firstSocket = gateway.awaitSocket()
         client.submitPrompt("s1", "hi")
-        client.activeTurn.awaitFirst { it?.phase == TurnPhase.THINKING }
+        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }
 
         firstSocket.close(1001, "going away")
 
-        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }!!
-        assertEquals("terminal", waiting.pendingApproval!!.toolName)
-        assertEquals("ls -la", waiting.pendingApproval!!.summary)
+        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.summary == "ls -la" }!!
+        assertEquals("ap-reopen", waiting.pendingApproval!!.requestId)
+        assertEquals("terminal", waiting.pendingApproval.toolName)
         client.respondToApproval("ap-reopen", ApprovalDecision.ALLOW_ONCE)
 
-        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-99" && "result" in it }
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-99" }
         assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+        assertTrue(gateway.log.none { it["id"]?.jsonPrimitive?.contentOrNull == "srv-old" })
     }
 
     @Test
