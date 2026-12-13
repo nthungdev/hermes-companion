@@ -306,12 +306,14 @@ fun ChatScreen(
             title = {
                 val dialogView = LocalView.current
                 SideEffect { dialogView.rootView.filterTouchesWhenObscured = true }
-                Text("Switch gateway profile?")
+                Text(if (prompt.requestedProfileId == null) "Profile unknown" else "Switch gateway profile?")
             },
             text = {
                 Text(
                     if (matching != null) {
                         "Your watch sent a session from \"${matching.name}\". Switch to that profile to load the session?"
+                    } else if (prompt.requestedProfileId == null) {
+                        "Your watch did not say which profile this session belongs to. Open it on ${prompt.activeProfileName?.let { "\"$it\"" } ?: "the active profile"}?"
                     } else {
                         "Your watch sent a session from profile \"${prompt.requestedProfileId}\", which is not saved on this phone."
                     },

@@ -360,11 +360,35 @@ class ChatViewModelTest {
         assertEquals("s-1", vm.state.value.sessionId)
         assertEquals(listOf("s-1"), gateway.resumedSessions)
 
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun handleIncomingHandoffWithNullProfilePromptsBeforeOpening() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1))
+        val gateway = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                "s-2" to SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.USER, "Two"))),
+            ),
+        )
+        val vm = ChatViewModel(gateway, store)
+        advanceUntilIdle()
+
         vm.handleIncomingHandoff("s-2", null)
+        advanceUntilIdle()
+        val prompt = vm.state.value.handoffProfilePrompt
+        assertEquals("s-2", prompt!!.sessionId)
+        assertNull(prompt.requestedProfileId)
+        assertEquals("Home", prompt.activeProfileName)
+        assertNull(vm.state.value.sessionId)
+        assertEquals(emptyList<String>(), gateway.resumedSessions)
+
+        vm.openHandoffOnCurrentProfile()
         advanceUntilIdle()
         assertNull(vm.state.value.handoffProfilePrompt)
         assertEquals("s-2", vm.state.value.sessionId)
-        assertEquals(listOf("s-1", "s-2"), gateway.resumedSessions)
+        assertEquals(listOf("s-2"), gateway.resumedSessions)
         vm.viewModelScope.cancel()
     }
 

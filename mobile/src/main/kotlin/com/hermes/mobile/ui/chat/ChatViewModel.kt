@@ -48,8 +48,9 @@ data class LiveTurnUi(
 
 data class HandoffProfilePrompt(
     val sessionId: String,
-    val requestedProfileId: String,
+    val requestedProfileId: String?,
     val matchingProfile: GatewayProfile?,
+    val activeProfileName: String? = null,
 )
 
 data class ChatUiState(
@@ -368,17 +369,18 @@ class ChatViewModel(
             val settings = configStore.settings.first()
             val activeId = settings.activeProfile?.id
             val validProfileId = profileId?.takeIf { WatchSyncContract.isValidId(it) }
-            if (validProfileId == null || validProfileId == activeId) {
+            if (validProfileId != null && validProfileId == activeId) {
                 _state.update { it.copy(handoffProfilePrompt = null) }
                 openSessionById(sessionId)
             } else {
-                val matching = settings.profiles.firstOrNull { it.id == validProfileId }
+                val matching = validProfileId?.let { id -> settings.profiles.firstOrNull { it.id == id } }
                 _state.update {
                     it.copy(
                         handoffProfilePrompt = HandoffProfilePrompt(
                             sessionId = sessionId,
                             requestedProfileId = validProfileId,
                             matchingProfile = matching,
+                            activeProfileName = settings.activeProfile?.name,
                         ),
                     )
                 }
