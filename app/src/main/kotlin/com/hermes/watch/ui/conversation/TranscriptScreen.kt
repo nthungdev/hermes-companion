@@ -29,7 +29,16 @@ import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.roundSafeItem
 
 @Composable
-internal fun TranscriptScreen(state: TranscriptState, statusLine: String?, onTalk: () -> Unit) {
+internal fun TranscriptScreen(
+    state: TranscriptState,
+    statusLine: String?,
+    canContinueOnPhone: Boolean = false,
+    continuingOnPhone: Boolean = false,
+    handoffStatus: String? = null,
+    handoffSucceeded: Boolean = false,
+    onTalk: () -> Unit,
+    onContinueOnPhone: () -> Unit = {},
+) {
     val transcript = (state as? TranscriptState.Loaded)?.transcript
     val rows = remember(transcript) { transcriptRows(transcript?.messages.orEmpty()) }
     val status = when (state) {
@@ -56,6 +65,15 @@ internal fun TranscriptScreen(state: TranscriptState, statusLine: String?, onTal
                 transformation = SurfaceTransformation(spec),
                 icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
                 label = { Text("Talk") },
+            )
+        }
+        if (canContinueOnPhone) {
+            continueOnPhoneItems(
+                spec = spec,
+                continuingOnPhone = continuingOnPhone,
+                handoffStatus = handoffStatus,
+                handoffSucceeded = handoffSucceeded,
+                onContinueOnPhone = onContinueOnPhone,
             )
         }
         for (message in listOfNotNull(statusLine, status)) {

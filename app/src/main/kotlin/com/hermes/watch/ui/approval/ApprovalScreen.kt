@@ -33,6 +33,7 @@ import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.rememberSurfaceTransformation
+import com.hermes.watch.ui.conversation.continueOnPhoneItems
 
 object ApprovalTags {
     const val TOOL = "approval_tool"
@@ -46,6 +47,8 @@ object ApprovalTags {
     const val VOICE = "approval_voice"
     const val EXPIRED_BADGE = "approval_expired"
     const val ARGUMENTS = "approval_arguments"
+    const val CONTINUE_ON_PHONE = "approval_continue_on_phone"
+    const val HANDOFF_STATUS = "approval_handoff_status"
 }
 
 /**
@@ -63,6 +66,11 @@ fun ApprovalScreen(
     onAnswerByVoice: (requestId: String) -> Unit,
     onDismiss: () -> Unit,
     expired: Boolean = false,
+    showContinueOnPhone: Boolean = false,
+    continuingOnPhone: Boolean = false,
+    handoffStatus: String? = null,
+    handoffSucceeded: Boolean = false,
+    onContinueOnPhone: () -> Unit = {},
 ) {
     // Every answer names the request this card rendered, so a replaced card never receives it.
     val requestId = request.requestId
@@ -226,6 +234,17 @@ fun ApprovalScreen(
                     )
                 }
             }
+        }
+        if (showContinueOnPhone) {
+            continueOnPhoneItems(
+                spec = spec,
+                continuingOnPhone = continuingOnPhone,
+                handoffStatus = handoffStatus,
+                handoffSucceeded = handoffSucceeded,
+                onContinueOnPhone = onContinueOnPhone,
+                buttonTag = ApprovalTags.CONTINUE_ON_PHONE,
+                statusTag = ApprovalTags.HANDOFF_STATUS,
+            )
         }
     }
 }

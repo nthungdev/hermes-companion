@@ -59,11 +59,13 @@ sealed interface LaunchRequest {
     data object NewVoiceSession : LaunchRequest
     /** Index into the saved quick prompts. */
     data class QuickPrompt(val index: Int) : LaunchRequest
+    /** Session handed off from the companion phone app. */
+    data class HandoffSession(val sessionId: String, val profileMismatch: Boolean = false) : LaunchRequest
 }
 
 object Routes {
     const val HOME = "home"
-    const val CONVERSATION = "conversation?session={session}&voice={voice}&prompt={prompt}"
+    const val CONVERSATION = "conversation?session={session}&voice={voice}&prompt={prompt}&handoff={handoff}&mismatch={mismatch}"
     const val SESSIONS = "sessions"
     const val PROMPTS = "prompts"
     const val PROMPTS_EDIT = "prompts/edit"
@@ -72,8 +74,13 @@ object Routes {
     const val SETTINGS_MODEL = "settings/model"
     const val SETTINGS_VOICE = "settings/voice"
 
-    fun conversation(session: String? = null, voice: Boolean = false, prompt: String? = null): String =
-        "conversation?session=${enc(session)}&voice=$voice&prompt=${enc(prompt)}"
+    fun conversation(
+        session: String? = null,
+        voice: Boolean = false,
+        prompt: String? = null,
+        handoff: Boolean = false,
+        profileMismatch: Boolean = false,
+    ): String = "conversation?session=${enc(session)}&voice=$voice&prompt=${enc(prompt)}&handoff=$handoff&mismatch=$profileMismatch"
 
     private fun enc(value: String?) = if (value == null) "" else android.net.Uri.encode(value)
 }
@@ -93,6 +100,17 @@ fun HermesNavHost(
             is LaunchRequest.QuickPrompt -> {
                 val prompt = container.quickPrompts.prompts.first().getOrNull(request.index)
                 navController.navigate(Routes.conversation(voice = prompt == null, prompt = prompt))
+            }
+            is LaunchRequest.HandoffSession -> {
+                navController.navigate(
+                    Routes.conversation(
+                        session = request.sessionId,
+                        handoff = true,
+                        profileMismatch = request.profileMismatch,
+                    ),
+                ) {
+                    popUpTo(Routes.HOME) { inclusive = false }
+                }
             }
         }
         onLaunchHandled()
@@ -119,6 +137,8 @@ fun HermesNavHost(
                 navArgument("session") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("voice") { type = NavType.BoolType; defaultValue = false },
                 navArgument("prompt") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("handoff") { type = NavType.BoolType; defaultValue = false },
+                navArgument("mismatch") { type = NavType.BoolType; defaultValue = false },
             ),
         ) { entry ->
             val bundle = entry.arguments
@@ -126,6 +146,8 @@ fun HermesNavHost(
                 sessionId = bundle?.getString("session")?.takeIf { it.isNotEmpty() },
                 startVoice = bundle?.getBoolean("voice") ?: false,
                 prompt = bundle?.getString("prompt")?.takeIf { it.isNotEmpty() },
+                fromHandoff = bundle?.getBoolean("handoff") ?: false,
+                profileMismatch = bundle?.getBoolean("mismatch") ?: false,
             )
             ConversationRoute(container, args)
         }
@@ -282,6 +304,7 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
             earcons = container.earcons,
             haptics = container.haptics,
             micPermission = container.micPermission,
+            handoffSender = container.handoffSender,
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -331,6 +354,11 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
             onToggleDetails = vm::toggleApprovalDetails,
             onAnswerByVoice = vm::listenForApprovalAnswer,
             onDismiss = vm::dismissApproval,
+            showContinueOnPhone = (approval.sessionId ?: state.sessionId) != null,
+            continuingOnPhone = state.continuingOnPhone,
+            handoffStatus = state.handoffStatus,
+            handoffSucceeded = state.handoffSucceeded,
+            onContinueOnPhone = vm::continueOnPhone,
         )
     } else {
         ConversationScreen(
@@ -343,6 +371,7 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
                 onToggleMute = vm::toggleMute,
                 onResume = vm::resumeSpeaking,
                 onRetry = { vm.submit(state.userText) },
+                onContinueOnPhone = vm::continueOnPhone,
             ),
         )
     }

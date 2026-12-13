@@ -71,7 +71,12 @@ class SettingsViewModel(
                 settings.update {
                     // An absolute ticket endpoint on the old origin must not receive the token for the new one.
                     val keepTicket = ConfigIntentParser.validateTicketEndpoint(it.ticketEndpoint, result.normalized) == null
-                    it.copy(gatewayUrl = result.normalized, ticketEndpoint = it.ticketEndpoint.takeIf { keepTicket })
+                    val keepProfile = UrlPolicy.origin(it.gatewayUrl) == UrlPolicy.origin(result.normalized)
+                    it.copy(
+                        gatewayUrl = result.normalized,
+                        ticketEndpoint = it.ticketEndpoint.takeIf { keepTicket },
+                        profileId = it.profileId.takeIf { keepProfile },
+                    )
                 }
                 showMessage("Gateway saved")
                 connection.reconnect()

@@ -10,9 +10,13 @@ import com.hermes.watch.data.current
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.sync.HandoffSendResult
+import com.hermes.watch.sync.NoopWatchSessionHandoffSender
+import com.hermes.watch.sync.WatchSessionHandoffSender
 import com.hermes.watch.voice.ApprovalVoiceParser
 import com.hermes.watch.voice.Earcons
 import com.hermes.watch.voice.Haptics
@@ -26,6 +30,8 @@ import com.hermes.watch.voice.SpeechOutputState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +77,9 @@ data class ConversationUiState(
     val errorMessage: String? = null,
     val autoListen: Boolean = true,
     val transcript: TranscriptState? = null,
+    val continuingOnPhone: Boolean = false,
+    val handoffStatus: String? = null,
+    val handoffSucceeded: Boolean = false,
 ) {
     val summary: String get() = GlanceSummary.of(responseText)
 }
@@ -93,6 +102,8 @@ data class ConversationArgs(
     val sessionId: String? = null,
     val startVoice: Boolean = false,
     val prompt: String? = null,
+    val fromHandoff: Boolean = false,
+    val profileMismatch: Boolean = false,
 )
 
 class ConversationViewModel(
@@ -105,6 +116,7 @@ class ConversationViewModel(
     private val earcons: Earcons,
     private val haptics: Haptics,
     private val micPermission: MicPermission,
+    private val handoffSender: WatchSessionHandoffSender = NoopWatchSessionHandoffSender,
 ) : ViewModel() {
     private val client get() = connection.client
 
@@ -123,6 +135,8 @@ class ConversationViewModel(
     private var currentTurnId: String? = null
     private val ignoredTurns = mutableSetOf<String>()
     private var suppressAutoListen = false
+    private var bufferingHandoffReplay = false
+    private val handoffReplayBuffer = mutableListOf<TurnEvent>()
 
     /** Request id the in-flight voice answer belongs to, captured when listening started. */
     private var approvalVoiceTarget: String? = null
@@ -137,7 +151,13 @@ class ConversationViewModel(
         }
         viewModelScope.launch {
             client.events.collect { event ->
-                turnSubmission.withLock { onTurnEvent(event) }
+                turnSubmission.withLock {
+                    if (bufferingHandoffReplay) {
+                        handoffReplayBuffer += event
+                    } else {
+                        onTurnEvent(event)
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -163,18 +183,67 @@ class ConversationViewModel(
     }
 
     private suspend fun loadTranscript(sessionId: String) {
+        if (args.profileMismatch) {
+            _state.update {
+                it.copy(
+                    transcript = TranscriptState.Unavailable,
+                    statusLine = "Phone uses a different gateway profile. Sync from phone.",
+                )
+            }
+            return
+        }
         val transcript = try {
             connection.ensureConnected().getOrThrow()
-            when (val result = client.getTranscript(sessionId)) {
+            val loaded = when (val result = client.getTranscript(sessionId)) {
                 is SessionTranscript.Available -> TranscriptState.Loaded(result)
                 SessionTranscript.Unavailable -> TranscriptState.Unavailable
             }
+            if (args.fromHandoff) {
+                turnSubmission.withLock {
+                    bufferingHandoffReplay = true
+                    handoffReplayBuffer.clear()
+                }
+                try {
+                    client.resumeSession(sessionId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Replay is optional; fall back to the loaded transcript.
+                } finally {
+                    val active = currentCoroutineContext().isActive
+                    turnSubmission.withLock {
+                        bufferingHandoffReplay = false
+                        val buffered = handoffReplayBuffer.toList()
+                        handoffReplayBuffer.clear()
+                        if (active && buffered.isNotEmpty()) {
+                            processHandoffReplayBatchLocked(sessionId, buffered)
+                        }
+                    }
+                }
+            }
+            loaded
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             TranscriptState.Error
         }
         _state.update { it.copy(transcript = transcript) }
+    }
+
+    private fun processHandoffReplayBatchLocked(sessionId: String, batch: List<TurnEvent>) {
+        // Ignore completed/failed turns in the initial replay batch so old replies are not spoken again.
+        val terminalTurnIds = batch.mapNotNull { event ->
+            if (event.sessionId == sessionId && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
+                event.turnId
+            } else {
+                null
+            }
+        }.toSet()
+        ignoredTurns += terminalTurnIds
+        for (event in batch) {
+            if (event.turnId != null && event.turnId in terminalTurnIds) continue
+            onTurnEvent(event)
+        }
     }
 
     // ---- Listening ----
@@ -300,6 +369,8 @@ class ConversationViewModel(
                 listeningForApprovalAnswer = false,
                 errorMessage = null,
                 interrupted = false,
+                handoffStatus = null,
+                handoffSucceeded = false,
             )
         }
         submitJob = viewModelScope.launch {
@@ -335,11 +406,24 @@ class ConversationViewModel(
 
     private fun onTurnEvent(event: TurnEvent) {
         val current = _state.value
-        if (current.sessionId != null && event.sessionId != null && event.sessionId != current.sessionId) return
+        val sessionId = current.sessionId ?: return
+        if (event.sessionId != sessionId) return
         val turnId = currentTurnId
-        if (args.sessionId != null && (turnId == null || event.turnId != turnId)) return
+        if (args.sessionId != null) {
+            if (turnId == null) {
+                val notIgnored = event.turnId == null || event.turnId !in ignoredTurns
+                val isMatchingApprovalResolve =
+                    event is TurnEvent.ApprovalResolved && event.requestId == current.pendingApproval?.requestId
+                val canAdopt = args.fromHandoff && notIgnored &&
+                    (isMatchingApprovalResolve || (event !is TurnEvent.TurnCompleted && event !is TurnEvent.TurnFailed))
+                if (!canAdopt) return
+                currentTurnId = event.turnId
+            } else if (event.turnId != turnId) {
+                return
+            }
+        }
         if (event.turnId != null && event.turnId in ignoredTurns) return
-        if (turnId != null && event.turnId != null && event.turnId != turnId) return
+        if (turnId != null && event.turnId != turnId) return
 
         when (event) {
             is TurnEvent.TurnStarted -> _state.update {
@@ -452,8 +536,8 @@ class ConversationViewModel(
                 return
             }
             // After a reconnect the gateway may re-send the same request on the new socket.
-            // An actionable re-send revives an expired card; anything else is a duplicate.
-            if (!(_state.value.approvalExpired && request.actionable)) return
+            // An actionable re-send revives an expired or read-only card; anything else is a duplicate.
+            if (!((_state.value.approvalExpired || !current.actionable) && request.actionable)) return
         }
         if (_state.value.listeningForApprovalAnswer) listenJob?.cancel()
         approvalVoiceTarget = null
@@ -536,6 +620,47 @@ class ConversationViewModel(
             ApprovalVoiceParser.Answer.ALWAYS_ALLOW -> respondToApproval(targetRequestId, ApprovalDecision.ALWAYS_ALLOW_SESSION)
             ApprovalVoiceParser.Answer.DECLINE -> respondToApproval(targetRequestId, ApprovalDecision.DECLINE)
             null -> _state.update { it.copy(statusLine = SAY_YES_NO) }
+        }
+    }
+
+    fun continueOnPhone() {
+        val sessionId = _state.value.pendingApproval?.sessionId ?: _state.value.sessionId ?: return
+        if (_state.value.continuingOnPhone) return
+        if (speechOutput.state.value == SpeechOutputState.SPEAKING) {
+            stopSpeaking()
+        }
+        _state.update { it.copy(continuingOnPhone = true, handoffStatus = null, handoffSucceeded = false) }
+        viewModelScope.launch {
+            val profileId = try {
+                settings.current().profileId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val result = try {
+                handoffSender.sendContinueOnPhone(sessionId, profileId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                HandoffSendResult.Failed(Redaction.redact(e.message ?: "Could not reach phone"))
+            }
+            val (status, ok) = when (result) {
+                is HandoffSendResult.Sent -> if (result.openedPhone) {
+                    "Opened on phone" to true
+                } else {
+                    "Sent to phone; open Hermes on phone" to true
+                }
+                HandoffSendResult.NoPhoneConnected -> "No connected phone found" to false
+                is HandoffSendResult.Failed -> Redaction.redact(result.reason) to false
+            }
+            _state.update {
+                it.copy(
+                    continuingOnPhone = false,
+                    handoffStatus = status,
+                    handoffSucceeded = ok,
+                )
+            }
         }
     }
 
