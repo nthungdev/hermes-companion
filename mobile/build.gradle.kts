@@ -4,6 +4,13 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+fun requiredVersionProp(name: String): String =
+    providers.gradleProperty(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: throw GradleException(
+            "Gradle property $name is not set for ${project.path}. " +
+                "It is defined in the root gradle.properties; build from the repository root or pass -P$name=<value>.",
+        )
+
 android {
     namespace = "com.hermes.mobile"
     compileSdk {
@@ -16,8 +23,11 @@ android {
         applicationId = "app.hungnguyen.hermes"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("VERSION_CODE").get().toInt()
-        versionName = providers.gradleProperty("VERSION_NAME").get()
+        versionCode = requiredVersionProp("VERSION_CODE").let { raw ->
+            raw.toIntOrNull()?.takeIf { it > 0 }
+                ?: throw GradleException("Gradle property VERSION_CODE must be a positive integer, got '$raw'.")
+        }
+        versionName = requiredVersionProp("VERSION_NAME")
     }
 
     fun releaseSigningProp(name: String, trimValue: Boolean = true): String? =
@@ -38,6 +48,12 @@ android {
         )
     }
     val hasReleaseSigning = presentSigningKeys.size == releaseSigningProps.size
+    val allowDebugSigning = providers.gradleProperty("allowDebugSigning")
+        .orElse(providers.environmentVariable("HERMES_ALLOW_DEBUG_SIGNING"))
+        .orNull?.trim().equals("true", ignoreCase = true)
+    val releaseArtifactRequested = gradle.startParameter.taskNames.any {
+        Regex("(^|:)(assemble|bundle|package)(\\w*Release)?$", RegexOption.IGNORE_CASE).containsMatchIn(it)
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -55,12 +71,22 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            } else {
-                // Must match :app signing key and applicationId for Wear OS Data Layer.
-                logger.warn("WARNING: Release signing properties not set for ${project.path}; falling back to debug signing.")
-                signingConfig = signingConfigs.getByName("debug")
+            when {
+                hasReleaseSigning -> signingConfig = signingConfigs.getByName("release")
+                allowDebugSigning -> {
+                    // Must match the other app's signing key and applicationId for Wear OS Data Layer.
+                    logger.warn(
+                        "WARNING: allowDebugSigning is set and release signing properties are missing for " +
+                            "${project.path}; signing the release build with the debug key. Do not distribute this APK.",
+                    )
+                    signingConfig = signingConfigs.getByName("debug")
+                }
+                releaseArtifactRequested -> throw GradleException(
+                    "Release signing properties are not set for ${project.path}. Set HERMES_RELEASE_STORE_FILE, " +
+                        "HERMES_RELEASE_STORE_PASSWORD, HERMES_RELEASE_KEY_ALIAS and HERMES_RELEASE_KEY_PASSWORD, " +
+                        "or pass -PallowDebugSigning=true to sign with the debug key for local or CI builds.",
+                )
+                // Otherwise (tests, lint, debug builds) the release variant stays unsigned and is never packaged.
             }
         }
     }

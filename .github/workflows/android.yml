@@ -33,8 +33,12 @@ jobs:
       - name: Unit and Robolectric tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      # CI has no release keystore, so release APKs are debug-signed. Do not distribute them.
       - name: Assemble debug and release APKs
-        run: ./gradlew assembleDebug assembleRelease --stacktrace
+        run: ./gradlew assembleDebug assembleRelease -PallowDebugSigning=true --stacktrace
+
+      - name: Release signing fails closed without keystore or opt-in flag
+        run: ./scripts/check-release-config.sh
 
       - name: Upload test reports
         if: failure()

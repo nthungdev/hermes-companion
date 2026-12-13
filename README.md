@@ -36,7 +36,7 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 ```sh
 ./gradlew testDebugUnitTest   # :core:protocol tests plus Robolectric unit and Compose UI tests for :app and :mobile
 ./gradlew assembleDebug       # debug APKs for :app and :mobile
-./gradlew assembleRelease     # R8-minified release APKs (falls back to debug signing if release props are unset)
+./gradlew assembleRelease     # R8-minified release APKs (needs release signing props or -PallowDebugSigning=true)
 ./gradlew lintDebug           # Android lint checks
 ```
 
@@ -65,7 +65,25 @@ export HERMES_RELEASE_KEY_PASSWORD="..."
 ./gradlew :app:assembleRelease :mobile:assembleRelease
 ```
 
-If all four signing properties are absent, Gradle logs a warning and falls back to the debug signing key so local and CI builds continue to work. Partial signing configuration fails the build.
+Release builds fail closed. If all four signing properties are absent, `assembleRelease`, `bundleRelease`, and `packageRelease` stop with an error instead of producing a debug-signed release APK. Partial signing configuration also fails the build.
+
+For local smoke tests or CI runs that have no keystore, opt in to debug signing explicitly:
+
+```sh
+./gradlew assembleRelease -PallowDebugSigning=true   # or HERMES_ALLOW_DEBUG_SIGNING=true in the environment
+```
+
+Gradle logs a warning for each module. A debug-signed release APK is only for testing: never distribute it. CI passes this flag because it has no keystore, so APKs in the CI artifact are debug-signed. Debug builds, tests, and lint do not need signing properties or the flag.
+
+`VERSION_CODE` (positive integer) and `VERSION_NAME` must be set in the root `gradle.properties` or passed with `-P`. A missing or invalid value fails configuration with a message naming the property.
+
+### R8 keep rules
+
+The `kotlinx-serialization-core` AAR ships consumer rules that keep `Companion` and `serializer()` for every `@Serializable` class, so `proguard-rules.pro` has no package-wide serialization keeps. Follow-up PRs need these additions:
+
+- #8 / #9 (Room): none expected. Room generates its DAOs and ships consumer rules. Add a rule only if an entity or converter is loaded by reflection or by name.
+- #12 / #13 (Glance widgets): none expected. Glance and WorkManager ship consumer rules. Keep `GlanceAppWidgetReceiver` subclasses only if they are not declared in the manifest.
+- Any new `@Serializable` class needs no rule. A class looked up by name at runtime (`Class.forName`) needs a class-specific `-keep`.
 
 ### Cleartext HTTP policy
 
