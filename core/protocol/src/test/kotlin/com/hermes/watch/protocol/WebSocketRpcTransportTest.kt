@@ -441,6 +441,34 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun coOccurringTurnEventApprovalDoesNotOverwriteRpcBoundApproval() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-12\"", "ap-dup")
+            gateway.turnEvent(
+                ws,
+                2,
+                "approval.request",
+                """{"request_id":"ap-dup","tool_name":"terminal","summary":"from event"}""",
+            )
+            gateway.turnEvent(ws, 3, "assistant.commentary", """{"text":"waiting"}""")
+        }
+        client.connect(config()).getOrThrow()
+        client.submitPrompt("s1", "hi")
+        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-dup" }!!
+        client.activeTurn.awaitFirst { it?.lastSeq == 3L }
+
+        val currentApproval = client.activeTurn.value!!.pendingApproval!!
+        assertTrue(currentApproval === waiting.pendingApproval)
+        assertTrue(currentApproval.actionable)
+        client.respondToApproval(currentApproval, ApprovalDecision.ALLOW_ONCE)
+
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-12" }
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun unauthorizedUpgradeFailsWithoutFallbackAndWithoutLeakingToken() = runBlocking {
         gateway.upgradeStatus = 401
         val result = client.connect(config())
