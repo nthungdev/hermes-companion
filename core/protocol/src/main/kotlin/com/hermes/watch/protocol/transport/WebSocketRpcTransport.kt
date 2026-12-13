@@ -392,6 +392,10 @@ class WebSocketRpcTransport(
             if (existing != null) {
                 if (fromReplay && existing.conn === c) {
                     if (existing.request.sessionId == null || existing.request.sessionId == effectiveSessionId) {
+                        // request_id is the durable identity; the answer must go to the latest rpc id.
+                        if (existing.rpcId != rpcId) {
+                            pendingApprovals.replace(requestId, existing, PendingApproval(c, rpcId, existing.request))
+                        }
                         listener.onEvent(
                             TurnEvent.ApprovalRequested(
                                 effectiveSessionId,
