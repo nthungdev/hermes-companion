@@ -2,9 +2,13 @@ package com.hermes.mobile
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.glance.appwidget.updateAll
+import androidx.room.Room
 import com.hermes.mobile.data.DataStoreMobileConfigRepository
 import com.hermes.mobile.data.DemoHermesGatewayClient
 import com.hermes.mobile.data.MobileConfigRepository
@@ -14,28 +18,63 @@ import com.hermes.mobile.data.MobileTinkAead
 import com.hermes.mobile.sync.MobileHandoffCoordinator
 import com.hermes.mobile.sync.MobilePairedNodeVerifier
 import com.hermes.mobile.sync.PlayServicesMobilePairedNodeVerifier
+import com.hermes.mobile.data.history.ChatHistoryDatabase
+import com.hermes.mobile.data.history.ChatHistoryRepository
+import com.hermes.mobile.data.history.RoomChatHistoryRepository
+import com.hermes.mobile.launch.LaunchRequests
+import com.hermes.mobile.notifications.TurnNotifications
+import com.hermes.mobile.shortcuts.ShortcutPublisher
+import com.hermes.mobile.widget.HermesWidget
+import com.hermes.mobile.widget.SurfaceSync
+import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
+import com.hermes.mobile.voice.AndroidMobileSpeechInput
+import com.hermes.mobile.voice.AndroidMobileSpeechOutput
+import com.hermes.mobile.voice.MobileSpeechInput
+import com.hermes.mobile.voice.MobileSpeechOutput
+import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.DefaultHermesGatewayClient
+import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.transport.ClientIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val Context.mobileDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes_mobile")
 
-class MobileContainer(context: Context) {
+class MobileContainer(private val context: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val configStore: MobileConfigRepository by lazy {
-        DataStoreMobileConfigRepository(context.mobileDataStore) { MobileTinkAead.create(context) }
+        DataStoreMobileConfigRepository(
+            context.mobileDataStore,
+            onProfileRemoved = { id -> roomHistory.deleteProfile(id) },
+        ) { MobileTinkAead.create(context) }
     }
 
-    val gatewayClient: HermesGatewayClient by lazy {
+    private val httpClient by lazy(DefaultHermesGatewayClient::defaultHttpClient)
+
+    private fun newGatewayClient(): HermesGatewayClient =
         DefaultHermesGatewayClient(
+            httpClient = httpClient,
             identity = ClientIdentity(name = "hermes-mobile", version = BuildConfig.VERSION_NAME),
         )
+
+    val gatewayClient: HermesGatewayClient by lazy(::newGatewayClient)
+
+    val history: ChatHistoryRepository get() = roomHistory
+
+    private val roomHistory: RoomChatHistoryRepository by lazy {
+        val database = Room.databaseBuilder(context, ChatHistoryDatabase::class.java, ChatHistoryDatabase.DATABASE_NAME)
+            .addMigrations(*ChatHistoryDatabase.MIGRATIONS)
+            .build()
+        RoomChatHistoryRepository(database, configStore).also { history ->
+            // Reconcile deletions on startup, including a process stopped between DataStore and Room writes.
+            appScope.launch { history.purgeDeletedProfiles() }
+        }
     }
 
     val demoClient: HermesGatewayClient by lazy {
@@ -46,8 +85,47 @@ class MobileContainer(context: Context) {
         MobileGatewayManager(
             configStore = configStore,
             realClient = gatewayClient,
+            newRealClient = ::newGatewayClient,
             demoClient = demoClient,
             scope = appScope,
+        ).also(::reconnectWhenNetworkReturns)
+    }
+
+    private fun reconnectWhenNetworkReturns(gateway: MobileGateway) {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
+        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            // This container and registration live for the lifetime of the app process.
+            override fun onAvailable(network: Network) {
+                appScope.launch {
+                    if (gateway.isDemoMode.value) return@launch
+                    when (val state = gateway.connectionState.value) {
+                        ConnectionState.Disconnected, is ConnectionState.Failed -> gateway.ensureConnected()
+                        is ConnectionState.Connected -> {
+                            if (state.mode == TransportMode.HTTP_SSE) gateway.reconnectActiveProfile()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        })
+    }
+
+    internal val turnNotifications by lazy { TurnNotifications(context) }
+
+    internal val speechInput: MobileSpeechInput by lazy { AndroidMobileSpeechInput(context) }
+
+    internal val speechOutput: MobileSpeechOutput by lazy { AndroidMobileSpeechOutput(context) }
+
+    // The foreground service and every activity instance operate on the same phone chat.
+    internal val chatViewModel by lazy {
+        ChatViewModel(
+            gateway = gateway,
+            configStore = configStore,
+            history = history,
+            notifications = turnNotifications,
+            speechInput = speechInput,
+            speechOutput = speechOutput,
+            watchSync = watchSync,
         )
     }
 
@@ -62,8 +140,30 @@ class MobileContainer(context: Context) {
     val handoffCoordinator: MobileHandoffCoordinator by lazy {
         MobileHandoffCoordinator()
     }
+    /** Requests from the widget, tile, and shortcuts, handed over inside this process. */
+    internal val launchRequests = LaunchRequests()
+
+    private val surfaceSync by lazy {
+        val shortcuts = ShortcutPublisher(context)
+        SurfaceSync(
+            scope = appScope,
+            settings = configStore.settings,
+            history = history,
+            readToken = configStore::readToken,
+            dispatcher = Dispatchers.Default,
+            refreshWidget = { HermesWidget().updateAll(context) },
+            publishShortcuts = shortcuts::publish,
+        )
+    }
+
+    fun startSurfaceSync() = surfaceSync.start()
 }
 
 class HermesMobileApp : Application() {
     val container: MobileContainer by lazy { MobileContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        container.startSurfaceSync()
+    }
 }

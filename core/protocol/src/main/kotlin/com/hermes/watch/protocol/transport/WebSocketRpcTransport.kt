@@ -9,7 +9,9 @@ import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.dto.ApprovalCancelledParams
 import com.hermes.watch.protocol.dto.ApprovalRequestParams
@@ -89,6 +91,7 @@ class WebSocketRpcTransport(
     /** Last seen `seq` and optional session epoch, least recently used first. Guarded by [emitLock]. */
     private val replayCursors = BoundedLruMap<String, ReplayCursor>(limits.maxTrackedSessions)
     private var gatewayReplayEpoch: String? = null
+    private var replayGeneration = 0L
 
     /** Approvals awaiting an answer, each tied to the socket whose rpc id it must be answered on. */
     private val pendingApprovals = ConcurrentHashMap<String, PendingApproval>()
@@ -219,7 +222,14 @@ class WebSocketRpcTransport(
                 defaultModel = describe.defaultModel,
             )
             c.handshakeDone = true
-            return ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, runtime, approvalsSupported)
+            val (epoch, gen) = synchronized(emitLock) { gatewayReplayEpoch to replayGeneration }
+            return ConnectionState.Connected(
+                TransportMode.WEBSOCKET_RPC,
+                runtime,
+                approvalsSupported,
+                replayEpoch = epoch,
+                replayGeneration = gen,
+            )
         } catch (e: Throwable) {
             discard(c, e.message ?: "Handshake failed")
             throw e
@@ -336,13 +346,16 @@ class WebSocketRpcTransport(
                 if (last != null && seq <= last) return
                 replayCursors.put(session, ReplayCursor(seq, cursor?.epoch))
             }
-            val event = HermesEventMapper.map(p.type, p.effectiveData(), session, p.turnId, seq, c.approvalsSupported == true) ?: return
+            val epoch = session?.let { replayCursors.get(it)?.epoch } ?: gatewayReplayEpoch
+            val event = HermesEventMapper.map(
+                p.type, p.effectiveData(), session, p.turnId, seq, c.approvalsSupported == true, epoch,
+            ) ?: return
             if (event is TurnEvent.ApprovalRequested) {
                 // Approvals the server announces as events (not as requests) cannot be answered here.
                 if (!pendingApprovals.containsKey(event.request.requestId)) {
                     listener.onEvent(event.copy(request = event.request.copy(actionable = false)))
-                    return
                 }
+                return
             }
             val turn = inFlight?.takeIf { it.sessionId == session }
             if (turn != null && (turn.turnId == null || event.turnId == null || turn.turnId == event.turnId)) {
@@ -471,12 +484,20 @@ class WebSocketRpcTransport(
             delay(timings.backoffDelay(attempt))
             if (closedByUser) return
             try {
+                val turn = synchronized(emitLock) { inFlight }
+                val previousEpoch = synchronized(emitLock) {
+                    turn?.let { replayCursors.get(it.sessionId)?.epoch } ?: gatewayReplayEpoch
+                }
                 val connected = establish()
                 val c = conn
-                val turn = synchronized(emitLock) { inFlight }
+                var replayReset = false
                 if (turn != null) {
                     try {
-                        resume(turn)
+                        val replayed = resume(turn)
+                        val newEpoch = synchronized(emitLock) {
+                            replayCursors.get(turn.sessionId)?.epoch ?: gatewayReplayEpoch
+                        }
+                        replayReset = !replayed || (previousEpoch != null && newEpoch != null && previousEpoch != newEpoch)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -487,9 +508,16 @@ class WebSocketRpcTransport(
                         synchronized(emitLock) {
                             failReplay(turn, redact(e.message ?: "error"))
                         }
+                        replayReset = true
                     }
                 }
-                listener.onStateChanged(connected)
+                val (activeEpoch, gen) = synchronized(emitLock) {
+                    (turn?.let { replayCursors.get(it.sessionId)?.epoch } ?: gatewayReplayEpoch) to replayGeneration
+                }
+                if (c == null || c.lost || conn !== c) return
+                listener.onStateChanged(
+                    connected.copy(replayEpoch = activeEpoch, replayReset = replayReset, replayGeneration = gen),
+                )
                 return
             } catch (e: GatewayException) {
                 if (e.httpCode == 401 || e.httpCode == 403) {
@@ -535,6 +563,10 @@ class WebSocketRpcTransport(
         }
     }
 
+    // The gateway exposes transcript history on its authenticated HTTP session endpoint.
+    override suspend fun getTranscript(sessionId: String): SessionTranscript =
+        readSessionTranscript(client, base, config.token, sessionId)
+
     override suspend fun createSession(title: String?): String {
         val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())
         return result.sessionId ?: result.id ?: throw GatewayException("session.create returned no session_id")
@@ -560,35 +592,77 @@ class WebSocketRpcTransport(
         resume(turn)
     }
 
-    private suspend fun resume(turn: InFlightTurn) {
+    override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean {
+        val turn = InFlightTurn(sessionId, turnId)
+        val checkpoint = synchronized(emitLock) {
+            val knownEpoch = replayCursors.get(sessionId)?.epoch ?: gatewayReplayEpoch
+            if (cursor?.epoch != null && knownEpoch != null && cursor.epoch != knownEpoch) return false
+            val epoch = cursor?.epoch ?: knownEpoch
+            replayCursors.put(sessionId, ReplayCursor(cursor?.seq, epoch))
+            inFlight = turn
+            SessionEventsSinceParams(sessionId, cursor?.seq, epoch)
+        }
+        var resumed = false
+        try {
+            resumed = resume(turn, checkpoint)
+            return resumed
+        } finally {
+            if (!resumed) synchronized(emitLock) {
+                if (inFlight === turn) inFlight = null
+            }
+        }
+    }
+
+    private suspend fun resume(turn: InFlightTurn, checkpoint: SessionEventsSinceParams? = null): Boolean {
         val sessionId = turn.sessionId
         val c = current()
-        val params = synchronized(emitLock) {
+        val params = checkpoint ?: synchronized(emitLock) {
             val cursor = replayCursors.get(sessionId)
             SessionEventsSinceParams(sessionId, cursor?.seq, cursor?.epoch ?: gatewayReplayEpoch)
         }
         // Replayed events are applied inside the frame processor, before any later live frame.
+        var replayed = false
         rawCall(
             c, RpcMethods.SESSION_EVENTS_SINCE,
             encode(SessionEventsSinceParams.serializer(), params),
         ) { result ->
-            val replay = result?.let { decodeOrNull(SessionEventsSinceResult.serializer(), it) } ?: return@rawCall
-            val epochChanged = synchronized(emitLock) {
-                val changed = replay.replayEpoch?.let { adoptSessionReplayEpoch(sessionId, it) }
+            val replay = result?.let { decodeOrNull(SessionEventsSinceResult.serializer(), it) }
+            if (replay == null) {
+                if (checkpoint == null) synchronized(emitLock) { failReplay(turn, "replay result was invalid") }
+                return@rawCall
+            }
+            val resultEpoch = replay.replayEpoch ?: replay.epoch
+            val epochMismatch = params.replayEpoch != null && resultEpoch != null && params.replayEpoch != resultEpoch
+            val cursorAhead = params.lastSeen != null && replay.latestSeq != null && params.lastSeen > replay.latestSeq
+            synchronized(emitLock) {
+                val changed = replay.replayEpoch?.let { adoptSessionReplayEpoch(sessionId, it, forceReset = epochMismatch) }
                     ?: replay.epoch?.let(::adoptGatewayReplayEpoch)
                     ?: false
-                if (replay.truncated) {
-                    // This transport cannot fetch a replacement transcript for the partial turn.
-                    failReplay(turn, "replay was truncated")
+                if (changed || epochMismatch || cursorAhead) {
+                    if (!changed) {
+                        if (epochMismatch) {
+                            adoptSessionReplayEpoch(sessionId, resultEpoch, forceReset = true)
+                        } else {
+                            replayCursors.remove(sessionId)
+                            replayGeneration++
+                            listener.onReplayCursorReset(sessionId)
+                        }
+                    }
+                    if (replay.truncated && checkpoint == null) failReplay(turn, "replay was truncated")
                     return@rawCall
                 }
-                changed
-            }
-            if (!epochChanged) {
-                replay.events.forEach { event ->
-                    handleTurnEvent(c, if (event.sessionId == null) event.copy(sessionId = sessionId) else event)
+                if (replay.truncated) {
+                    // This transport cannot fetch a replacement transcript for the partial turn.
+                    if (checkpoint == null) failReplay(turn, "replay was truncated")
+                    return@rawCall
                 }
             }
+            replay.events.forEach { event ->
+                val expectedSession = event.sessionId == null || event.sessionId == sessionId
+                val expectedTurn = checkpoint == null || event.turnId == turn.turnId
+                if (expectedSession && expectedTurn) handleTurnEvent(c, event.copy(sessionId = sessionId))
+            }
+            replayed = true
             replay.openRequests.forEach { req ->
                 if (req.method == RpcMethods.APPROVAL || req.method == RpcMethods.APPROVAL_REQUEST) {
                     handleApprovalRequest(
@@ -601,12 +675,13 @@ class WebSocketRpcTransport(
                 }
             }
         }
+        return replayed
     }
 
     private fun failReplay(turn: InFlightTurn, reason: String) {
         if (inFlight !== turn) return
         inFlight = null
-        listener.onEvent(TurnEvent.TurnFailed(turn.sessionId, turn.turnId, "Could not resume the turn: $reason"))
+        listener.onEvent(TurnEvent.TurnFailed(turn.sessionId, turn.turnId, "Could not resume the turn: $reason", replayUnavailable = true))
     }
 
     /** Called under [emitLock]. Returns true when a previously known epoch changed. */
@@ -615,20 +690,31 @@ class WebSocketRpcTransport(
         gatewayReplayEpoch = epoch
         if (changed) {
             replayCursors.clear()
+            replayGeneration++
             listener.onReplayCursorReset(null)
         }
         return changed
     }
 
-    private fun adoptSessionReplayEpoch(sessionId: String, epoch: String): Boolean {
+    private fun adoptSessionReplayEpoch(sessionId: String, epoch: String, forceReset: Boolean = false): Boolean {
         val cursor = replayCursors.get(sessionId)
-        val changed = cursor?.epoch != null && cursor.epoch != epoch
+        val knownEpoch = cursor?.epoch ?: gatewayReplayEpoch
+        val changed = forceReset || (knownEpoch != null && knownEpoch != epoch)
         replayCursors.put(sessionId, ReplayCursor(if (changed) null else cursor?.seq, epoch))
-        if (changed) listener.onReplayCursorReset(sessionId)
+        if (changed && (cursor != null || forceReset)) {
+            replayGeneration++
+            listener.onReplayCursorReset(sessionId)
+        }
         return changed
     }
 
-    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
+    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) =
+        respondToApproval(requestId, decision, expected = null)
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        respondToApproval(request.requestId, decision, expected = request)
+
+    private fun respondToApproval(requestId: String, decision: ApprovalDecision, expected: ApprovalRequest?) {
         // Validate everything before consuming the entry, so a failed call can be retried.
         val entry = pendingApprovals[requestId]
         if (entry == null) {
@@ -636,6 +722,7 @@ class WebSocketRpcTransport(
             if (expired) throw GatewayException(APPROVAL_EXPIRED)
             throw IllegalArgumentException("No pending approval with id $requestId")
         }
+        if (expected != null && entry.request !== expected) throw GatewayException(APPROVAL_EXPIRED)
         val c = current()
         if (entry.conn !== c) {
             if (pendingApprovals.remove(requestId, entry)) synchronized(emitLock) { expiredApprovals.put(requestId, Unit) }

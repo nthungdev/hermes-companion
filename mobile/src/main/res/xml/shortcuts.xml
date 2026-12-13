@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The target is not exported. Only this app and the launcher acting for it can start it. -->
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_chat"
+        android:shortcutShortLabel="@string/shortcut_new_chat_short"
+        android:shortcutLongLabel="@string/shortcut_new_chat_long">
+        <intent
+            android:action="com.hermes.mobile.launch.ROUTE"
+            android:targetClass="com.hermes.mobile.launch.RouteActivity"
+            android:targetPackage="@string/shortcut_target_package">
+            <extra
+                android:name="route"
+                android:value="new_chat" />
+        </intent>
+    </shortcut>
+</shortcuts>

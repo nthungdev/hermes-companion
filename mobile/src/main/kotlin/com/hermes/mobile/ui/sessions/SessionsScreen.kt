@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,16 +27,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.mobile.ui.CachedHistoryNotice
+import com.hermes.mobile.ui.chat.MessageSystemActions
+import com.hermes.mobile.ui.chat.RichMessageBubble
+import com.hermes.mobile.ui.chat.SelectMessageTextDialog
 import com.hermes.watch.protocol.TranscriptMessage
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,6 +62,7 @@ fun SessionsScreen(
     onCloseTranscript: () -> Unit,
     onReloadTranscript: () -> Unit,
     onContinueInChat: (SessionSummary) -> Unit,
+    canContinueInChat: Boolean = true,
     onOpenSetup: () -> Unit,
 ) {
     val selected = state.selectedSession
@@ -61,6 +73,7 @@ fun SessionsScreen(
             onBack = onCloseTranscript,
             onRetry = onReloadTranscript,
             onContinueInChat = { onContinueInChat(selected) },
+            canContinueInChat = canContinueInChat,
         )
         return
     }
@@ -145,7 +158,10 @@ fun SessionsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    state.errorMessage?.let { error ->
+                    if (state.offline) {
+                        item(key = "sessions-offline") { CachedHistoryNotice() }
+                    }
+                    state.errorMessage?.takeUnless { state.offline }?.let { error ->
                         item(key = "sessions-error") {
                             Text(
                                 text = error,
@@ -215,7 +231,32 @@ private fun TranscriptViewerScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onContinueInChat: () -> Unit,
+    canContinueInChat: Boolean,
 ) {
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
+    var selectingText by remember { mutableStateOf<String?>(null) }
+
+    fun showNotice(message: String) {
+        uiScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    selectingText?.let { text ->
+        SelectMessageTextDialog(
+            text = text,
+            onCopyAll = {
+                if (MessageSystemActions.copyText(context, "Hermes message", text)) {
+                    showNotice("Copied to clipboard")
+                }
+            },
+            onDismiss = { selectingText = null },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
             windowInsets = WindowInsets(0),
@@ -234,6 +275,7 @@ private fun TranscriptViewerScreen(
             actions = {
                 Button(
                     onClick = onContinueInChat,
+                    enabled = canContinueInChat,
                     modifier = Modifier.padding(end = 8.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -266,7 +308,7 @@ private fun TranscriptViewerScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Button(onClick = onContinueInChat) {
+                        Button(onClick = onContinueInChat, enabled = canContinueInChat) {
                             Text("Continue in Chat")
                         }
                     }
@@ -296,6 +338,18 @@ private fun TranscriptViewerScreen(
                 }
             }
             is TranscriptViewerState.Loaded -> {
+                if (transcriptState.offline || transcriptState.cached) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CachedHistoryNotice(offline = transcriptState.offline)
+                        if (transcriptState.offline) {
+                            Spacer(Modifier.weight(1f))
+                            OutlinedButton(onClick = onRetry) { Text("Retry") }
+                        }
+                    }
+                }
                 if (transcriptState.messages.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -308,58 +362,61 @@ private fun TranscriptViewerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text("No messages in this session", style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = onContinueInChat) {
+                            Button(onClick = onContinueInChat, enabled = canContinueInChat) {
                                 Text("Open in Chat")
                             }
                         }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (transcriptState.hasOlderMessages) {
-                            item(key = "older-note") {
-                                Text(
-                                    text = "Showing most recent messages in chronological order.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (transcriptState.hasOlderMessages) {
+                                item(key = "older-note") {
+                                    Text(
+                                        text = "Showing most recent messages in chronological order.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            items(transcriptState.messages.withIndex().toList(), key = { it.index }) { (_, msg) ->
+                                val isUser = msg.speaker == TranscriptMessage.Speaker.USER
+                                RichMessageBubble(
+                                    authorLabel = when {
+                                        msg.interrupted -> "Hermes · Interrupted"
+                                        isUser -> "You"
+                                        else -> "Hermes"
+                                    },
+                                    isUser = isUser,
+                                    text = msg.text,
+                                    onCopy = {
+                                        if (MessageSystemActions.copyText(context, "Hermes message", msg.text)) {
+                                            showNotice("Copied to clipboard")
+                                        }
+                                    },
+                                    onCopyCode = { code ->
+                                        if (MessageSystemActions.copyText(context, "Code snippet", code)) {
+                                            showNotice("Copied to clipboard")
+                                        }
+                                    },
+                                    onShare = {
+                                        if (!MessageSystemActions.shareText(context, msg.text)) {
+                                            showNotice("No app available to share text")
+                                        }
+                                    },
+                                    onSelectText = { selectingText = msg.text },
+                                    onLinkBlocked = { showNotice("Only http and https links can open in the browser") },
                                 )
                             }
                         }
-                        items(transcriptState.messages.withIndex().toList(), key = { it.index }) { (_, msg) ->
-                            val isUser = msg.speaker == TranscriptMessage.Speaker.USER
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-                            ) {
-                                Surface(
-                                    color = if (isUser) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.widthIn(max = 320.dp),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = if (isUser) "You" else "Hermes",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Text(
-                                            text = msg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
                 }
             }

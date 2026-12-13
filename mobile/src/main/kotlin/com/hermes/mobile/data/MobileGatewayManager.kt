@@ -1,34 +1,66 @@
 package com.hermes.mobile.data
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
+import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.TurnEventDelivery
 import com.hermes.watch.protocol.TurnSnapshot
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+data class GatewayProfileScope(
+    val demo: Boolean,
+    val profileId: String?,
+    val gatewayUrl: String?,
+    val ticketEndpoint: String?,
+) : AbstractCoroutineContextElement(Key) {
+    val cacheId: String? get() = if (demo) null else profileId
+
+    companion object Key : CoroutineContext.Key<GatewayProfileScope>
+}
+
+fun MobileSettingsState.gatewayScope(): GatewayProfileScope {
+    val profile = activeProfile.takeUnless { demoMode }
+    return GatewayProfileScope(demoMode, profile?.id, profile?.gatewayUrl, profile?.ticketEndpoint)
+}
 
 interface MobileGateway {
     val connectionState: StateFlow<ConnectionState>
     val events: SharedFlow<TurnEvent>
     val activeTurn: StateFlow<TurnSnapshot?>
     val isDemoMode: StateFlow<Boolean>
+
+    fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> = events.map { TurnEventDelivery(it) }
 
     suspend fun ensureConnected(): Result<ConnectionState.Connected>
     suspend fun reconnectActiveProfile(): Result<ConnectionState.Connected>
@@ -39,157 +71,215 @@ interface MobileGateway {
     suspend fun createSession(title: String? = null): String
     suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
     suspend fun resumeSession(sessionId: String)
+    suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean = false
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
+    suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        respondToApproval(request.requestId, decision)
     suspend fun cancelTurn(sessionId: String)
+    fun turnCanceller(): suspend (String) -> Unit = ::cancelTurn
+    fun isConnected(): Boolean = connectionState.value is ConnectionState.Connected
+    fun notificationRedactor(): (String) -> String = { Redaction.redact(it) }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MobileGatewayManager(
     private val configStore: MobileConfigRepository,
     private val realClient: HermesGatewayClient,
+    private val newRealClient: () -> HermesGatewayClient,
     private val demoClient: HermesGatewayClient,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) : MobileGateway {
-    private val demoModeFlow = MutableStateFlow(false)
-    override val isDemoMode: StateFlow<Boolean> = demoModeFlow
+    constructor(
+        configStore: MobileConfigRepository,
+        realClient: HermesGatewayClient,
+        demoClient: HermesGatewayClient,
+        scope: CoroutineScope,
+    ) : this(configStore, realClient, { realClient }, demoClient, scope)
 
-    private val activeClient = MutableStateFlow(realClient)
+    private data class ProfileClient(
+        val profile: GatewayProfileScope,
+        val client: HermesGatewayClient,
+        val baselineOrdinal: Long = client.currentEventOrdinal,
+        val generation: Long = 0L,
+    )
+
+    private val activeClient = MutableStateFlow<ProfileClient?>(null)
     private val connectMutex = Mutex()
-    private var connectedSignature: String? = null
+    private var connectedConfig: GatewayConfig? = null
+    @Volatile private var connectedToken: String? = null
+    @Volatile private var connectionGeneration = 0L
+
+    override val isDemoMode: StateFlow<Boolean> =
+        configStore.settings.map { it.demoMode }.stateIn(scope, SharingStarted.Eagerly, false)
 
     override val connectionState: StateFlow<ConnectionState> =
-        activeClient.flatMapLatest { it.connectionState }
+        activeClient.flatMapLatest { it?.client?.connectionState ?: flowOf(ConnectionState.Disconnected) }
             .stateIn(scope, SharingStarted.Eagerly, ConnectionState.Disconnected)
 
     override val events: SharedFlow<TurnEvent> =
-        activeClient.flatMapLatest { it.events }
-            .shareIn(scope, SharingStarted.Eagerly, replay = 0)
+        activeClient.flatMapLatest { it?.client?.events ?: emptyFlow() }
+            .buffer(0).shareIn(scope, SharingStarted.Eagerly, replay = 0)
 
     override val activeTurn: StateFlow<TurnSnapshot?> =
-        activeClient.flatMapLatest { it.activeTurn }
+        activeClient.flatMapLatest { it?.client?.activeTurn ?: flowOf(null) }
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
         scope.launch {
-            configStore.settings.collect { settings ->
-                val changedMode = demoModeFlow.value != settings.demoMode
-                demoModeFlow.value = settings.demoMode
-                val targetClient = if (settings.demoMode) demoClient else realClient
-                if (activeClient.value !== targetClient) {
-                    activeClient.value.disconnect()
-                    connectedSignature = null
-                    activeClient.value = targetClient
-                } else if (changedMode) {
-                    connectedSignature = null
+            configStore.settings.map { it.gatewayScope() }.distinctUntilChanged().collect {
+                connectMutex.withLock {
+                    // Recheck after acquiring the lock. A network call may have switched profiles first.
+                    if (activeClient.value?.profile != configStore.settings.first().gatewayScope()) {
+                        disconnect()
+                    }
                 }
             }
         }
     }
 
-    override suspend fun ensureConnected(): Result<ConnectionState.Connected> = connectMutex.withLock {
-        val settings = configStore.settings.first()
-        val client = if (settings.demoMode) demoClient else realClient
-        if (activeClient.value !== client) {
-            activeClient.value.disconnect()
-            connectedSignature = null
-            activeClient.value = client
-        }
-
-        if (settings.demoMode) {
-            val current = client.connectionState.value
-            if (current is ConnectionState.Connected) return@withLock Result.success(current)
-            return@withLock client.connect(GatewayConfig(baseUrl = "https://demo.hermes.local"))
-        }
-
-        val profile = settings.activeProfile
-            ?: return@withLock Result.failure(IllegalStateException("Configure a gateway in the Watch tab first"))
-        if (profile.gatewayUrl.isBlank()) {
-            return@withLock Result.failure(IllegalStateException("Configure a gateway URL in the Watch tab first"))
-        }
-        val token = configStore.readToken(profile.id)
-        val signature = "${profile.id}|${profile.gatewayUrl}|${profile.ticketEndpoint}|${token.orEmpty()}"
-        val current = client.connectionState.value
-        if (current is ConnectionState.Connected && connectedSignature == signature) {
-            return@withLock Result.success(current)
-        }
-        val config = GatewayConfig(
-            baseUrl = profile.gatewayUrl,
-            token = token,
-            ticketEndpoint = profile.ticketEndpoint,
-            model = profile.modelOverride,
-        )
-        return@withLock client.connect(config).onSuccess {
-            connectedSignature = signature
-        }
+    override fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> {
+        val initialClient = activeClient.value?.takeIf { it.profile == profile }
+        val initialOrdinal = initialClient?.client?.currentEventOrdinal ?: 0L
+        return activeClient.flatMapLatest { bound ->
+            if (bound?.profile != profile) {
+                emptyFlow()
+            } else {
+                val after = if (bound === initialClient) initialOrdinal else bound.baselineOrdinal
+                bound.client.eventDeliveriesFrom(after)
+            }
+        }.buffer(0)
     }
 
-    override suspend fun reconnectActiveProfile(): Result<ConnectionState.Connected> = connectMutex.withLock {
-        connectedSignature = null
-        activeClient.value.disconnect()
-        val settings = configStore.settings.first()
-        val client = if (settings.demoMode) demoClient else realClient
-        activeClient.value = client
-        if (settings.demoMode) {
-            return@withLock client.connect(GatewayConfig(baseUrl = "https://demo.hermes.local"))
+    override suspend fun ensureConnected(): Result<ConnectionState.Connected> =
+        connectionResult { connect() }
+
+    override suspend fun reconnectActiveProfile(): Result<ConnectionState.Connected> =
+        connectionResult { connect(reconnect = true) }
+
+    private suspend fun connectionResult(
+        open: suspend () -> Pair<HermesGatewayClient, ConnectionState.Connected>,
+    ): Result<ConnectionState.Connected> = try {
+        Result.success(open().second)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    private suspend fun connect(reconnect: Boolean = false): Pair<HermesGatewayClient, ConnectionState.Connected> {
+        val expected = currentCoroutineContext()[GatewayProfileScope]
+        val client = connectMutex.withLock {
+            val settings = configStore.settings.first()
+            val profile = settings.gatewayScope()
+            check(expected == null || expected == profile) { "The gateway profile changed" }
+            val config = if (profile.demo) {
+                GatewayConfig(baseUrl = "https://demo.hermes.local")
+            } else {
+                val url = profile.gatewayUrl?.takeIf { it.isNotBlank() }
+                    ?: error("Configure a gateway URL in the Watch tab first")
+                GatewayConfig(
+                    baseUrl = url,
+                    token = configStore.readToken(profile.profileId),
+                    ticketEndpoint = profile.ticketEndpoint,
+                    model = settings.activeProfile?.modelOverride,
+                )
+            }
+            check(configStore.settings.first().gatewayScope() == profile) { "The gateway profile changed" }
+
+            if (activeClient.value?.profile != profile) disconnect()
+            val bound = activeClient.value ?: ProfileClient(
+                profile = profile,
+                client = if (profile.demo) demoClient else newRealClient(),
+                generation = ++connectionGeneration,
+            ).also { activeClient.value = it }
+            val state = bound.client.connectionState.value
+            if (reconnect || config != connectedConfig || state is ConnectionState.Disconnected || state is ConnectionState.Failed) {
+                connectedConfig = null
+                connectedToken = null
+                val updated = bound.copy(generation = ++connectionGeneration)
+                activeClient.value = updated
+                if (reconnect) updated.client.disconnect()
+                val connected = updated.client.connect(config).getOrThrow()
+                connectedConfig = config
+                connectedToken = config.token
+                return updated.client to connected
+            }
+            bound
         }
-        val profile = settings.activeProfile
-            ?: return@withLock Result.failure(IllegalStateException("No gateway profile configured"))
-        if (profile.gatewayUrl.isBlank()) {
-            return@withLock Result.failure(IllegalStateException("Gateway URL is empty"))
+        // An open WebSocket handles its own reconnect and replay. Wait outside the connection lock.
+        val connected = client.client.connectionState.first {
+            it is ConnectionState.Connected || it is ConnectionState.Failed || it is ConnectionState.Disconnected
         }
-        val token = configStore.readToken(profile.id)
-        val signature = "${profile.id}|${profile.gatewayUrl}|${profile.ticketEndpoint}|${token.orEmpty()}"
-        return@withLock client.connect(
-            GatewayConfig(
-                baseUrl = profile.gatewayUrl,
-                token = token,
-                ticketEndpoint = profile.ticketEndpoint,
-                model = profile.modelOverride,
-            ),
-        ).onSuccess {
-            connectedSignature = signature
-        }
+        check(connected is ConnectionState.Connected) { "The gateway is disconnected" }
+        check(activeClient.value?.client === client.client) { "The gateway profile changed" }
+        return client.client to connected
+    }
+
+    private suspend fun disconnect() {
+        val old = activeClient.value
+        activeClient.value = null
+        connectedConfig = null
+        connectedToken = null
+        connectionGeneration++
+        old?.client?.disconnect()
     }
 
     override suspend fun healthCheck(config: GatewayConfig): HealthResult =
-        if (demoModeFlow.value) demoClient.healthCheck(config) else realClient.healthCheck(config)
+        if (isDemoMode.value) demoClient.healthCheck(config) else realClient.healthCheck(config)
 
-    override suspend fun describeRuntime(): RuntimeInfo {
-        ensureConnected().getOrThrow()
-        return activeClient.value.describeRuntime()
-    }
+    override suspend fun describeRuntime(): RuntimeInfo = connect().first.describeRuntime()
 
-    override suspend fun listSessions(limit: Int): List<SessionSummary> {
-        ensureConnected().getOrThrow()
-        return activeClient.value.listSessions(limit)
-    }
+    override suspend fun listSessions(limit: Int): List<SessionSummary> = connect().first.listSessions(limit)
 
-    override suspend fun getTranscript(sessionId: String): SessionTranscript {
-        ensureConnected().getOrThrow()
-        return activeClient.value.getTranscript(sessionId)
-    }
+    override suspend fun getTranscript(sessionId: String): SessionTranscript = connect().first.getTranscript(sessionId)
 
-    override suspend fun createSession(title: String?): String {
-        ensureConnected().getOrThrow()
-        return activeClient.value.createSession(title)
-    }
+    override suspend fun createSession(title: String?): String = connect().first.createSession(title)
 
-    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
-        ensureConnected().getOrThrow()
-        val effectiveModel = model ?: configStore.settings.first().activeProfile?.modelOverride
-        return activeClient.value.submitPrompt(sessionId, text, effectiveModel)
-    }
+    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String =
+        connect().first.submitPrompt(sessionId, text, model)
 
-    override suspend fun resumeSession(sessionId: String) {
-        ensureConnected().getOrThrow()
-        activeClient.value.resumeSession(sessionId)
-    }
+    override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean =
+        connect().first.resumeTurn(sessionId, turnId, cursor)
+
+    override suspend fun resumeSession(sessionId: String) =
+        connect().first.resumeSession(sessionId)
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
-        activeClient.value.respondToApproval(requestId, decision)
+        currentClient().respondToApproval(requestId, decision)
+    }
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        currentClient().respondToApproval(request, decision)
+    }
+
+    override fun turnCanceller(): suspend (String) -> Unit {
+        val bound = activeClient.value ?: return {}
+        val generation = bound.generation
+        return { sessionId ->
+            if (activeClient.value?.let { it.client === bound.client && it.generation == generation } == true) {
+                bound.client.cancelTurn(sessionId)
+            }
+        }
+    }
+
+    override fun isConnected(): Boolean = activeClient.value?.client?.connectionState?.value is ConnectionState.Connected
+
+    override fun notificationRedactor(): (String) -> String {
+        val token = connectedToken?.takeIf { it.isNotEmpty() }
+        return { text -> Redaction.redact(token?.let { text.replace(it, Redaction.MASK) } ?: text) }
     }
 
     override suspend fun cancelTurn(sessionId: String) {
-        activeClient.value.cancelTurn(sessionId)
+        currentClient().cancelTurn(sessionId)
+    }
+
+    private suspend fun currentClient(): HermesGatewayClient {
+        val bound = activeClient.value ?: error("The gateway is disconnected")
+        val expected = currentCoroutineContext()[GatewayProfileScope] ?: configStore.settings.first().gatewayScope()
+        check(bound.profile == expected) { "The gateway profile changed" }
+        return bound.client
     }
 }
+
+internal suspend fun <T> GatewayProfileScope?.runForProfile(block: suspend () -> T): T =
+    if (this == null) block() else withContext(this) { block() }

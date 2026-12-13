@@ -1,11 +1,13 @@
 package com.hermes.watch.protocol.transport
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 
 /** Callbacks a transport uses to report events and state changes after [GatewayTransport.connect]. */
@@ -41,7 +43,14 @@ interface GatewayTransport {
 
     suspend fun resumeSession(sessionId: String)
 
+    suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean = false
+
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
+
+    /** Answers only this delivered request instance, even if its ID is reused. */
+    suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        throw UnsupportedOperationException("Approvals bound to a request are unavailable")
+    }
 
     suspend fun cancelTurn(sessionId: String)
 }

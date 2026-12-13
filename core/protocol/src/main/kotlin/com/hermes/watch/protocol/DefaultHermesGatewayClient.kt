@@ -16,12 +16,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
@@ -51,6 +54,31 @@ class DefaultHermesGatewayClient(
 
     private val _events = MutableSharedFlow<TurnEvent>(extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val events: SharedFlow<TurnEvent> = _events.asSharedFlow()
+
+    private val _eventDeliveries = MutableSharedFlow<TurnEventDelivery>(
+        replay = 512,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private var eventOrdinal = 0L
+
+    override val currentEventOrdinal: Long
+        get() = synchronized(eventLock) { eventOrdinal }
+
+    override val eventDeliveries: Flow<TurnEventDelivery> = flow {
+        val after = synchronized(eventLock) { eventOrdinal }
+        emitAll(eventDeliveriesFrom(after))
+    }
+
+    override fun eventDeliveriesFrom(afterOrdinal: Long): Flow<TurnEventDelivery> = flow {
+        var expectedNext = afterOrdinal + 1
+        _eventDeliveries.collect { delivery ->
+            val ord = delivery.ordinal
+            if (ord != null && ord <= afterOrdinal) return@collect
+            val gapped = delivery.gapBefore || (ord != null && ord > expectedNext)
+            if (ord != null) expectedNext = ord + 1
+            emit(if (gapped && !delivery.gapBefore) delivery.copy(gapBefore = true) else delivery)
+        }
+    }
 
     private val _activeTurn = MutableStateFlow<TurnSnapshot?>(null)
     override val activeTurn: StateFlow<TurnSnapshot?> = _activeTurn.asStateFlow()
@@ -133,11 +161,14 @@ class DefaultHermesGatewayClient(
         synchronized(eventLock) {
             val turnKey = event.turnId
             if (turnKey != null && turnKey in finishedTurns) return
-            if (turnKey != null && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
+            if (turnKey != null && (event is TurnEvent.TurnCompleted ||
+                    event is TurnEvent.TurnFailed && !event.replayUnavailable)
+            ) {
                 finishedTurns += turnKey
                 if (finishedTurns.size > 64) finishedTurns.remove(finishedTurns.first())
             }
             _events.tryEmit(event)
+            _eventDeliveries.tryEmit(TurnEventDelivery(event, ++eventOrdinal))
             _activeTurn.value = TurnAssembler.reduce(_activeTurn.value, event)
         }
     }
@@ -209,8 +240,16 @@ class DefaultHermesGatewayClient(
 
     override suspend fun resumeSession(sessionId: String) = requireTransport().resumeSession(sessionId)
 
+    override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean {
+        synchronized(eventLock) { finishedTurns.remove(turnId) }
+        return requireTransport().resumeTurn(sessionId, turnId, cursor)
+    }
+
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) =
         requireTransport().respondToApproval(requestId, decision)
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        requireTransport().respondToApproval(request, decision)
 
     override suspend fun cancelTurn(sessionId: String) = requireTransport().cancelTurn(sessionId)
 
