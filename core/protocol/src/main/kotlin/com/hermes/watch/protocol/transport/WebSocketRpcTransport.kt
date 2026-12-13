@@ -353,12 +353,19 @@ class WebSocketRpcTransport(
         }
     }
 
-    private fun handleApprovalRequest(c: Connection, rpcId: JsonElement, params: JsonElement?) {
+    private fun handleApprovalRequest(
+        c: Connection,
+        rpcId: JsonElement,
+        params: JsonElement?,
+        fallbackSessionId: String? = null,
+        fromReplay: Boolean = false,
+    ) {
         if (c.approvalsSupported != true) {
             c.ws.send(JsonRpcCodec.encodeError(rpcId, -32601, "Approval requests were not negotiated"))
             return
         }
         val p = params?.let { decodeOrNull(ApprovalRequestParams.serializer(), it) } ?: ApprovalRequestParams()
+        val effectiveSessionId = p.sessionId ?: fallbackSessionId ?: synchronized(emitLock) { inFlight?.sessionId }
         val requestId = p.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString()
         val toolName = p.toolName ?: p.tool ?: p.kind ?: "tool"
         val summary = p.summary?.takeIf { it.isNotBlank() }
@@ -373,7 +380,7 @@ class WebSocketRpcTransport(
             ?: "Tool action"
         val request = ApprovalRequest(
             requestId = requestId,
-            sessionId = p.sessionId,
+            sessionId = effectiveSessionId,
             turnId = p.turnId,
             toolName = toolName,
             summary = summary,
@@ -381,12 +388,25 @@ class WebSocketRpcTransport(
             actionable = true,
         )
         synchronized(emitLock) {
-            if (pendingApprovals.putIfAbsent(requestId, PendingApproval(c, rpcId, request)) != null) {
+            val existing = pendingApprovals.putIfAbsent(requestId, PendingApproval(c, rpcId, request))
+            if (existing != null) {
+                if (fromReplay && existing.conn === c) {
+                    if (existing.request.sessionId == null || existing.request.sessionId == effectiveSessionId) {
+                        listener.onEvent(
+                            TurnEvent.ApprovalRequested(
+                                effectiveSessionId,
+                                existing.request.turnId ?: p.turnId,
+                                existing.request,
+                            ),
+                        )
+                    }
+                    return
+                }
                 // Never let a second request overwrite the rpc id the user's answer goes to.
                 c.ws.send(JsonRpcCodec.encodeError(rpcId, -32600, "Duplicate approval request_id"))
                 return
             }
-            listener.onEvent(TurnEvent.ApprovalRequested(p.sessionId, p.turnId, request))
+            listener.onEvent(TurnEvent.ApprovalRequested(effectiveSessionId, p.turnId, request))
         }
     }
 
@@ -567,7 +587,13 @@ class WebSocketRpcTransport(
             }
             replay.openRequests.forEach { req ->
                 if (req.method == RpcMethods.APPROVAL || req.method == RpcMethods.APPROVAL_REQUEST) {
-                    handleApprovalRequest(c, JsonPrimitive(req.id), req.params)
+                    handleApprovalRequest(
+                        c,
+                        JsonPrimitive(req.id),
+                        req.params,
+                        fallbackSessionId = sessionId,
+                        fromReplay = true,
+                    )
                 }
             }
         }
