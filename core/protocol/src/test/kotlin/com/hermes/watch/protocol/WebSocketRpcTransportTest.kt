@@ -329,14 +329,17 @@ class WebSocketRpcTransportTest {
         client.connect(config()).getOrThrow()
         val firstSocket = gateway.awaitSocket()
         client.submitPrompt("s1", "hi")
-        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }
+        val oldRequest = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-reopen" }!!
+            .pendingApproval!!
 
         firstSocket.close(1001, "going away")
 
         val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.summary == "ls -la" }!!
         assertEquals("ap-reopen", waiting.pendingApproval!!.requestId)
         assertEquals("terminal", waiting.pendingApproval.toolName)
-        client.respondToApproval("ap-reopen", ApprovalDecision.ALLOW_ONCE)
+        val failure = runCatching { client.respondToApproval(oldRequest, ApprovalDecision.ALLOW_ONCE) }
+        assertTrue(failure.exceptionOrNull() is GatewayException)
+        client.respondToApproval(waiting.pendingApproval, ApprovalDecision.ALLOW_ONCE)
 
         val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-99" }
         assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
@@ -477,6 +480,34 @@ class WebSocketRpcTransportTest {
         val failure = runCatching { client.createSession("x") }.exceptionOrNull()
         assertTrue(failure is GatewayException)
         assertTrue(failure!!.message!!.contains("timed out"))
+    }
+
+    @Test
+    fun coOccurringTurnEventApprovalDoesNotOverwriteRpcBoundApproval() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+            gateway.approvalRequest(ws, "\"srv-12\"", "ap-dup")
+            gateway.turnEvent(
+                ws,
+                2,
+                "approval.request",
+                """{"request_id":"ap-dup","tool_name":"terminal","summary":"from event"}""",
+            )
+            gateway.turnEvent(ws, 3, "assistant.commentary", """{"text":"waiting"}""")
+        }
+        client.connect(config()).getOrThrow()
+        client.submitPrompt("s1", "hi")
+        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-dup" }!!
+        client.activeTurn.awaitFirst { it?.lastSeq == 3L }
+
+        val currentApproval = client.activeTurn.value!!.pendingApproval!!
+        assertTrue(currentApproval === waiting.pendingApproval)
+        assertTrue(currentApproval.actionable)
+        client.respondToApproval(currentApproval, ApprovalDecision.ALLOW_ONCE)
+
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-12" }
+        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
     }
 
     @Test

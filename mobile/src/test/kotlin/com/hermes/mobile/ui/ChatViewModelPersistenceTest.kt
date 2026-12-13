@@ -12,10 +12,17 @@ import com.hermes.mobile.data.history.CachedMessage
 import com.hermes.mobile.data.history.ChatHistoryDatabase
 import com.hermes.mobile.data.history.RoomChatHistoryRepository
 import com.hermes.mobile.data.history.UnfinishedTurn
+import com.hermes.mobile.notifications.ChatDestination
+import com.hermes.mobile.notifications.ChatGateway
+import com.hermes.mobile.notifications.ChatTurnNotifications
+import com.hermes.mobile.notifications.TurnResult
 import com.hermes.mobile.testing.FakeMobileConfigStore
 import com.hermes.mobile.testing.FakeMobileGateway
 import com.hermes.mobile.ui.chat.ChatViewModel
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TranscriptMessage
@@ -26,6 +33,7 @@ import com.hermes.watch.protocol.TurnEventDelivery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -35,6 +43,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -557,6 +567,167 @@ class ChatViewModelPersistenceTest {
                 vm.viewModelScope.coroutineContext.job.cancelAndJoin()
             }
         }
+    }
+
+    @Test
+    fun notificationTapOpensPersistedChatImmediatelyAndRejectsOtherProfileDestination() = runTest {
+        val otherProfile = GatewayProfile("other", "Other", "https://other.example")
+        val targetSession = SessionSummary("session-notify", "Notify chat", 10L, "Cached reply")
+        val cachedMessages = listOf(
+            CachedMessage(TranscriptMessage.Speaker.USER, "Check disk"),
+            CachedMessage(TranscriptMessage.Speaker.HERMES, "Cached reply"),
+        )
+        val refreshedReply = "Refreshed reply"
+        val delegate = FakeMobileGateway(
+            transcripts = mutableMapOf(
+                targetSession.id to SessionTranscript.Available(
+                    listOf(
+                        TranscriptMessage(TranscriptMessage.Speaker.USER, "Check disk"),
+                        TranscriptMessage(TranscriptMessage.Speaker.HERMES, refreshedReply),
+                    ),
+                ),
+            ),
+        )
+        val gateway = ReplayGateway(canResume = false, delegate = delegate)
+
+        withRepository { repository ->
+            repository.saveChat(profile.id, targetSession, CachedHistory(cachedMessages))
+            val vm = ChatViewModel(gateway, config, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+
+                assertFalse(
+                    vm.openNotification(
+                        ChatDestination(ChatGateway(otherProfile.id, otherProfile.gatewayUrl, false), targetSession.id),
+                    ),
+                )
+                assertNull(vm.state.value.sessionId)
+
+                val opened = vm.openNotification(
+                    ChatDestination(ChatGateway(profile.id, profile.gatewayUrl, false), targetSession.id),
+                )
+                assertTrue(opened)
+                val cachedState = vm.state.first { it.sessionId == targetSession.id && it.messages.size == 2 }
+                assertEquals(listOf("Check disk", "Cached reply"), cachedState.messages.map { it.text })
+
+                val refreshed = vm.state.first {
+                    it.messages.lastOrNull()?.text == refreshedReply && !it.showingCached
+                }
+                assertEquals(listOf(targetSession.id), gateway.transcriptRequests)
+                assertEquals(listOf("Check disk", refreshedReply), refreshed.messages.map { it.text })
+                assertEquals(targetSession.id, repository.activeChat(profile.id)?.session?.id)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun backgroundTurnPersistsCompletedReplyAndPostsRedactedNotification() = runTest {
+        val notifications = PersistenceTestNotifications()
+        val delegate = FakeMobileGateway()
+        val gateway = object : MobileGateway by delegate {
+            private val _deliveries = MutableSharedFlow<TurnEventDelivery>(extraBufferCapacity = 32)
+            override fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> = _deliveries.asSharedFlow()
+            override fun notificationRedactor(): (String) -> String = { Redaction.redact(it) }
+            suspend fun emit(event: TurnEvent) {
+                delegate._events.emit(event)
+                _deliveries.emit(TurnEventDelivery(event))
+            }
+        }
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository, notifications)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("Check containers")
+                vm.state.first { it.liveTurn?.turnId == "turn-1" }
+
+                val request = ApprovalRequest(
+                    requestId = "req-bg",
+                    sessionId = "session-1",
+                    turnId = "turn-1",
+                    toolName = "terminal",
+                    summary = "Bearer secret-token",
+                    argumentsJson = "{}",
+                    actionable = true,
+                )
+                gateway.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", request))
+                vm.state.first { it.liveTurn?.pendingApproval?.requestId == "req-bg" }
+                assertEquals(listOf(request to "Bearer ***"), notifications.approvals)
+
+                val job = vm.respondToApprovalFromNotification("req-bg", ApprovalDecision.ALLOW_ONCE)
+                assertNotNull(job)
+                job!!.join()
+                gateway.emit(TurnEvent.TextDelta("session-1", "turn-1", "All healthy ", seq = 1L, replayEpoch = "ep-1"))
+                gateway.emit(TurnEvent.TurnCompleted("session-1", "turn-1", "Bearer secret-token ok", seq = 2L, replayEpoch = "ep-1"))
+
+                val completed = vm.state.first { it.liveTurn == null && it.messages.size == 2 }
+                assertEquals("Bearer secret-token ok", completed.messages.last().text)
+                assertEquals("Bearer secret-token ok", repository.latestReply(profile.id).first { it != null })
+                testScheduler.advanceUntilIdle()
+                assertEquals(listOf(TurnResult.Reply("Bearer *** ok")), notifications.results)
+                assertEquals(1, notifications.destinations.size)
+                assertEquals("session-1", notifications.destinations.single().sessionId)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun permanentDisconnectStopsNotificationWhileKeepingInterruptedCheckpointForResume() = runTest {
+        val notifications = PersistenceTestNotifications()
+        val delegate = FakeMobileGateway()
+        val gateway = object : MobileGateway by delegate {
+            private val _deliveries = MutableSharedFlow<TurnEventDelivery>(extraBufferCapacity = 32)
+            override fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> = _deliveries.asSharedFlow()
+            override fun isConnected(): Boolean = delegate._connectionState.value is ConnectionState.Connected
+            suspend fun emit(event: TurnEvent) {
+                delegate._events.emit(event)
+                _deliveries.emit(TurnEventDelivery(event))
+            }
+        }
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository, notifications)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("Check status")
+                vm.state.first { it.liveTurn?.turnId == "turn-1" }
+
+                gateway.emit(TurnEvent.TextDelta("session-1", "turn-1", "All services ", seq = 7L, replayEpoch = "epoch-1"))
+                vm.state.first { it.liveTurn?.streamingText == "All services " }
+                withContext(Dispatchers.Default) {
+                    withTimeout(5_000) {
+                        while (repository.history(profile.id, "session-1")?.unfinishedTurn?.partialText != "All services ") {
+                            delay(10)
+                        }
+                    }
+                }
+
+                delegate._connectionState.value = ConnectionState.Disconnected
+                val interrupted = vm.state.first { it.liveTurn?.interrupted == true }
+                testScheduler.advanceUntilIdle()
+                assertEquals("All services ", interrupted.liveTurn?.streamingText)
+                assertEquals(listOf(TurnResult.Failed), notifications.results)
+
+                val saved = repository.history(profile.id, "session-1")
+                assertEquals(UnfinishedTurn("turn-1", TurnCursor(7L, "epoch-1"), "All services "), saved?.unfinishedTurn)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    private class PersistenceTestNotifications : ChatTurnNotifications {
+        val destinations = mutableListOf<ChatDestination>()
+        val approvals = mutableListOf<Pair<ApprovalRequest?, String>>()
+        val results = mutableListOf<TurnResult>()
+        override fun started() = Unit
+        override fun sessionReady(destination: ChatDestination) { destinations += destination }
+        override fun approvalChanged(approval: ApprovalRequest?, safeSummary: String) { approvals += approval to safeSummary }
+        override fun finished(result: TurnResult) { results += result }
     }
 
     private suspend fun saveCheckpoint(savedCursor: TurnCursor = cursor) {

@@ -17,6 +17,8 @@ import com.hermes.mobile.data.MobileTinkAead
 import com.hermes.mobile.data.history.ChatHistoryDatabase
 import com.hermes.mobile.data.history.ChatHistoryRepository
 import com.hermes.mobile.data.history.RoomChatHistoryRepository
+import com.hermes.mobile.notifications.TurnNotifications
+import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.watch.protocol.ConnectionState
@@ -95,6 +97,11 @@ class MobileContainer(private val context: Context) {
             }
         })
     }
+
+    internal val turnNotifications by lazy { TurnNotifications(context) }
+
+    // The foreground service and every activity instance operate on the same phone chat.
+    internal val chatViewModel by lazy { ChatViewModel(gateway, configStore, history, turnNotifications) }
 
     val watchSync: WatchSyncGateway by lazy {
         PlayServicesWatchSyncGateway(context)

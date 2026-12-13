@@ -354,8 +354,8 @@ class WebSocketRpcTransport(
                 // Approvals the server announces as events (not as requests) cannot be answered here.
                 if (!pendingApprovals.containsKey(event.request.requestId)) {
                     listener.onEvent(event.copy(request = event.request.copy(actionable = false)))
-                    return
                 }
+                return
             }
             val turn = inFlight?.takeIf { it.sessionId == session }
             if (turn != null && (turn.turnId == null || event.turnId == null || turn.turnId == event.turnId)) {
@@ -680,7 +680,13 @@ class WebSocketRpcTransport(
         return changed
     }
 
-    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
+    override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) =
+        respondToApproval(requestId, decision, expected = null)
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        respondToApproval(request.requestId, decision, expected = request)
+
+    private fun respondToApproval(requestId: String, decision: ApprovalDecision, expected: ApprovalRequest?) {
         // Validate everything before consuming the entry, so a failed call can be retried.
         val entry = pendingApprovals[requestId]
         if (entry == null) {
@@ -688,6 +694,7 @@ class WebSocketRpcTransport(
             if (expired) throw GatewayException(APPROVAL_EXPIRED)
             throw IllegalArgumentException("No pending approval with id $requestId")
         }
+        if (expected != null && entry.request !== expected) throw GatewayException(APPROVAL_EXPIRED)
         val c = current()
         if (entry.conn !== c) {
             if (pendingApprovals.remove(requestId, entry)) synchronized(emitLock) { expiredApprovals.put(requestId, Unit) }

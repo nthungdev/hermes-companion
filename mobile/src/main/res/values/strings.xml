@@ -1,3 +1,18 @@
 <resources>
     <string name="app_name">Hermes</string>
+    <string name="notification_working">Hermes is working</string>
+    <string name="notification_cancel">Cancel</string>
+    <string name="notification_approve">Approve</string>
+    <string name="notification_deny">Deny</string>
+    <string name="notification_approval_title">Hermes tool approval</string>
+    <string name="notification_approval_body">Open Chat to review the tool request.</string>
+    <string name="notification_reply_title">Hermes replied</string>
+    <string name="notification_update_title">Hermes chat update</string>
+    <string name="notification_open_chat">Open Chat to see the turn.</string>
+    <string name="notification_failure_title">Hermes could not finish</string>
+    <string name="notification_failure_body">Open Chat to see what happened.</string>
+    <string name="notification_turn_timeout">Android stopped background work for this turn</string>
+    <string name="notification_channel_approvals">Tool approvals</string>
+    <string name="notification_channel_replies">Chat replies</string>
+    <string name="notification_channel_work">Active turns</string>
 </resources>

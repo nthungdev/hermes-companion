@@ -13,6 +13,10 @@ import com.hermes.mobile.data.history.UnfinishedTurn
 import com.hermes.mobile.data.history.reconcileHistory
 import com.hermes.mobile.data.runForProfile
 import com.hermes.mobile.data.MobileGateway
+import com.hermes.mobile.notifications.ChatDestination
+import com.hermes.mobile.notifications.ChatGateway
+import com.hermes.mobile.notifications.ChatTurnNotifications
+import com.hermes.mobile.notifications.TurnResult
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
@@ -30,6 +34,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -90,11 +95,18 @@ data class ChatUiState(
     }
 }
 
-class ChatViewModel(
+class ChatViewModel internal constructor(
     private val gateway: MobileGateway,
     private val configStore: MobileConfigRepository,
     private val history: ChatHistoryRepository? = null,
+    private val notifications: ChatTurnNotifications? = null,
 ) : ViewModel() {
+    internal constructor(
+        gateway: MobileGateway,
+        configStore: MobileConfigRepository,
+        notifications: ChatTurnNotifications?,
+    ) : this(gateway, configStore, history = null, notifications = notifications)
+
     private val _state = MutableStateFlow(ChatUiState(loadingSession = history != null))
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
@@ -131,6 +143,11 @@ class ChatViewModel(
     private var sessionSummary: SessionSummary? = null
     private var hasOlderMessages = false
     private val historyWrites = Mutex()
+    private var turnGateway: ChatGateway? = null
+    private var sessionGateway: ChatGateway? = null
+    private var cancelSubmittedTurn: (suspend (String) -> Unit)? = null
+    private var notificationRedactor: (String) -> String = { it }
+    private val resolvedApprovalIds = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
@@ -164,7 +181,16 @@ class ChatViewModel(
                         },
                     )
                 }
-                if (connected && sessionLoad?.isActive != true &&
+                if (!connected && cancelSubmittedTurn != null &&
+                    (connection is ConnectionState.Disconnected || connection is ConnectionState.Failed) &&
+                    !gateway.isConnected()
+                ) {
+                    if (history == null) {
+                        failActiveTurn("Gateway connection lost")
+                    } else {
+                        finishTurn(TurnResult.Failed)
+                    }
+                } else if (connected && sessionLoad?.isActive != true &&
                     (current.offline || current.liveTurn?.interrupted == true || replayLost)
                 ) {
                     if (automaticReplay && current.liveTurn?.turnId != null && !streamGap && !replayLost) {
@@ -181,7 +207,11 @@ class ChatViewModel(
         viewModelScope.launch {
             configStore.settings.collect { settings ->
                 val scope = settings.gatewayScope()
-                if (history != null && scope != profile) setProfile(scope)
+                if (history != null && scope != profile) {
+                    setProfile(scope)
+                } else if (history == null && turnGateway?.let { it != ChatGateway(settings) } == true) {
+                    failActiveTurn("Gateway profile changed")
+                }
                 _state.update { it.copy(quickPrompts = settings.quickPrompts, isDemoMode = settings.demoMode) }
             }
         }
@@ -194,6 +224,7 @@ class ChatViewModel(
         profileReady = false
         sessionSummary = null
         hasOlderMessages = false
+        sessionGateway = null
         lastReplayGeneration = (gateway.connectionState.value as? ConnectionState.Connected)?.replayGeneration
         _state.value = ChatUiState(
             quickPrompts = _state.value.quickPrompts,
@@ -218,8 +249,10 @@ class ChatViewModel(
             try {
                 clearSelection?.join()
                 val saved = scope.cacheId?.let { history?.activeChat(it) }
+                val target = ChatGateway(configStore.settings.first())
                 profileReady = true
                 if (saved != null) {
+                    sessionGateway = target
                     showCachedChat(saved)
                     refreshSelectedChat(scope, saved.session)
                 } else {
@@ -238,12 +271,18 @@ class ChatViewModel(
         _state.update { it.copy(draftPrompt = value, errorMessage = null) }
     }
 
+    fun canSendPrompt(overrideText: String? = null): Boolean =
+        !(overrideText ?: _state.value.draftPrompt).isBlank() &&
+            !_state.value.isTurnActive && !_state.value.loadingSession
+
     fun sendPrompt(overrideText: String? = null) {
         val prompt = (overrideText ?: _state.value.draftPrompt).trim()
-        if (!profileReady || prompt.isEmpty() || _state.value.isTurnActive || _state.value.loadingSession) return
+        if (!profileReady || !canSendPrompt(overrideText)) return
         // Do not let a background refresh replace messages once the user starts a turn.
         sessionLoad?.cancel()
         streamGap = false
+        resolvedApprovalIds.clear()
+        notifications?.started()
         val scope = profile
 
         _state.update { current ->
@@ -266,7 +305,17 @@ class ChatViewModel(
             try {
                 cancellation?.join()
                 clearSelection?.join()
+                val target = ChatGateway(configStore.settings.first())
+                turnGateway = target
+                _state.value.sessionId?.takeIf { sessionGateway == target }?.let {
+                    notifications?.sessionReady(ChatDestination(target, it))
+                }
+                check(sessionGateway == null || sessionGateway == target) {
+                    "Start a new chat for this gateway profile"
+                }
                 scope.runForProfile { gateway.ensureConnected() }.exceptionOrNull()?.let { throw it }
+                cancelSubmittedTurn = gateway.turnCanceller()
+                notificationRedactor = gateway.notificationRedactor()
                 ensureActive()
                 val title = prompt.take(48)
                 val sessionId = _state.value.sessionId ?: scope.runForProfile { gateway.createSession(title) }.also { id ->
@@ -278,33 +327,54 @@ class ChatViewModel(
                     _state.update { it.copy(sessionId = id, sessionTitle = title) }
                 }
 
+                sessionGateway = target
+                notifications?.sessionReady(ChatDestination(target, sessionId))
+
                 // Events can arrive before submitPrompt returns the ID needed to match them.
                 val events = PendingEvents()
                 pendingEvents = events
                 persistChat()
                 val turnId = scope.runForProfile { gateway.submitPrompt(sessionId, prompt) }
                 ensureActive()
+                cancelSubmittedTurn = gateway.turnCanceller()
+                notificationRedactor = gateway.notificationRedactor()
                 _state.update { current ->
                     current.copy(submitting = false, liveTurn = current.liveTurn?.copy(turnId = turnId))
                 }
                 persistChat()
                 // Keep buffering while the first checkpoint is written.
                 if (!drainPendingEvents(events)) interruptStream()
+                val conn = gateway.connectionState.value
+                if (_state.value.liveTurn != null && cancelSubmittedTurn != null &&
+                    (conn is ConnectionState.Disconnected || conn is ConnectionState.Failed) &&
+                    !gateway.isConnected()
+                ) {
+                    if (history == null) {
+                        failActiveTurn("Gateway connection lost")
+                    } else {
+                        finishTurn(TurnResult.Failed)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ensureActive()
                 val mayHaveSubmitted = pendingEvents != null
                 pendingEvents = null
-                _state.update {
-                    it.copy(
-                        submitting = false,
-                        liveTurn = it.liveTurn.takeIf { mayHaveSubmitted && scope?.cacheId != null }
-                            ?.copy(interrupted = true),
-                        offline = it.showingCached || (mayHaveSubmitted && scope?.cacheId != null),
-                        errorMessage = e.message ?: "Could not send prompt",
-                        lastFailedPrompt = prompt.takeUnless { mayHaveSubmitted && scope?.cacheId != null },
-                    )
+                val reason = e.message ?: "Could not send prompt"
+                if (history != null && mayHaveSubmitted && scope?.cacheId != null) {
+                    _state.update {
+                        it.copy(
+                            submitting = false,
+                            liveTurn = it.liveTurn?.copy(interrupted = true),
+                            offline = true,
+                            errorMessage = reason,
+                            lastFailedPrompt = null,
+                        )
+                    }
+                    finishTurn(TurnResult.Failed)
+                } else {
+                    failActiveTurn(reason)
                 }
             }
         }
@@ -316,10 +386,25 @@ class ChatViewModel(
         sendPrompt(failed)
     }
 
+    internal fun failActiveTurn(message: String) {
+        endActiveTurn(message, TurnResult.Failed, sendCancel = false)
+    }
+
     fun cancelTurn() {
+        endActiveTurn("Turn cancelled", TurnResult.Cancelled, sendCancel = true)
+    }
+
+    internal fun cancelFromNotification(): Job? {
+        if (_state.value.liveTurn == null) return null
+        cancelTurn()
+        return cancellation
+    }
+
+    private fun endActiveTurn(message: String, result: TurnResult, sendCancel: Boolean) {
         val current = _state.value
         val live = current.liveTurn ?: return
         val pendingSubmission = submission
+        val cancelGatewayTurn = cancelSubmittedTurn
         val submitted = live.turnId != null || pendingEvents != null
         pendingSubmission?.cancel()
         sessionLoad?.cancel()
@@ -342,18 +427,26 @@ class ChatViewModel(
                 liveTurn = null,
                 respondingApproval = false,
                 approvalDetailsExpanded = false,
-                errorMessage = "Turn cancelled",
+                errorMessage = message,
+                lastFailedPrompt = if (result == TurnResult.Failed) current.lastUserPrompt() else null,
             )
         }
 
+        finishTurn(result)
         val sessionId = current.sessionId ?: return
         val scope = profile
         cancellation = viewModelScope.launch {
             pendingSubmission?.join()
             persistChat()
-            if (!submitted) return@launch
+            if (!sendCancel || !submitted) return@launch
+            val canceller = cancelGatewayTurn ?: if (history != null && gateway.isConnected()) {
+                { id: String -> scope.runForProfile { gateway.cancelTurn(id) } }
+            } else {
+                null
+            }
+            if (canceller == null) return@launch
             try {
-                scope.runForProfile { gateway.cancelTurn(sessionId) }
+                canceller(sessionId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -367,20 +460,37 @@ class ChatViewModel(
     }
 
     fun respondToApproval(decision: ApprovalDecision) {
+        val requestId = _state.value.liveTurn?.pendingApproval?.requestId ?: return
+        respondToApproval(requestId, decision)
+    }
+
+    internal fun respondToApprovalFromNotification(requestId: String, decision: ApprovalDecision): Job? {
+        val pending = _state.value.liveTurn?.pendingApproval ?: return null
+        if (pending.requestId != requestId || !pending.actionable || _state.value.respondingApproval) return null
+        respondToApproval(requestId, decision)
+        return approvalResponse
+    }
+
+    internal fun respondToApproval(requestId: String, decision: ApprovalDecision) {
         val pending = _state.value.liveTurn?.pendingApproval ?: return
-        if (!pending.actionable || _state.value.respondingApproval) return
+        if (pending.requestId != requestId || !pending.actionable || _state.value.respondingApproval) return
 
         _state.update { it.copy(respondingApproval = true, errorMessage = null) }
         val scope = profile
         approvalResponse = viewModelScope.launch {
             try {
-                scope.runForProfile { gateway.respondToApproval(pending.requestId, decision) }
+                scope.runForProfile { gateway.respondToApproval(pending, decision) }
                 ensureActive()
+                resolvedApprovalIds.add(requestId)
                 _state.update { current ->
+                    val live = current.liveTurn
+                    if (live?.pendingApproval !== pending) {
+                        return@update current
+                    }
                     current.copy(
                         respondingApproval = false,
                         approvalDetailsExpanded = false,
-                        liveTurn = current.liveTurn?.copy(
+                        liveTurn = live.copy(
                             phase = TurnPhase.THINKING,
                             pendingApproval = null,
                             statusLine = when (decision) {
@@ -391,11 +501,13 @@ class ChatViewModel(
                         ),
                     )
                 }
+                if (_state.value.liveTurn?.pendingApproval == null) notifications?.approvalChanged(null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ensureActive()
                 _state.update {
+                    if (it.liveTurn?.pendingApproval !== pending) return@update it
                     it.copy(
                         respondingApproval = false,
                         errorMessage = e.message ?: "Could not submit approval",
@@ -405,7 +517,29 @@ class ChatViewModel(
         }
     }
 
-    fun openSession(session: SessionSummary, expectedProfile: GatewayProfileScope? = profile) {
+    internal suspend fun openNotification(destination: ChatDestination?): Boolean {
+        if (destination == null) return true
+        if (!profileReady) return false
+        val settings = configStore.settings.first()
+        if (ChatGateway(settings) != destination.gateway) return false
+        if (_state.value.sessionId == destination.sessionId && sessionGateway == destination.gateway) return true
+        if (_state.value.isTurnActive) return false
+        openSession(
+            SessionSummary(destination.sessionId, null, null, null),
+            expectedProfile = settings.gatewayScope(),
+            expectedGateway = destination.gateway,
+        )
+        return true
+    }
+
+    fun openSession(session: SessionSummary, expectedProfile: GatewayProfileScope? = profile) =
+        openSession(session, expectedProfile = expectedProfile, expectedGateway = null)
+
+    private fun openSession(
+        session: SessionSummary,
+        expectedProfile: GatewayProfileScope?,
+        expectedGateway: ChatGateway?,
+    ) {
         if (!profileReady || expectedProfile != profile) return
         discardChatWork()
         val scope = profile
@@ -413,14 +547,17 @@ class ChatViewModel(
         sessionLoad = viewModelScope.launch {
             try {
                 clearSelection?.join()
+                val target = ChatGateway(configStore.settings.first())
+                check(expectedGateway == null || expectedGateway == target) { "Gateway profile changed" }
                 val saved = scope?.cacheId?.let { history?.openChat(it, session) }
                 ensureActive()
+                sessionGateway = target
                 if (saved != null) showCachedChat(saved)
                 refreshSelectedChat(scope, session)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loadingSession = false, errorMessage = "Could not read saved chat") }
+                _state.update { it.copy(loadingSession = false, errorMessage = e.message ?: "Failed to load session transcript") }
             }
         }
     }
@@ -577,6 +714,16 @@ class ChatViewModel(
                     },
                 )
             }
+            if (recoverTurn && turnGateway != null) {
+                val reply = stored.messages.lastOrNull()?.takeIf {
+                    transcript is SessionTranscript.Available &&
+                        it.speaker == TranscriptMessage.Speaker.HERMES &&
+                        !it.interrupted
+                }
+                finishTurn(
+                    if (reply != null) TurnResult.Reply(notificationRedactor(reply.text)) else TurnResult.Failed,
+                )
+            }
         }
     }
 
@@ -585,6 +732,7 @@ class ChatViewModel(
         discardChatWork()
         sessionSummary = null
         hasOlderMessages = false
+        sessionGateway = null
         _state.update {
             ChatUiState(quickPrompts = it.quickPrompts, connectionState = it.connectionState, isDemoMode = it.isDemoMode)
         }
@@ -666,7 +814,19 @@ class ChatViewModel(
         sessionLoad?.cancel()
         pendingEvents = null
         streamGap = false
+        resolvedApprovalIds.clear()
+        if (turnGateway != null || _state.value.isTurnActive) finishTurn(TurnResult.Cancelled)
     }
+
+    private fun finishTurn(result: TurnResult) {
+        cancelSubmittedTurn = null
+        turnGateway = null
+        notificationRedactor = { it }
+        notifications?.finished(result)
+    }
+
+    private fun ChatUiState.lastUserPrompt(): String? =
+        messages.lastOrNull { it.author == ChatAuthor.USER }?.text
 
     private suspend fun handleTurnEvent(event: TurnEvent, fromBuffer: Boolean = false) {
         if (!fromBuffer) {
@@ -682,7 +842,7 @@ class ChatViewModel(
     private suspend fun applyTurnEvent(event: TurnEvent) {
         val current = _state.value
         val sessionId = current.sessionId ?: return
-        val live = current.liveTurn ?: return
+        var live = current.liveTurn ?: return
         if (event.sessionId != null && event.sessionId != sessionId) return
 
         if (live.turnId == null) return
@@ -705,6 +865,29 @@ class ChatViewModel(
                 interruptStream(forceTranscript = true)
                 return
             }
+        }
+
+        val previousApproval = live.pendingApproval
+        if (previousApproval?.actionable == false &&
+            event !is TurnEvent.ApprovalRequested && event !is TurnEvent.ApprovalResolved &&
+            event !is TurnEvent.Commentary
+        ) {
+            live = live.copy(phase = TurnPhase.THINKING, pendingApproval = null)
+        }
+        var shouldNotifyApproval = false
+        if (event is TurnEvent.ApprovalRequested) {
+            if (event.request.requestId in resolvedApprovalIds) return
+            if (previousApproval?.requestId == event.request.requestId) {
+                val becameActionable = !previousApproval.actionable && event.request.actionable
+                if (!becameActionable) return
+                shouldNotifyApproval = true
+            } else {
+                shouldNotifyApproval = true
+            }
+        }
+        if (event is TurnEvent.ApprovalResolved) {
+            if (event.decision != null) resolvedApprovalIds.add(event.requestId)
+            if (previousApproval?.requestId != event.requestId) return
         }
 
         _state.update { state ->
@@ -742,6 +925,7 @@ class ChatViewModel(
                     ),
                 )
                 is TurnEvent.ApprovalRequested -> state.copy(
+                    respondingApproval = false,
                     approvalDetailsExpanded = false,
                     liveTurn = live.copy(
                         phase = TurnPhase.AWAITING_APPROVAL,
@@ -758,7 +942,7 @@ class ChatViewModel(
                     ),
                 )
                 is TurnEvent.TurnCompleted -> {
-                    val finalText = (event.finalText ?: live.streamingText).trim()
+                    val finalText = (event.finalText?.takeIf { it.isNotBlank() } ?: live.streamingText).trim()
                     val nextMessages = if (finalText.isNotEmpty()) {
                         state.messages + ChatMessage(
                             id = "msg-${++messageCounter}",
@@ -776,7 +960,7 @@ class ChatViewModel(
                     )
                 }
                 is TurnEvent.TurnFailed -> {
-                    val lastUserPrompt = state.messages.lastOrNull { it.author == ChatAuthor.USER }?.text
+                    val lastUserPrompt = state.lastUserPrompt()
                     val partial = live.streamingText.trim()
                     val nextMessages = if (partial.isNotEmpty()) {
                         state.messages + ChatMessage(
@@ -808,8 +992,26 @@ class ChatViewModel(
                 offline = false,
             )
         }
-        val profileId = profile?.cacheId ?: return
-        val session = sessionSummary ?: return
-        writeChat(profileId, session, _state.value.toHistory())
+        if (event !is TurnEvent.TurnCompleted && event !is TurnEvent.TurnFailed) {
+            val approval = _state.value.liveTurn?.pendingApproval
+            if (approval == null && previousApproval != null) {
+                notifications?.approvalChanged(null)
+            } else if (approval != null && shouldNotifyApproval) {
+                notifications?.approvalChanged(approval, notificationRedactor(approval.summary))
+            }
+        }
+        profile?.cacheId?.let { profileId ->
+            sessionSummary?.let { session ->
+                writeChat(profileId, session, _state.value.toHistory())
+            }
+        }
+        when (event) {
+            is TurnEvent.TurnCompleted -> {
+                val reply = event.finalText?.takeIf { it.isNotBlank() } ?: live.streamingText
+                finishTurn(TurnResult.Reply(notificationRedactor(reply)))
+            }
+            is TurnEvent.TurnFailed -> finishTurn(if (event.cancelled) TurnResult.Cancelled else TurnResult.Failed)
+            else -> Unit
+        }
     }
 }

@@ -69,6 +69,11 @@ interface HermesGatewayClient {
     /** Answers a pending [ApprovalRequest]. Throws [UnsupportedOperationException] in HTTP/SSE mode. */
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
 
+    /** Answers only this delivered request instance, even if its ID is reused. */
+    suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        throw UnsupportedOperationException("Approvals bound to a request are unavailable")
+    }
+
     suspend fun cancelTurn(sessionId: String)
 }
 

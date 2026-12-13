@@ -52,6 +52,7 @@ fun SessionsScreen(
     onCloseTranscript: () -> Unit,
     onReloadTranscript: () -> Unit,
     onContinueInChat: (SessionSummary) -> Unit,
+    canContinueInChat: Boolean = true,
     onOpenSetup: () -> Unit,
 ) {
     val selected = state.selectedSession
@@ -62,6 +63,7 @@ fun SessionsScreen(
             onBack = onCloseTranscript,
             onRetry = onReloadTranscript,
             onContinueInChat = { onContinueInChat(selected) },
+            canContinueInChat = canContinueInChat,
         )
         return
     }
@@ -219,6 +221,7 @@ private fun TranscriptViewerScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onContinueInChat: () -> Unit,
+    canContinueInChat: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -238,6 +241,7 @@ private fun TranscriptViewerScreen(
             actions = {
                 Button(
                     onClick = onContinueInChat,
+                    enabled = canContinueInChat,
                     modifier = Modifier.padding(end = 8.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -270,7 +274,7 @@ private fun TranscriptViewerScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Button(onClick = onContinueInChat) {
+                        Button(onClick = onContinueInChat, enabled = canContinueInChat) {
                             Text("Continue in Chat")
                         }
                     }
@@ -324,7 +328,7 @@ private fun TranscriptViewerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text("No messages in this session", style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = onContinueInChat) {
+                            Button(onClick = onContinueInChat, enabled = canContinueInChat) {
                                 Text("Open in Chat")
                             }
                         }

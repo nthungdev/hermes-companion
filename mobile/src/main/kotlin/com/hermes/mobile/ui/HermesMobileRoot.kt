@@ -15,11 +15,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -33,15 +36,19 @@ enum class MobileTab(val label: String) {
 }
 
 @Composable
-fun HermesMobileRoot(
+internal fun HermesMobileRoot(
     companionViewModel: CompanionViewModel,
     chatViewModel: ChatViewModel,
     sessionsViewModel: SessionsViewModel,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
+    notificationChat: NotificationChat?,
+    onNotificationChatHandled: () -> Unit,
+    onFirstSend: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
+    var chatOpenCount by remember { mutableIntStateOf(0) }
 
     val companionState by companionViewModel.state.collectAsStateWithLifecycle()
     val chatState by chatViewModel.state.collectAsStateWithLifecycle()
@@ -53,6 +60,23 @@ fun HermesMobileRoot(
             showQrScanner = false
             selectedTab = MobileTab.WATCH
             onIncomingConfigureHandled()
+        }
+    }
+
+    LaunchedEffect(notificationChat, chatState.isTurnActive, chatState.loadingSession) {
+        val target = notificationChat ?: return@LaunchedEffect
+        val opened = chatViewModel.openNotification(target.destination)
+        if (!opened && (chatState.isTurnActive || chatState.loadingSession)) return@LaunchedEffect
+        showQrScanner = false
+        selectedTab = MobileTab.CHAT
+        chatOpenCount++
+        onNotificationChatHandled()
+    }
+
+    fun send(prompt: String? = null) {
+        if (chatViewModel.canSendPrompt(prompt)) {
+            chatViewModel.sendPrompt(prompt)
+            onFirstSend()
         }
     }
 
@@ -118,11 +142,12 @@ fun HermesMobileRoot(
             when (selectedTab) {
                 MobileTab.CHAT -> ChatScreen(
                     state = chatState,
+                    chatOpenCount = chatOpenCount,
                     onDraftChange = chatViewModel::onDraftChange,
-                    onSendPrompt = { chatViewModel.sendPrompt() },
-                    onSelectQuickPrompt = { prompt -> chatViewModel.sendPrompt(prompt) },
+                    onSendPrompt = { send() },
+                    onSelectQuickPrompt = { send(it) },
                     onCancelTurn = chatViewModel::cancelTurn,
-                    onRetryLast = chatViewModel::retryLast,
+                    onRetryLast = { chatState.lastFailedPrompt?.let { send(it) } },
                     onRespondApproval = chatViewModel::respondToApproval,
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
@@ -135,6 +160,7 @@ fun HermesMobileRoot(
                     onSelectSession = { session -> sessionsViewModel.openTranscript(session, sessionsState.profile) },
                     onCloseTranscript = sessionsViewModel::closeTranscript,
                     onReloadTranscript = sessionsViewModel::reloadSelectedTranscript,
+                    canContinueInChat = !chatState.isTurnActive,
                     onContinueInChat = { session ->
                         sessionsViewModel.closeTranscript()
                         chatViewModel.openSession(session, sessionsState.profile)

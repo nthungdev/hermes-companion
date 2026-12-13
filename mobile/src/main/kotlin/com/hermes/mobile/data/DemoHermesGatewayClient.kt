@@ -173,6 +173,11 @@ class DemoHermesGatewayClient(
         pendingApprovals.remove(requestId)?.complete(decision)
     }
 
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        check(_activeTurn.value?.pendingApproval === request) { "Approval is no longer pending" }
+        respondToApproval(request.requestId, decision)
+    }
+
     override suspend fun cancelTurn(sessionId: String) {
         turnJob?.cancel()
         pendingApprovals.clear()
@@ -184,7 +189,8 @@ class DemoHermesGatewayClient(
     }
 
     private suspend fun runScript(sessionId: String, turnId: String, prompt: String, model: String?) {
-        val actionable = approvalsSupported && mode == TransportMode.WEBSOCKET_RPC
+        val readOnlyDemo = prompt.equals("Demo read-only approval", ignoreCase = true)
+        val actionable = approvalsSupported && mode == TransportMode.WEBSOCKET_RPC && !readOnlyDemo
         emit(TurnEvent.TurnStarted(sessionId, turnId))
         delay(stepDelayMs)
         emit(TurnEvent.Commentary(sessionId, turnId, "Inspecting cluster status and recent telemetry"))
@@ -193,6 +199,11 @@ class DemoHermesGatewayClient(
         delay(stepDelayMs)
         emit(TurnEvent.ToolFinished(sessionId, turnId, "call-1", "web_search", true, "3 healthy nodes"))
         delay(stepDelayMs)
+
+        if (prompt.equals("Demo failure", ignoreCase = true)) {
+            emit(TurnEvent.TurnFailed(sessionId, turnId, "Demo gateway could not finish the check"))
+            return
+        }
 
         val request = ApprovalRequest(
             requestId = "approval-$turnId",
@@ -216,7 +227,7 @@ class DemoHermesGatewayClient(
             deferred.await()
         } else {
             emit(TurnEvent.ApprovalRequested(sessionId, turnId, request))
-            delay(stepDelayMs * 2)
+            delay(stepDelayMs * if (readOnlyDemo) 20 else 2)
             null
         }
         emit(TurnEvent.ApprovalResolved(sessionId, turnId, request.requestId, decision))

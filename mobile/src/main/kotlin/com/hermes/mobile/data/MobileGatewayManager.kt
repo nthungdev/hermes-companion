@@ -1,10 +1,12 @@
 package com.hermes.mobile.data
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
@@ -70,7 +72,12 @@ interface MobileGateway {
     suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
     suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean = false
     suspend fun respondToApproval(requestId: String, decision: ApprovalDecision)
+    suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
+        respondToApproval(request.requestId, decision)
     suspend fun cancelTurn(sessionId: String)
+    fun turnCanceller(): suspend (String) -> Unit = ::cancelTurn
+    fun isConnected(): Boolean = connectionState.value is ConnectionState.Connected
+    fun notificationRedactor(): (String) -> String = { Redaction.redact(it) }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -81,15 +88,25 @@ class MobileGatewayManager(
     private val demoClient: HermesGatewayClient,
     scope: CoroutineScope,
 ) : MobileGateway {
+    constructor(
+        configStore: MobileConfigRepository,
+        realClient: HermesGatewayClient,
+        demoClient: HermesGatewayClient,
+        scope: CoroutineScope,
+    ) : this(configStore, realClient, { realClient }, demoClient, scope)
+
     private data class ProfileClient(
         val profile: GatewayProfileScope,
         val client: HermesGatewayClient,
         val baselineOrdinal: Long = client.currentEventOrdinal,
+        val generation: Long = 0L,
     )
 
     private val activeClient = MutableStateFlow<ProfileClient?>(null)
     private val connectMutex = Mutex()
     private var connectedConfig: GatewayConfig? = null
+    @Volatile private var connectedToken: String? = null
+    @Volatile private var connectionGeneration = 0L
 
     override val isDemoMode: StateFlow<Boolean> =
         configStore.settings.map { it.demoMode }.stateIn(scope, SharingStarted.Eagerly, false)
@@ -170,15 +187,21 @@ class MobileGatewayManager(
 
             if (activeClient.value?.profile != profile) disconnect()
             val bound = activeClient.value ?: ProfileClient(
-                profile, if (profile.demo) demoClient else newRealClient(),
+                profile = profile,
+                client = if (profile.demo) demoClient else newRealClient(),
+                generation = ++connectionGeneration,
             ).also { activeClient.value = it }
             val state = bound.client.connectionState.value
             if (reconnect || config != connectedConfig || state is ConnectionState.Disconnected || state is ConnectionState.Failed) {
                 connectedConfig = null
-                if (reconnect) bound.client.disconnect()
-                val connected = bound.client.connect(config).getOrThrow()
+                connectedToken = null
+                val updated = bound.copy(generation = ++connectionGeneration)
+                activeClient.value = updated
+                if (reconnect) updated.client.disconnect()
+                val connected = updated.client.connect(config).getOrThrow()
                 connectedConfig = config
-                return bound.client to connected
+                connectedToken = config.token
+                return updated.client to connected
             }
             bound
         }
@@ -187,7 +210,7 @@ class MobileGatewayManager(
             it is ConnectionState.Connected || it is ConnectionState.Failed || it is ConnectionState.Disconnected
         }
         check(connected is ConnectionState.Connected) { "The gateway is disconnected" }
-        check(activeClient.value === client) { "The gateway profile changed" }
+        check(activeClient.value?.client === client.client) { "The gateway profile changed" }
         return client.client to connected
     }
 
@@ -195,6 +218,8 @@ class MobileGatewayManager(
         val old = activeClient.value
         activeClient.value = null
         connectedConfig = null
+        connectedToken = null
+        connectionGeneration++
         old?.client?.disconnect()
     }
 
@@ -217,6 +242,27 @@ class MobileGatewayManager(
 
     override suspend fun respondToApproval(requestId: String, decision: ApprovalDecision) {
         currentClient().respondToApproval(requestId, decision)
+    }
+
+    override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) {
+        currentClient().respondToApproval(request, decision)
+    }
+
+    override fun turnCanceller(): suspend (String) -> Unit {
+        val bound = activeClient.value ?: return {}
+        val generation = bound.generation
+        return { sessionId ->
+            if (activeClient.value?.let { it.client === bound.client && it.generation == generation } == true) {
+                bound.client.cancelTurn(sessionId)
+            }
+        }
+    }
+
+    override fun isConnected(): Boolean = activeClient.value?.client?.connectionState?.value is ConnectionState.Connected
+
+    override fun notificationRedactor(): (String) -> String {
+        val token = connectedToken?.takeIf { it.isNotEmpty() }
+        return { text -> Redaction.redact(token?.let { text.replace(it, Redaction.MASK) } ?: text) }
     }
 
     override suspend fun cancelTurn(sessionId: String) {
