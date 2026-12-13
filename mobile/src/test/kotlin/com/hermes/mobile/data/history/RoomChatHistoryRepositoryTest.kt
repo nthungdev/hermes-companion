@@ -202,6 +202,28 @@ class RoomChatHistoryRepositoryTest {
         assertEquals(local, repository.history(first.id, session.id))
     }
 
+    @Test
+    fun treatsCorruptStoredHistoryAsMissingAndRecoversOnNextTranscript() = runTest {
+        val session = SessionSummary("corrupt", "Corrupt", 1L, null)
+        database.history().putSessions(
+            listOf(CachedSessionEntity(first.id, session.id, "Corrupt", 1L, null, 1L, history = "{not json")),
+        )
+        database.history().putActiveChat(ActiveChatEntity(first.id, session.id))
+
+        assertNull(repository.history(first.id, session.id))
+        assertEquals(CachedChat(session.copy(preview = null), null), repository.activeChat(first.id))
+        assertNull(repository.openChat(first.id, session)?.history)
+
+        val remote = SessionTranscript.Available(
+            listOf(TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Fresh")),
+            hasOlderMessages = false,
+        )
+        val cached = repository.cacheTranscript(first.id, session, remote)
+
+        assertEquals(reply("Fresh"), cached)
+        assertEquals(cached, repository.history(first.id, session.id))
+    }
+
     private fun reply(text: String) = CachedHistory(
         messages = listOf(CachedMessage(TranscriptMessage.Speaker.HERMES, text)),
     )
