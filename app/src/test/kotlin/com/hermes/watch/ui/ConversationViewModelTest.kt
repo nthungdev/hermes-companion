@@ -742,6 +742,24 @@ class ConversationViewModelTest {
     }
 
     @Test
+    fun fromHandoff_filtersStaleTurnEventsArrivingWhileTranscriptLoads() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        // The transcript load takes 100 ms in the fake gateway; emit an old turn's events during it.
+        testScheduler.advanceTimeBy(50)
+        h.client.inject(TurnEvent.TurnStarted("demo-homelab", "stale-turn"))
+        h.client.inject(TurnEvent.TurnCompleted("demo-homelab", "stale-turn", "Old finished text"))
+        advanceUntilIdle()
+
+        assertTrue(h.vm.state.value.transcript is TranscriptState.Loaded)
+        assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
+        assertEquals("", h.vm.state.value.responseText)
+        h.close()
+    }
+
+    @Test
     fun fromHandoff_profileMismatchShowsNoticeAndSkipsSessionLoad() = runTest {
         val h = harness(
             args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true, profileMismatch = true),

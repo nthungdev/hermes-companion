@@ -29,6 +29,7 @@ import com.hermes.watch.voice.SpeechOutput
 import com.hermes.watch.voice.SpeechOutputState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Explicit states of one voice turn, in the order a turn normally walks through them. */
 enum class ConversationPhase {
@@ -192,6 +194,13 @@ class ConversationViewModel(
             }
             return
         }
+        if (args.fromHandoff) {
+            // Buffer from the start so events that arrive while the transcript loads are filtered like the replay batch.
+            turnSubmission.withLock {
+                bufferingHandoffReplay = true
+                handoffReplayBuffer.clear()
+            }
+        }
         val transcript = try {
             connection.ensureConnected().getOrThrow()
             val loaded = when (val result = client.getTranscript(sessionId)) {
@@ -199,18 +208,23 @@ class ConversationViewModel(
                 SessionTranscript.Unavailable -> TranscriptState.Unavailable
             }
             if (args.fromHandoff) {
-                turnSubmission.withLock {
-                    bufferingHandoffReplay = true
-                    handoffReplayBuffer.clear()
-                }
                 try {
                     client.resumeSession(sessionId)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     // Replay is optional; fall back to the loaded transcript.
-                } finally {
-                    val active = currentCoroutineContext().isActive
+                }
+            }
+            loaded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            TranscriptState.Error
+        } finally {
+            if (args.fromHandoff) {
+                val active = currentCoroutineContext().isActive
+                withContext(NonCancellable) {
                     turnSubmission.withLock {
                         bufferingHandoffReplay = false
                         val buffered = handoffReplayBuffer.toList()
@@ -221,11 +235,6 @@ class ConversationViewModel(
                     }
                 }
             }
-            loaded
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            TranscriptState.Error
         }
         _state.update { it.copy(transcript = transcript) }
     }
