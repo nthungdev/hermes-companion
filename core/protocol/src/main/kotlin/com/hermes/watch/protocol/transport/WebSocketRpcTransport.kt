@@ -100,7 +100,6 @@ class WebSocketRpcTransport(
     @Volatile private var closedByUser = false
     @Volatile private var inFlightSession: String? = null
     @Volatile private var runtime = RuntimeInfo()
-    @Volatile private var approvalsSupported = false
     @Volatile private var replayEpoch: String? = null
     private var reconnectJob: Job? = null
 
@@ -118,6 +117,7 @@ class WebSocketRpcTransport(
         val ready = CompletableDeferred<GatewayReadyParams>()
         val pending = ConcurrentHashMap<Long, Pending>()
         @Volatile var handshakeDone = false
+        @Volatile var approvalsSupported: Boolean? = null
 
         /** Set under emitLock when the socket's approvals have been expired. */
         @Volatile var lost = false
@@ -194,14 +194,19 @@ class WebSocketRpcTransport(
             val ready = withTimeoutOrNull(timings.handshakeTimeoutMs) { c.ready.await() }
                 ?: throw GatewayException("No ${RpcMethods.GATEWAY_READY} from server", fallbackEligible = true)
             ready.replayEpoch?.let { replayEpoch = it }
-            val caps = call(
+            rawCall(
                 c, RpcMethods.CLIENT_CAPABILITIES,
                 encode(
                     ClientCapabilitiesParams.serializer(),
                     ClientCapabilitiesParams(true, ClientInfo(identity.name, identity.version, identity.platform)),
                 ),
-                ClientCapabilitiesResult.serializer(),
-            )
+            ) { result ->
+                c.approvalsSupported = result
+                    ?.let { decodeOrNull(ClientCapabilitiesResult.serializer(), it) }
+                    ?.let { RpcMethods.APPROVAL in it.serverRequests }
+            }
+            val approvalsSupported = c.approvalsSupported
+                ?: throw GatewayException("Malformed ${RpcMethods.CLIENT_CAPABILITIES} result")
             val describe = call(c, RpcMethods.RUNTIME_DESCRIBE, null, RuntimeDescribeResult.serializer())
             runtime = RuntimeInfo(
                 serverVersion = describe.version ?: ready.serverVersion,
@@ -209,7 +214,6 @@ class WebSocketRpcTransport(
                 models = describe.models.mapNotNull { modelId(it) },
                 defaultModel = describe.defaultModel,
             )
-            approvalsSupported = RpcMethods.APPROVAL in caps.serverRequests
             c.handshakeDone = true
             return ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, runtime, approvalsSupported)
         } catch (e: Throwable) {
@@ -300,7 +304,7 @@ class WebSocketRpcTransport(
                 )
                 RpcMethods.TURN_EVENT -> frame.params
                     ?.let { decodeOrNull(TurnEventParams.serializer(), it) }
-                    ?.let { handleTurnEvent(it) }
+                    ?.let { handleTurnEvent(c, it) }
                 RpcMethods.APPROVAL_CANCELLED -> frame.params
                     ?.let { decodeOrNull(ApprovalCancelledParams.serializer(), it) }
                     ?.let { handleApprovalCancelled(c, it) }
@@ -314,7 +318,7 @@ class WebSocketRpcTransport(
         }
     }
 
-    private fun handleTurnEvent(p: TurnEventParams) {
+    private fun handleTurnEvent(c: Connection, p: TurnEventParams) {
         synchronized(emitLock) {
             val seq = p.seq
             val session = p.sessionId
@@ -323,7 +327,7 @@ class WebSocketRpcTransport(
                 if (last != null && seq <= last) return
                 lastSeqBySession.put(session, seq)
             }
-            val event = HermesEventMapper.map(p.type, p.effectiveData(), session, p.turnId, seq, approvalsSupported) ?: return
+            val event = HermesEventMapper.map(p.type, p.effectiveData(), session, p.turnId, seq, c.approvalsSupported == true) ?: return
             if (event is TurnEvent.ApprovalRequested) {
                 // Approvals the server announces as events (not as requests) cannot be answered here.
                 if (!pendingApprovals.containsKey(event.request.requestId)) {
@@ -339,6 +343,10 @@ class WebSocketRpcTransport(
     }
 
     private fun handleApprovalRequest(c: Connection, rpcId: JsonElement, params: JsonElement?) {
+        if (c.approvalsSupported != true) {
+            c.ws.send(JsonRpcCodec.encodeError(rpcId, -32601, "Approval requests were not negotiated"))
+            return
+        }
         val p = params?.let { decodeOrNull(ApprovalRequestParams.serializer(), it) } ?: ApprovalRequestParams()
         val requestId = p.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString()
         val toolName = p.toolName ?: p.tool ?: p.kind ?: "tool"
@@ -523,7 +531,7 @@ class WebSocketRpcTransport(
         ) { result ->
             val replay = result?.let { decodeOrNull(SessionEventsSinceResult.serializer(), it) } ?: return@rawCall
             (replay.replayEpoch ?: replay.epoch)?.let { replayEpoch = it }
-            replay.events.forEach { e -> handleTurnEvent(if (e.sessionId == null) e.copy(sessionId = sessionId) else e) }
+            replay.events.forEach { e -> handleTurnEvent(c, if (e.sessionId == null) e.copy(sessionId = sessionId) else e) }
             if (replay.latestSeq != null) {
                 synchronized(emitLock) {
                     val prev = lastSeqBySession.get(sessionId) ?: Long.MIN_VALUE

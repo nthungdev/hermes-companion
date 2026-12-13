@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -257,20 +258,44 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
-    fun approvalDeliveredDuringAFailedHandshakeIsExpired() = runBlocking {
+    fun reconnectRejectsApprovalsWhenTheNewSocketDoesNotAdvertiseThem() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.turnEvent(ws, 1, "run.started")
+        }
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(
+                ws, frame,
+                """{"events":[],"open_requests":[
+                  {"id":"replayed","method":"approval","params":{"request_id":"ap-replayed","session_id":"s1","turn_id":"t1"}}
+                ]}""",
+            )
+            gateway.approvalRequest(ws, "\"live\"", "ap-live")
+        }
+        client.connect(config()).getOrThrow()
+        val first = gateway.awaitSocket()
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.THINKING }
+
+        gateway.serverRequests = listOf("clarify")
+        first.close(1001, "going away")
+
+        for (id in listOf("replayed", "live")) {
+            val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == id }
+            assertEquals(-32601, reply["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        }
+        assertNull(client.activeTurn.value!!.pendingApproval)
+    }
+
+    @Test
+    fun approvalBeforeCapabilityNegotiationIsRejected() = runBlocking {
         gateway.sendReady = false
         gateway.beforeReady = { ws -> gateway.approvalRequest(ws, "\"r1\"", "early") }
-        val resolved = async(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(10_000) {
-                client.events.filterIsInstance<TurnEvent.ApprovalResolved>().first { it.requestId == "early" }
-            }
-        }
+        val connected = async(Dispatchers.Default) { client.connect(config()) }
 
-        client.connect(config())
-
-        assertNull(resolved.await().decision)
-        gateway.sendReady = true
-        gateway.beforeReady = null
+        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "r1" }
+        assertEquals(-32601, reply["error"]!!.jsonObject["code"]!!.jsonPrimitive.int)
+        assertTrue(connected.await().isFailure)
     }
 
     @Test
