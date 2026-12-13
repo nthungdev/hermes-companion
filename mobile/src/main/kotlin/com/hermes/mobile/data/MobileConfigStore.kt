@@ -73,6 +73,7 @@ interface MobileConfigRepository {
 
 class DataStoreMobileConfigRepository(
     private val store: DataStore<Preferences>,
+    private val onProfileRemoved: suspend (String) -> Unit = {},
     aeadProvider: () -> Aead,
 ) : MobileConfigRepository {
     private val aead by lazy(aeadProvider)
@@ -184,6 +185,7 @@ class DataStoreMobileConfigRepository(
                 }
             }
         }
+        if (saved.id != assignedId) onProfileRemoved(assignedId)
         return saved
     }
 
@@ -223,6 +225,7 @@ class DataStoreMobileConfigRepository(
                 if (nextActive.modelOverride == null) prefs.remove(Keys.MODEL) else prefs[Keys.MODEL] = nextActive.modelOverride
             }
         }
+        onProfileRemoved(profileId)
     }
 
     override suspend fun setDemoMode(enabled: Boolean) {

@@ -27,8 +27,6 @@ import com.hermes.watch.protocol.transport.ClientIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val Context.mobileDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes_mobile")
@@ -37,7 +35,10 @@ class MobileContainer(private val context: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val configStore: MobileConfigRepository by lazy {
-        DataStoreMobileConfigRepository(context.mobileDataStore) { MobileTinkAead.create(context) }
+        DataStoreMobileConfigRepository(
+            context.mobileDataStore,
+            onProfileRemoved = { id -> roomHistory.deleteProfile(id) },
+        ) { MobileTinkAead.create(context) }
     }
 
     private val httpClient by lazy(DefaultHermesGatewayClient::defaultHttpClient)
@@ -50,14 +51,13 @@ class MobileContainer(private val context: Context) {
 
     val gatewayClient: HermesGatewayClient by lazy(::newGatewayClient)
 
-    val history: ChatHistoryRepository by lazy {
+    val history: ChatHistoryRepository get() = roomHistory
+
+    private val roomHistory: RoomChatHistoryRepository by lazy {
         val database = Room.databaseBuilder(context, ChatHistoryDatabase::class.java, "chat_history.db").build()
         RoomChatHistoryRepository(database, configStore).also { history ->
             // Reconcile deletions on startup, including a process stopped between DataStore and Room writes.
-            appScope.launch {
-                configStore.settings.map { it.profiles.map { profile -> profile.id }.toSet() }
-                    .distinctUntilChanged().collect { history.purgeDeletedProfiles() }
-            }
+            appScope.launch { history.purgeDeletedProfiles() }
         }
     }
 

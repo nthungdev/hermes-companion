@@ -127,6 +127,13 @@ internal class RoomChatHistoryRepository(
         }
     }
 
+    suspend fun deleteProfile(profileId: String) {
+        database.withTransaction {
+            dao.clearActiveChat(profileId)
+            dao.deleteSessions(profileId)
+        }
+    }
+
     suspend fun purgeDeletedProfiles() {
         database.withTransaction {
             val ids = configStore.settings.first().profiles.map { it.id }

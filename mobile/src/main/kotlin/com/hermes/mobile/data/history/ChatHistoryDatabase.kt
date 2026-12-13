@@ -63,6 +63,9 @@ internal interface ChatHistoryDao {
     """)
     suspend fun evictSessions(profileId: String, keep: Int)
 
+    @Query("DELETE FROM cached_session WHERE profileId = :profileId")
+    suspend fun deleteSessions(profileId: String)
+
     @Query("DELETE FROM cached_session WHERE profileId NOT IN (:profileIds)")
     suspend fun deleteOtherSessions(profileIds: List<String>)
 
