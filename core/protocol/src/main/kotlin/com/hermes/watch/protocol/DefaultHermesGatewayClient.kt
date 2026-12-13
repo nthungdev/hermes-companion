@@ -16,12 +16,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
@@ -53,10 +56,29 @@ class DefaultHermesGatewayClient(
     override val events: SharedFlow<TurnEvent> = _events.asSharedFlow()
 
     private val _eventDeliveries = MutableSharedFlow<TurnEventDelivery>(
-        extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        replay = 512,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
-    override val eventDeliveries = _eventDeliveries.asSharedFlow()
     private var eventOrdinal = 0L
+
+    override val currentEventOrdinal: Long
+        get() = synchronized(eventLock) { eventOrdinal }
+
+    override val eventDeliveries: Flow<TurnEventDelivery> = flow {
+        val after = synchronized(eventLock) { eventOrdinal }
+        emitAll(eventDeliveriesFrom(after))
+    }
+
+    override fun eventDeliveriesFrom(afterOrdinal: Long): Flow<TurnEventDelivery> = flow {
+        var expectedNext = afterOrdinal + 1
+        _eventDeliveries.collect { delivery ->
+            val ord = delivery.ordinal
+            if (ord != null && ord <= afterOrdinal) return@collect
+            val gapped = delivery.gapBefore || (ord != null && ord > expectedNext)
+            if (ord != null) expectedNext = ord + 1
+            emit(if (gapped && !delivery.gapBefore) delivery.copy(gapBefore = true) else delivery)
+        }
+    }
 
     private val _activeTurn = MutableStateFlow<TurnSnapshot?>(null)
     override val activeTurn: StateFlow<TurnSnapshot?> = _activeTurn.asStateFlow()

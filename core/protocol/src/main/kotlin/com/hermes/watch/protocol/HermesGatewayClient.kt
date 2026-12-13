@@ -26,6 +26,13 @@ interface HermesGatewayClient {
     val eventDeliveries: Flow<TurnEventDelivery>
         get() = events.map { TurnEventDelivery(it) }
 
+    /** Current delivery ordinal at the time a consumer starts observing. */
+    val currentEventOrdinal: Long
+        get() = 0L
+
+    /** Delivers events after [afterOrdinal], flagging any lost prefix or buffer overflow. */
+    fun eventDeliveriesFrom(afterOrdinal: Long): Flow<TurnEventDelivery> = eventDeliveries
+
     /** The in-flight (or last finished) turn, assembled from [events]. Null before the first turn. */
     val activeTurn: StateFlow<TurnSnapshot?>
 
@@ -93,6 +100,9 @@ sealed interface ConnectionState {
         val runtime: RuntimeInfo,
         /** True only when the server accepted `server_requests` (WebSocket mode). */
         val approvalsSupported: Boolean,
+        val replayEpoch: String? = null,
+        val replayReset: Boolean = false,
+        val replayGeneration: Long = 0L,
     ) : ConnectionState
     data class Reconnecting(val attempt: Int, val lastError: String?) : ConnectionState
     data class Failed(val reason: String) : ConnectionState
@@ -151,7 +161,11 @@ enum class ApprovalDecision(val wireValue: String) {
     DECLINE("decline"),
 }
 
-data class TurnEventDelivery(val event: TurnEvent, val ordinal: Long? = null)
+data class TurnEventDelivery(
+    val event: TurnEvent,
+    val ordinal: Long? = null,
+    val gapBefore: Boolean = false,
+)
 
 @Serializable
 data class TurnCursor(val seq: Long, val epoch: String?)
