@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 
 private val Context.mobileDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes_mobile")
 
-class MobileContainer(context: Context) {
+class MobileContainer(private val context: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val configStore: MobileConfigRepository by lazy {
