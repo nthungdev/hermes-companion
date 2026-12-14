@@ -3,8 +3,12 @@
 # :core:protocol), so no package-wide keep rules are needed. Add class-specific rules only for reflection.
 -keepattributes InnerClasses
 
-# Note: Room (persistence PR) and Glance (widget PR) land separately and bundle their own
-# consumer ProGuard rules inside their AARs; add module-specific keep rules if reflection is added.
+# Room and Glance bundle their own consumer rules. Glance renders the widget through WorkManager,
+# which resolves to work-runtime 2.7.1 here. Its rule `-keep class * extends androidx.work.InputMerger`
+# keeps the class but not its constructor under R8 full mode, so WorkerWrapper fails with
+# "InstantiationException: OverwritingInputMerger has no zero argument constructor" and the widget
+# stays on the Glance loading layout. work-runtime 2.10 ships this same rule.
+-keepclassmembers class * extends androidx.work.InputMerger { void <init>(); }
 
 # OkHttp
 -dontwarn okhttp3.internal.platform.**
