@@ -1,9 +1,13 @@
 package com.hermes.mobile.ui
 
 import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,6 +17,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
@@ -100,6 +105,25 @@ class MobileFlowsComposeTest {
             }
         } catch (t: Throwable) {
             throw AssertionError("Timed out waiting for '$text'. Tree:\n${rule.onRoot().printToString()}", t)
+        }
+    }
+
+    /**
+     * Waits until a scrollable list holds at least [minRows] items. A lazy list only composes the
+     * rows in view, so this checks loaded state without depending on the current scroll position.
+     */
+    private fun waitForListRows(minRows: Int, timeoutMillis: Long = 5_000) {
+        val listWithRows = hasScrollToIndexAction() and SemanticsMatcher("has at least $minRows rows") { node ->
+            val info = node.config.getOrNull(SemanticsProperties.CollectionInfo)
+            info != null && info.rowCount >= minRows
+        }
+        try {
+            rule.waitUntil(timeoutMillis = timeoutMillis) {
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+                rule.onAllNodes(listWithRows).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (t: Throwable) {
+            throw AssertionError("Timed out waiting for a list with $minRows rows. Tree:\n${rule.onRoot().printToString()}", t)
         }
     }
 
@@ -346,7 +370,14 @@ class MobileFlowsComposeTest {
         waitForText("Are the homelab containers running?")
         rule.onNodeWithText("Continue").performClick()
 
-        waitForText("Are the homelab containers running?")
+        // Chat scrolls to its newest message when history loads, which can take the user's prompt
+        // out of composition before a text wait sees it. Wait for the loaded rows and the scroll to
+        // settle, then scroll to each message explicitly.
+        waitForText("Message Hermes...")
+        waitForListRows(minRows = 4)
+        rule.waitForIdle()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Are the homelab containers running?"))
+        rule.onNodeWithText("Are the homelab containers running?").assertIsDisplayed()
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
         waitForText("61% capacity", substring = true)
         rule.onNodeWithText("61% capacity", substring = true).assertIsDisplayed()
