@@ -1,0 +1,64 @@
+# Architecture
+
+Hermes Watch is a three-module Gradle project containing a standalone Wear OS app (`:app`), an Android phone companion (`:mobile`), and a shared Kotlin gateway client (`:core:protocol`).
+
+```mermaid
+flowchart LR
+    Watch[":app (Wear OS, minSdk 33)"]
+    Phone[":mobile (Android phone, minSdk 26)"]
+    Protocol[":core:protocol (Gateway client)"]
+    Gateway["Hermes Agent Gateway"]
+
+    Watch --> Protocol
+    Phone --> Protocol
+    Phone <-->|"Wear OS Data Layer (/hermes/v1/*)"| Watch
+    Protocol -->|"WebSocket JSON-RPC (/api/ws)"| Gateway
+    Protocol -.->|"HTTP/SSE fallback"| Gateway
+```
+
+## Module layout
+
+| Module / Path | Responsibility |
+| :--- | :--- |
+| `:app` | Standalone Wear OS client: Compose for Wear OS screens, speech input and TTS output, tool approval cards, Tink token storage, Wear Tile, and watch face complication. See [app/README.md](../app/README.md) for watch-specific configuration and launch security rules. |
+| `:mobile` | Android phone companion: multi-profile gateway setup, QR scanner, watch config and quick-prompt sync, session handoff, Markdown chat with Room history, voice input and TTS, turn foreground service and approval notifications, Glance widget, Quick Settings tile, and app shortcuts. |
+| `:core:protocol` | Pure Kotlin/JVM library holding `HermesGatewayClient`, WebSocket JSON-RPC and HTTP/SSE transports, `TurnAssembler`, `WatchSyncContract`, DTOs, URL redaction, and `MockWebServer` tests. |
+| `scripts/` | Developer tooling: wireless ADB watch installer (`install-watch.sh`) and release configuration regression checks (`check-release-config.sh`). |
+
+## Gateway protocol (`:core:protocol`)
+
+`:core:protocol` defines `HermesGatewayClient` and implements two transports in `DefaultHermesGatewayClient`:
+
+1. **WebSocket JSON-RPC (`hermes-gateway-v1`).** Connects to `/api/ws` using a bearer header or a single-use ticket. Ticket exchange requires a direct response and rejects HTTP redirects. After `gateway.ready`, the client sends `client.capabilities` (`server_requests: true` and client identity) and enables interactive tool approvals when the server lists `"approval"` in `server_requests`.
+   - Server-to-client `approval` requests (and legacy `approval.request` calls) display an approval prompt and reply with `{"choice": "once" | "session" | "deny"}`.
+   - `approval.cancelled` notifications dismiss stale pending cards.
+   - After a reconnect, `session.events.since` (`session_id`, `last_seen`, `replay_epoch`) replays missed events and redelivers unanswered `open_requests`.
+2. **HTTP/SSE fallback.** If `/api/ws` is unavailable, the client falls back to the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`), and then to `/v1/chat/completions`. Approval requests still render, but interactive responses are disabled and the watch home screen displays `HTTP · approvals off`.
+
+### Upstream contract compatibility
+
+- The HTTP/SSE endpoints and event names match Hermes 0.21.5. Use the HTTP API server URL for that integration.
+- In WebSocket mode, `client.capabilities`, `approval` requests and `choice` results, `approval.cancelled`, and `session.events.since` match the [Upstream OpenRPC contract](https://github.com/NousResearch/hermes-agent/blob/bbcbd50992a7b14be9588c797fa9ce390ad12c71/apps/shared/src/gateway-contract.openrpc.json).
+- Current differences in WebSocket mode: the client still calls `runtime.describe` during the handshake, sends `turn.cancel` instead of `session.interrupt`, and expects streamed updates as `turn.event` notifications rather than separate `message.*` notifications.
+
+## Watch and phone sync
+
+`:app` and `:mobile` share the same `applicationId` (`app.hungnguyen.hermes`) and signing key so Google Play Services Wear OS Data Layer can route messages between paired devices.
+
+| Data Layer path | Purpose |
+| :--- | :--- |
+| `/hermes/v1/config` | Push gateway configuration from phone to watch (`WatchConfigListenerService`). |
+| `/hermes/v1/quick-prompts` | Sync editable quick prompts from phone to watch. |
+| `/hermes/v1/handoff` | Hand off an active session between watch and phone (`WatchSessionHandoff` and `MobileHandoffListenerService`). |
+
+The phone app also handles `hermes-watch://link-watch`, `hermes-watch://configure`, and `hermes-watch://handoff` deep links in `MainActivity`.
+
+## Phone chat history and Room schemas
+
+The phone companion stores the 50 most recently used or updated sessions per gateway profile in app-private Room storage (`ChatHistoryDatabase`):
+
+- **Session restore:** Chat restores the last selected session, and Chat and Sessions render cached history immediately while refreshing from the gateway.
+- **Profile isolation:** Deleting a profile on the Watch tab removes its saved history. Changing a profile's gateway URL creates a fresh cache and clears the previous gateway's saved token. Credentials remain in the Tink-backed profile store.
+- **Interrupted turns:** If a turn stops mid-reply, Chat marks the partial text as interrupted. On restart, it requests missed WebSocket events using the saved sequence number and replay epoch. If replay is unavailable, it fetches the session transcript and preserves the interrupted text if no finished reply exists.
+- **Surface flows:** `ChatHistoryReader` exposes profile-scoped session summaries and the latest completed reply for the Glance widget and other surfaces.
+- **Schema migrations:** Room exports schemas to [mobile/schemas](../mobile/schemas). For any database schema change, increment the Room database version, add and test a migration from the previous version, and commit the new JSON schema snapshot alongside existing snapshots.
