@@ -9,6 +9,7 @@ on:
       - "LICENSE"
       - ".gitignore"
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -20,12 +21,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'build-release' && format('-ignore-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Unit and Robolectric tests
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,6 +46,7 @@ jobs:
 
   build-app:
     name: Assemble watch APKs
+    if: github.event.action != 'labeled' || github.event.label.name == 'build-release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,7 +60,7 @@ jobs:
         env:
           FORCE_RELEASE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build-release') }}
         run: |
-          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|core/.*\.gradle\.kts|\.github/workflows/android\.yml|app/(proguard-rules\.pro|build\.gradle\.kts|src/.*/AndroidManifest\.xml))$'
+          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|\.github/workflows/android\.yml|core/.*(\.gradle\.kts|\.pro|AndroidManifest\.xml)|app/(build\.gradle\.kts|.*\.pro|src/.*/AndroidManifest\.xml))$'
           if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -Eq "$release_pattern"; then
             echo "tasks=:app:assembleDebug :app:assembleRelease -PallowDebugSigning=true" >> "$GITHUB_OUTPUT"
           else
@@ -77,6 +80,7 @@ jobs:
 
   build-mobile:
     name: Assemble mobile APKs
+    if: github.event.action != 'labeled' || github.event.label.name == 'build-release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -90,7 +94,7 @@ jobs:
         env:
           FORCE_RELEASE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build-release') }}
         run: |
-          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|core/.*\.gradle\.kts|\.github/workflows/android\.yml|mobile/(proguard-rules\.pro|build\.gradle\.kts|src/.*/AndroidManifest\.xml))$'
+          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|\.github/workflows/android\.yml|core/.*(\.gradle\.kts|\.pro|AndroidManifest\.xml)|mobile/(build\.gradle\.kts|.*\.pro|src/.*/AndroidManifest\.xml))$'
           if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -Eq "$release_pattern"; then
             echo "tasks=:mobile:assembleDebug :mobile:assembleRelease -PallowDebugSigning=true" >> "$GITHUB_OUTPUT"
           else
@@ -103,6 +107,7 @@ jobs:
 
   release-config:
     name: Release signing config checks
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
