@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a bug in the Wear OS app, phone companion, or gateway protocol
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected module
+      options:
+        - Wear OS app (:app)
+        - Phone companion (:mobile)
+        - Protocol / transport (:core:protocol)
+        - Build / scripts
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Tap...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Device model, Wear OS / Android version, app version, and Hermes Agent gateway version.
+      placeholder: |
+        - Device: Pixel Watch 5 (45mm) / Pixel 9
+        - OS: Wear OS 5 / Android 15
+        - App version: 0.2.0 (debug / release)
+        - Transport: WebSocket / HTTP SSE
+        - Hermes Agent version: 0.21.5
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Redact any gateway bearer tokens or private hostnames before pasting.
+      render: shell
