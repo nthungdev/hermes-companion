@@ -48,11 +48,25 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup-android-env
 
+      - name: Determine watch build tasks
+        id: tasks
+        env:
+          FORCE_RELEASE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build-release') }}
+        run: |
+          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|core/.*\.gradle\.kts|\.github/workflows/android\.yml|app/(proguard-rules\.pro|build\.gradle\.kts|src/.*/AndroidManifest\.xml))$'
+          if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -Eq "$release_pattern"; then
+            echo "tasks=:app:assembleDebug :app:assembleRelease -PallowDebugSigning=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tasks=:app:assembleDebug" >> "$GITHUB_OUTPUT"
+          fi
+
       # CI has no release keystore, so release APKs are debug-signed. Do not distribute them.
-      - name: Assemble watch debug and release APKs
-        run: ./gradlew :app:assembleDebug :app:assembleRelease -PallowDebugSigning=true --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
+      - name: Assemble watch APKs
+        run: ./gradlew ${{ steps.tasks.outputs.tasks }} --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
@@ -67,11 +81,25 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup-android-env
 
+      - name: Determine mobile build tasks
+        id: tasks
+        env:
+          FORCE_RELEASE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build-release') }}
+        run: |
+          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|core/.*\.gradle\.kts|\.github/workflows/android\.yml|mobile/(proguard-rules\.pro|build\.gradle\.kts|src/.*/AndroidManifest\.xml))$'
+          if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -Eq "$release_pattern"; then
+            echo "tasks=:mobile:assembleDebug :mobile:assembleRelease -PallowDebugSigning=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tasks=:mobile:assembleDebug" >> "$GITHUB_OUTPUT"
+          fi
+
       # CI has no release keystore, so release APKs are debug-signed. Do not distribute them.
-      - name: Assemble mobile debug and release APKs
-        run: ./gradlew :mobile:assembleDebug :mobile:assembleRelease -PallowDebugSigning=true --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
+      - name: Assemble mobile APKs
+        run: ./gradlew ${{ steps.tasks.outputs.tasks }} --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
 
   release-config:
     name: Release signing config checks
