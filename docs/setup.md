@@ -72,7 +72,7 @@ Optional extras are `ticket_endpoint` (a base-relative path or same-origin URL) 
 hermes-watch://configure?url=https%3A%2F%2Fhermes-api.example.ts.net&token=...
 ```
 
-Plain `http://` is permitted only for private hosts (`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `*.ts.net`) in debug builds. Release builds enforce HTTPS for all hosts. See [app/README.md](../app/README.md) for the full `ConfigIntentParser` validation and confirmation rules.
+`UrlPolicy` accepts plain `http://` only for private hosts (`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `*.ts.net`) in all builds, while the release `network_security_config.xml` blocks cleartext traffic so release installs require HTTPS (debug builds permit cleartext for those private hosts). See [app/README.md](../app/README.md) for the full `ConfigIntentParser` validation and confirmation rules.
 
 ## Install the phone companion
 
