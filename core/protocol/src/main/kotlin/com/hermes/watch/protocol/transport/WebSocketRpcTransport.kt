@@ -14,6 +14,7 @@ import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.auth.CredentialSource
 import com.hermes.watch.protocol.auth.NativeAuthException
 import com.hermes.watch.protocol.dto.ApprovalCancelledParams
 import com.hermes.watch.protocol.dto.ApprovalRequestParams
@@ -89,7 +90,7 @@ class WebSocketRpcTransport(
     private val json = JsonRpcCodec.json
     private val base = GatewayUrls.normalizeBase(config.baseUrl)
     private val ticketClient = client.newBuilder().followRedirects(false).build()
-    private val credentials = config.credentialSource()
+    private val credentials: CredentialSource = config.credentialSource()
 
     /** The last token handed out by [credentials], kept so error messages can redact it. */
     @Volatile private var lastToken: String? = null
@@ -283,12 +284,11 @@ class WebSocketRpcTransport(
     private suspend fun buildUpgradeRequest(): Request {
         val builder = Request.Builder().header("Sec-WebSocket-Protocol", RpcMethods.SUBPROTOCOL)
         var url = GatewayUrls.toWebSocketUrl(base, GatewayUrls.WEBSOCKET_PATH)
-        val ticketEndpoint = ticketEndpoint()
-        if (ticketEndpoint != null) {
-            val ticket = fetchTicketWithRefresh(GatewayUrls.ticketPath(ticketEndpoint))
+        val ticket = acquireTicket(credentials)
+        if (ticket != null) {
             url += "?ticket=" + java.net.URLEncoder.encode(ticket, Charsets.UTF_8)
         } else {
-            currentToken()?.let { builder.header("Authorization", "Bearer $it") }
+            currentToken(credentials)?.let { builder.header("Authorization", "Bearer $it") }
         }
         return builder.url(url).build()
     }
@@ -302,7 +302,7 @@ class WebSocketRpcTransport(
      * Asks [credentials] for a token (a native grant refreshes here when it is about to expire). Maps
      * an expired session to [AuthRequiredException] and an unreachable refresh to a retryable error.
      */
-    private suspend fun currentToken(): String? {
+    private suspend fun currentToken(credentials: CredentialSource): String? {
         val token = try {
             credentials.accessToken()
         } catch (e: NativeAuthException.SessionExpired) {
@@ -316,18 +316,21 @@ class WebSocketRpcTransport(
     }
 
     /**
-     * Fetches a ticket. When the gateway refuses a refreshable token, the grant is invalidated,
-     * refreshed once and the ticket call retried once. A second refusal is [AuthRequiredException].
+     * The credential step of a connect, kept apart from the RPC handshake. Returns null when no
+     * ticket endpoint applies. Otherwise it gets a token from [credentials] and exchanges it for a
+     * ticket. When the gateway refuses a refreshable token, the grant is invalidated, refreshed once
+     * and the ticket call retried once. A second refusal is [AuthRequiredException].
      */
-    private suspend fun fetchTicketWithRefresh(endpoint: String): String {
-        val token = currentToken()
+    private suspend fun acquireTicket(credentials: CredentialSource): String? {
+        val endpoint = ticketEndpoint()?.let(GatewayUrls::ticketPath) ?: return null
+        val token = currentToken(credentials)
         try {
             return fetchTicket(endpoint, token)
         } catch (e: GatewayException) {
             if (!e.authFailed || !credentials.refreshable) throw e
         }
         credentials.invalidate(token)
-        val fresh = currentToken()
+        val fresh = currentToken(credentials)
         try {
             return fetchTicket(endpoint, fresh)
         } catch (e: GatewayException) {
@@ -647,7 +650,7 @@ class WebSocketRpcTransport(
 
     // The gateway exposes transcript history on its authenticated HTTP session endpoint.
     override suspend fun getTranscript(sessionId: String): SessionTranscript =
-        readSessionTranscript(client, base, currentToken(), sessionId)
+        readSessionTranscript(client, base, currentToken(credentials), sessionId)
 
     override suspend fun createSession(title: String?): String {
         val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())
