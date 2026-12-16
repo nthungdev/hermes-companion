@@ -1,5 +1,6 @@
 package com.hermes.watch.protocol.auth
 
+import com.hermes.watch.protocol.GatewayUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -21,6 +22,8 @@ import kotlinx.coroutines.sync.withLock
 class NativeGrant(
     initial: NativeTokens,
     private val refresher: TokenRefresher,
+    /** Base URL of the gateway that issued the grant. Tokens go only to its scheme, host and port. */
+    private val gatewayBaseUrl: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val refreshMarginMs: Long = DEFAULT_REFRESH_MARGIN_MS,
     private val retryDelaysMs: List<Long> = DEFAULT_RETRY_DELAYS_MS,
@@ -34,6 +37,9 @@ class NativeGrant(
     private var rejected = false
 
     override val refreshable: Boolean = true
+
+    override fun isFor(baseUrl: String): Boolean =
+        runCatching { GatewayUrls.sameOriginUrl(gatewayBaseUrl, GatewayUrls.normalizeBase(baseUrl)) != null }.getOrDefault(false)
 
     /** The tokens held now, or null once the session expired. */
     val current: NativeTokens? get() = tokens

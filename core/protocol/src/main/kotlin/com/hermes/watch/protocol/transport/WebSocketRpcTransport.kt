@@ -303,6 +303,9 @@ class WebSocketRpcTransport(
      * an expired session to [AuthRequiredException] and an unreachable refresh to a retryable error.
      */
     private suspend fun currentToken(credentials: CredentialSource): String? {
+        if (!credentials.isFor(base)) {
+            throw GatewayException("This sign-in belongs to another gateway host; the token was not sent")
+        }
         val token = try {
             credentials.accessToken()
         } catch (e: NativeAuthException.SessionExpired) {

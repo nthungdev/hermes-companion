@@ -55,7 +55,7 @@ class NativeSignInContractTest {
     }
 
     private fun grant(tokens: NativeTokens, changes: MutableList<NativeTokens?> = mutableListOf()) =
-        NativeGrant(tokens, auth, clock = { nowMs }, retryDelaysMs = listOf(0, 0), onTokensChanged = { changes += it })
+        NativeGrant(tokens, auth, gateway.baseUrl, clock = { nowMs }, retryDelaysMs = listOf(0, 0), onTokensChanged = { changes += it })
 
     private fun config(grant: NativeGrant) = GatewayConfig(baseUrl = gateway.baseUrl, credentials = grant)
 
@@ -236,6 +236,38 @@ class NativeSignInContractTest {
         test.client.connect(config(grant)).getOrThrow()
         assertEquals("fake-refresh-2", grant.current!!.refreshToken)
         assertTokensContained("fake-refresh-1", "fake-refresh-2")
+    }
+
+    @Test
+    fun grantIsNeverSentToTheApiServerHost() = runBlocking {
+        // A separate host standing in for the API server (port 8643), which accepts only API_SERVER_KEY.
+        val apiServer = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            val grant = grant(fake.mint())
+            val apiConfig = GatewayConfig(
+                baseUrl = apiServer.url("/").toString(),
+                ticketEndpoint = "/api/auth/ws-ticket",
+                credentials = grant,
+            )
+
+            val error = test.client.connect(apiConfig).exceptionOrNull()
+            val health = test.client.healthCheck(apiConfig)
+
+            assertTrue("got $error", error is GatewayException && error !is AuthRequiredException)
+            assertTrue(error!!.message!!.contains("another gateway host"))
+            assertFalse((error as GatewayException).fallbackEligible)
+            assertFalse(health.ok)
+            // /health from healthCheck is the only request, and it carries no credential.
+            repeat(apiServer.requestCount) {
+                val request = apiServer.takeRequest()
+                assertEquals("/health", request.path)
+                assertNull(request.getHeader("Authorization"))
+            }
+            assertEquals(0, fake.refreshCalls.get())
+            assertEquals(0, fake.ticketCalls.get())
+        } finally {
+            apiServer.shutdown()
+        }
     }
 
     @Test

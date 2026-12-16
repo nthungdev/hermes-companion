@@ -27,6 +27,13 @@ interface CredentialSource {
      * refresh.
      */
     suspend fun invalidate(rejected: String?)
+
+    /**
+     * Whether this credential may be sent to the gateway at [baseUrl]. A [NativeGrant] is valid only
+     * on the gateway that issued it, never on the API server host, whose only credential is
+     * `API_SERVER_KEY`.
+     */
+    fun isFor(baseUrl: String): Boolean = true
 }
 
 /** Today's path: one fixed token, or none. */
