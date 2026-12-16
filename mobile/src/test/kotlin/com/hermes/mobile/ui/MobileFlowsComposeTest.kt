@@ -247,7 +247,7 @@ class MobileFlowsComposeTest {
         // Valid QR link navigates back to Watch & Setup, prefills fields, and saves cleanly.
         rule.onNodeWithText("Configure link").performScrollTo()
             .performTextReplacement(
-                "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr-secret&model=gpt-5-mini&ticket_endpoint=%2Fapi%2Fws%2Fticket",
+                "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr-secret&model=gpt-5-mini&ticket_endpoint=%2Fapi%2Fauth%2Fws-ticket",
             )
         rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
 

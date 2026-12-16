@@ -9,7 +9,7 @@ class QrConfigureParserTest {
     @Test
     fun parsesValidHttpsConfigureLinkWithAllFieldsAndRedactsToken() {
         val raw = "hermes-watch://configure?url=https%3A%2F%2Fhermes.example.com%2F&" +
-            "token=tok%2Babc&model=claude-sonnet-4-5&ticket_endpoint=%2Fapi%2Fws%2Fticket"
+            "token=tok%2Babc&model=claude-sonnet-4-5&ticket_endpoint=%2Fapi%2Fauth%2Fws-ticket"
 
         val result = QrConfigureParser.parse(raw)
         assertTrue(result is QrConfigureParseResult.Valid)
