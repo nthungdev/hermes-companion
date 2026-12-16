@@ -112,7 +112,7 @@ object ConfigIntentParser {
 
     /**
      * The ticket endpoint receives the bearer token, so it must stay on the gateway: either a
-     * base-relative path (`/api/ws/ticket`) or an absolute URL with the same origin (scheme, host
+     * base-relative path (`/api/auth/ws-ticket`) or an absolute URL with the same origin (scheme, host
      * and port) as [baseUrl]. Anything else could hand the token to a third party.
      *
      * The final check runs on the URL the transport will actually request

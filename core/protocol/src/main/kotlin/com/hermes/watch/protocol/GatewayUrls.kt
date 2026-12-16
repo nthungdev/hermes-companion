@@ -6,7 +6,28 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 /** URL helpers shared by both transports. */
 object GatewayUrls {
     const val WEBSOCKET_PATH = "/api/ws"
-    const val DEFAULT_TICKET_PATH = "/api/ws/ticket"
+
+    /** Where the Hermes dashboard mints single-use `/api/ws` tickets (`POST`, 30 s TTL). */
+    const val DEFAULT_TICKET_PATH = "/api/auth/ws-ticket"
+
+    /** The app's earlier default. No Hermes release serves it, so [ticketPath] maps it to [DEFAULT_TICKET_PATH]. */
+    const val LEGACY_TICKET_PATH = "/api/ws/ticket"
+
+    /**
+     * The ticket endpoint to call for a stored [endpoint]. [LEGACY_TICKET_PATH] becomes
+     * [DEFAULT_TICKET_PATH], so profiles saved with the old placeholder keep working. A relative path
+     * maps to the relative default. An absolute URL keeps its scheme, host and port and only has its
+     * path replaced, so the same-origin check still holds. Anything else is returned unchanged.
+     */
+    fun ticketPath(endpoint: String): String {
+        val trimmed = endpoint.trim()
+        if (!isAbsolute(trimmed)) {
+            return if ("/" + trimmed.trimStart('/').trimEnd('/') == LEGACY_TICKET_PATH) DEFAULT_TICKET_PATH else endpoint
+        }
+        val url = runCatching { normalizeBase(trimmed).toHttpUrl() }.getOrNull() ?: return endpoint
+        val legacy = url.encodedPath.trimEnd('/') == LEGACY_TICKET_PATH && url.encodedQuery == null && url.encodedFragment == null
+        return if (legacy) url.newBuilder().encodedPath(DEFAULT_TICKET_PATH).build().toString() else endpoint
+    }
 
     /**
      * Trims whitespace and trailing slashes, adds `https://` when the scheme is missing, and maps

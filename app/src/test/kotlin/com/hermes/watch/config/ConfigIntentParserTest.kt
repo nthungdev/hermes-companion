@@ -30,7 +30,7 @@ class ConfigIntentParserTest {
             adb(
                 "url" to "https://hermes.example.com/",
                 "token" to "sk-abc123",
-                "ticket_endpoint" to "/api/ws/ticket",
+                "ticket_endpoint" to "/api/auth/ws-ticket",
                 "model" to "claude-sonnet-5-5",
             ),
         )
@@ -38,7 +38,7 @@ class ConfigIntentParserTest {
         assertEquals("https://hermes.example.com", result.config.url)
         assertEquals("hermes.example.com", result.config.host)
         assertEquals("sk-abc123", result.config.token)
-        assertEquals("/api/ws/ticket", result.config.ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", result.config.ticketEndpoint)
         assertEquals("claude-sonnet-5-5", result.config.model)
     }
 
@@ -164,10 +164,10 @@ class ConfigIntentParserTest {
     @Test
     fun ticketEndpointMustStayOnGatewayOrigin() {
         // Relative path and same-origin absolute URL are fine.
-        assertEquals("/api/ws/ticket", cfg("https://a.example.com", ticket = "/api/ws/ticket").ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", cfg("https://a.example.com", ticket = "/api/auth/ws-ticket").ticketEndpoint)
         assertEquals(
-            "https://a.example.com:443/api/ws/ticket",
-            cfg("https://a.example.com", ticket = "https://a.example.com:443/api/ws/ticket").ticketEndpoint,
+            "https://a.example.com:443/api/auth/ws-ticket",
+            cfg("https://a.example.com", ticket = "https://a.example.com:443/api/auth/ws-ticket").ticketEndpoint,
         )
         // Another host, scheme or port would receive the bearer token: rejected.
         listOf(

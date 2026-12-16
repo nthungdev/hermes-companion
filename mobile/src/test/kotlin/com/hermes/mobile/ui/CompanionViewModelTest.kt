@@ -153,13 +153,13 @@ class CompanionViewModelTest {
         assertEquals(listOf("hermes-default", "gpt-5"), vm.state.value.availableModels)
 
         val imported = vm.importQrLink(
-            "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr_tok&model=gpt-5&ticket_endpoint=%2Fapi%2Fws%2Fticket",
+            "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr_tok&model=gpt-5&ticket_endpoint=%2Fapi%2Fauth%2Fws-ticket",
         )
         assertTrue(imported)
         assertEquals("https://qr.example.com", vm.state.value.url)
         assertEquals("qr_tok", vm.state.value.token)
         assertEquals("gpt-5", vm.state.value.model)
-        assertEquals("/api/ws/ticket", vm.state.value.ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", vm.state.value.ticketEndpoint)
         assertNotNull(vm.state.value.qrPrefilledBanner)
 
         vm.syncToWatch()

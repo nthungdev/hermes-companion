@@ -29,10 +29,15 @@ object Redaction {
  * message could carry a secret, so neither the message nor the stack trace leaks the token.
  *
  * [fallbackEligible] tells [DefaultHermesGatewayClient] that the WebSocket endpoint looks absent
- * (for example 404 or 426 on the upgrade) and HTTP/SSE is worth trying.
+ * (for example 404 or 426 on the upgrade) and HTTP/SSE is worth trying. [authFailed] marks a 401 or
+ * 403 from the gateway: the credentials were rejected, and the caller must not fall back.
  */
 class GatewayException(
     message: String,
     val httpCode: Int? = null,
-    val fallbackEligible: Boolean = false,
-) : Exception(message)
+    fallbackEligible: Boolean = false,
+    val authFailed: Boolean = false,
+) : Exception(message) {
+    /** Always false when [authFailed] is set. */
+    val fallbackEligible: Boolean = fallbackEligible && !authFailed
+}

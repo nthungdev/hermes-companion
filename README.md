@@ -25,7 +25,7 @@ Hermes Watch lets you talk to your self-hosted Hermes Agent from your wrist or p
 - **Tool approvals:** Vibrates on approval requests, shows the tool name and summary (with expandable full JSON arguments), and accepts Allow once, Always allow (session), Decline, or voice answers ("yes", "always", "no").
 - **Quick prompts:** Editable canned prompts plus typed or dictated input.
 - **Tile and complication:** Watch Tile with a voice button and up to three quick prompt chips, plus a short-text / small-image complication showing connection status.
-- **Standalone settings:** Gateway URL, auth token, single-use ticket endpoint, dynamic model picker, TTS voice and speed (0.8x to 1.5x), auto-listen toggle, and connection health check.
+- **Standalone settings:** Gateway URL, auth token, single-use ticket endpoint (`/api/auth/ws-ticket`), dynamic model picker, TTS voice and speed (0.8x to 1.5x), auto-listen toggle, and connection health check.
 - **Round screen layout:** Designed for round Wear OS 4+ displays (tested on Pixel Watch 5 at 41mm 408x408 and 45mm 456x456).
 
 ### Phone companion (`:mobile`)
@@ -65,6 +65,8 @@ scripts/install-watch.sh \
   --connect 192.168.1.50:41235 \
   --url https://hermes-api.example.ts.net
 ```
+
+The token depends on the host. `API_SERVER_KEY` works only on the HTTP/SSE API server, which has no `/api/ws`. The WebSocket gateway needs a ticket endpoint. See [Gateway hosts and credentials](docs/setup.md#gateway-hosts-and-credentials).
 
 See [docs/setup.md](docs/setup.md) for manual ADB setup, QR deep links, phone companion installation, Tiles, widgets, and Demo mode.
 

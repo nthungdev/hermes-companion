@@ -13,7 +13,7 @@ class WatchSyncContractTest {
         val payload = WatchSyncContract.ConfigSyncPayload(
             url = "https://hermes-api.hungnguyen.app",
             token = "secret-bearer-token",
-            ticketEndpoint = "/api/ws/ticket",
+            ticketEndpoint = "/api/auth/ws-ticket",
             model = "hermes-agent",
         )
 

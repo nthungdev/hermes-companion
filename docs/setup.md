@@ -27,6 +27,23 @@ Run Gradle tasks from the repository root:
 
 CI runs `testDebugUnitTest`, `assembleDebug assembleRelease -PallowDebugSigning=true`, and `./scripts/check-release-config.sh` on every pull request (see [.github/workflows/android.yml](../.github/workflows/android.yml)). See [release-and-signing.md](release-and-signing.md) for release signing details.
 
+## Gateway hosts and credentials
+
+A Hermes deployment exposes two services. Each takes a different credential, and the app needs the right pair of URL and token.
+
+| Service | Owner's host | Port | What it serves | Credential |
+| :--- | :--- | :--- | :--- | :--- |
+| Dashboard gateway | `https://hermes.hungnguyen.app` | 8642 | `/api/ws` (WebSocket JSON-RPC, approvals) and `/api/auth/ws-ticket` | A token that `/api/auth/ws-ticket` accepts, exchanged for a ticket |
+| API server | `https://hermes-api.hungnguyen.app` | 8643 | HTTP/SSE session and chat endpoints. No `/api/ws`. | `API_SERVER_KEY` as a bearer header |
+
+The live gateway runs Hermes 1.0.3. Upstream released 1.0.4 on 2026-12-14.
+
+**Dashboard gateway.** With auth enabled, `/api/ws` reads only `?ticket=`, `?token=`, a ticket subprotocol, or native grant headers. It ignores the `Authorization` header on the upgrade. Set the ticket endpoint to `/api/auth/ws-ticket`. The app POSTs the token there, receives a single-use ticket that expires after 30 seconds, and opens `/api/ws?ticket=...`. `API_SERVER_KEY` does not work here. The ticket endpoint accepts a bearer only when a gateway auth provider verifies it. With only the `basic` provider registered, no long-lived token exists yet, so the WebSocket path cannot sign in until the gateway enables a machine credential or the app gains native sign-in. A 401 or 403 from either endpoint shows as an auth error and does not fall back to HTTP/SSE.
+
+**API server.** Use `API_SERVER_KEY` with no ticket endpoint. The app finds no `/api/ws`, falls back to HTTP/SSE, and shows `HTTP · approvals off` because approvals cannot be answered over that transport.
+
+Profiles saved with the old default ticket path `/api/ws/ticket` keep working: the app calls `/api/auth/ws-ticket` instead.
+
 ## Install on a Wear OS watch
 
 Hermes Watch targets round Wear OS 4+ devices (API 33+, tested on Pixel Watch 5 at 41mm 408x408 and 45mm 456x456).
@@ -53,7 +70,7 @@ Supported flags:
 
 - `--release`: build and install the release APK instead of debug.
 - `--no-build`: skip `./gradlew` and install the existing APK.
-- `--ticket-endpoint <path-or-url>`: configure a single-use WebSocket ticket endpoint.
+- `--ticket-endpoint <path-or-url>`: configure a single-use WebSocket ticket endpoint, normally `/api/auth/ws-ticket`. Required for the dashboard gateway.
 - `--model <id>`: set a model override.
 
 ### Configure manually over ADB or QR code
@@ -66,7 +83,7 @@ adb shell am start -a com.hermes.watch.CONFIGURE -n com.hermes.watch/.ConfigureA
   --es token "$HERMES_TOKEN"
 ```
 
-Optional extras are `ticket_endpoint` (a base-relative path or same-origin URL) and `model`. A QR code can carry the same parameters as a deep link:
+Optional extras are `ticket_endpoint` (a base-relative path such as `/api/auth/ws-ticket`, or a same-origin URL) and `model`. Pick the URL and token pair from [Gateway hosts and credentials](#gateway-hosts-and-credentials). A QR code can carry the same parameters as a deep link:
 
 ```text
 hermes-watch://configure?url=https%3A%2F%2Fhermes-api.example.ts.net&token=...
