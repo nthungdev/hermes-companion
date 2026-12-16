@@ -14,8 +14,9 @@ import kotlinx.coroutines.sync.withLock
  *   the one refresh in progress and then share its result, because the gateway rotates the refresh
  *   token and a second refresh with the old one would fail.
  * - Only a 401 `session_expired` clears the grant ([NativeAuthException.SessionExpired]). A 503 or IO
- *   error keeps the tokens and is retried after each delay in [retryDelaysMs]. If every attempt fails
- *   and the current access token has not expired and was not rejected, it is still returned.
+ *   error keeps the tokens and is retried after each delay in [retryDelaysMs]. If every attempt fails,
+ *   or the refresh gets another unexpected answer, the current access token is still returned while
+ *   it has not expired and was not rejected.
  * - [onTokensChanged] runs, inside the lock, with the rotated tokens after each refresh and with null
  *   when the grant is cleared, so the caller can persist them. Its failures are ignored.
  */
@@ -50,8 +51,10 @@ class NativeGrant(
         if (!rejected && held.expiresAtEpochMs - now >= refreshMarginMs) return held.accessToken
         try {
             refreshLocked(held).accessToken
-        } catch (e: NativeAuthException.Unavailable) {
-            // Offline: a token that is still valid is better than none.
+        } catch (e: NativeAuthException) {
+            // SessionExpired already cleared the grant. Offline (Unavailable) or an unexpected answer
+            // such as a 401 without session_expired: a token that is still valid is better than none.
+            if (e is NativeAuthException.SessionExpired) throw e
             if (!rejected && held.expiresAtEpochMs > clock()) held.accessToken else throw e
         }
     }

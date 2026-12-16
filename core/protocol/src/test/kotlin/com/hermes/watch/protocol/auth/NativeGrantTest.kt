@@ -161,6 +161,16 @@ class NativeGrantTest {
     }
 
     @Test
+    fun unexpectedResponseFallsBackToAStillValidToken() = runTest {
+        val refresher = RotatingRefresher(expiresAt = now + 12 * hour)
+        refresher.failures += NativeAuthException.UnexpectedResponse("HTTP 401", 401)
+        val grant = NativeGrant(tokens(1, expiresAt = now + 5 * 60_000), refresher, GW, clock = { now }, retryDelaysMs = listOf(10, 10))
+        assertEquals("fake-access-1", grant.accessToken())
+        assertEquals(1, refresher.calls.get())
+        assertEquals("fake-refresh-1", grant.current!!.refreshToken)
+    }
+
+    @Test
     fun failingPersistenceDoesNotBreakRefresh() = runBlocking {
         val refresher = RotatingRefresher(expiresAt = now + 12 * hour)
         val grant = NativeGrant(tokens(1, expiresAt = now - 1), refresher, GW, clock = { now }, onTokensChanged = { error("disk full") })
