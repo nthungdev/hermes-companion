@@ -31,6 +31,16 @@ object WatchSyncContract {
         encodeDefaults = true
     }
 
+    /** [ConfigSyncPayload.authKind] for a fixed token; null in payloads from older phones means the same. */
+    const val AUTH_KIND_STATIC = "static"
+
+    /** [ConfigSyncPayload.authKind] for a native PKCE grant: [ConfigSyncPayload.token] is its access token. */
+    const val AUTH_KIND_NATIVE = "native"
+
+    /**
+     * Gateway settings the phone sends to the watch. The native grant fields are optional, so a
+     * payload from an older phone still decodes. [expiresAt] is epoch milliseconds.
+     */
     @Serializable
     data class ConfigSyncPayload(
         val url: String,
@@ -38,10 +48,19 @@ object WatchSyncContract {
         val ticketEndpoint: String? = null,
         val model: String? = null,
         val profileId: String? = null,
+        val authKind: String? = null,
+        val refreshToken: String? = null,
+        val expiresAt: Long? = null,
     ) {
+        /** True for [AUTH_KIND_NATIVE]; anything else is treated as a fixed token. */
+        val isNativeGrant: Boolean get() = authKind == AUTH_KIND_NATIVE
+
         override fun toString(): String =
-            "ConfigSyncPayload(url=$url, token=${if (token == null) "none" else "<redacted>"}, " +
-                "ticketEndpoint=$ticketEndpoint, model=$model, profileId=$profileId)"
+            "ConfigSyncPayload(url=$url, token=${redacted(token)}, " +
+                "ticketEndpoint=$ticketEndpoint, model=$model, profileId=$profileId, " +
+                "authKind=$authKind, refreshToken=${redacted(refreshToken)}, expiresAt=$expiresAt)"
+
+        private fun redacted(value: String?): String = if (value == null) "none" else "<redacted>"
     }
 
     @Serializable
