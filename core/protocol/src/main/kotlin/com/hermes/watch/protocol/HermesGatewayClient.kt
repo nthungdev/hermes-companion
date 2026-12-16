@@ -1,5 +1,7 @@
 package com.hermes.watch.protocol
 
+import com.hermes.watch.protocol.auth.CredentialSource
+import com.hermes.watch.protocol.auth.StaticToken
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,11 +98,21 @@ data class GatewayConfig(
     val model: String? = null,
     /** Force a transport instead of auto-detecting. */
     val forceMode: TransportMode? = null,
+    /**
+     * Where the WebSocket transport gets its bearer token. Null means [StaticToken] of [token]. A
+     * [com.hermes.watch.protocol.auth.NativeGrant] always goes through a ticket endpoint,
+     * [GatewayUrls.DEFAULT_TICKET_PATH] when [ticketEndpoint] is blank.
+     */
+    val credentials: CredentialSource? = null,
 ) {
+    /** The source the transports use: [credentials], or [token] as a [StaticToken]. */
+    fun credentialSource(): CredentialSource = credentials ?: StaticToken(token)
+
     /** Never prints the token, so configs are safe to log. */
     override fun toString(): String =
         "GatewayConfig(baseUrl=$baseUrl, token=${if (token.isNullOrEmpty()) "null" else Redaction.MASK}, " +
-            "ticketEndpoint=$ticketEndpoint, model=$model, forceMode=$forceMode)"
+            "ticketEndpoint=$ticketEndpoint, model=$model, forceMode=$forceMode, " +
+            "credentials=${credentials?.javaClass?.simpleName ?: "none"})"
 }
 
 enum class TransportMode { WEBSOCKET_RPC, HTTP_SSE }
@@ -118,7 +130,8 @@ sealed interface ConnectionState {
         val replayGeneration: Long = 0L,
     ) : ConnectionState
     data class Reconnecting(val attempt: Int, val lastError: String?) : ConnectionState
-    data class Failed(val reason: String) : ConnectionState
+    /** [authRequired] means the credentials are no longer accepted and the user must sign in again. */
+    data class Failed(val reason: String, val authRequired: Boolean = false) : ConnectionState
 }
 
 data class RuntimeInfo(

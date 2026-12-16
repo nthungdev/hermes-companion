@@ -104,7 +104,7 @@ class DefaultHermesGatewayClient(
         } catch (e: Exception) {
             transport = null
             val reason = Redaction.redact(e.message ?: e.javaClass.simpleName, config.token)
-            _state.value = ConnectionState.Failed(reason)
+            _state.value = ConnectionState.Failed(reason, authRequired = e is AuthRequiredException)
             Result.failure(if (e is GatewayException) e else GatewayException(reason))
         }
     }
