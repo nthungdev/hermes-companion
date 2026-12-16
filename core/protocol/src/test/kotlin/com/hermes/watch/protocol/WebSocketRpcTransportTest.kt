@@ -560,7 +560,9 @@ class WebSocketRpcTransportTest {
         assertTrue(state.reason.contains(GatewayUrls.DEFAULT_TICKET_PATH))
         assertTrue(!state.reason.contains("secret-token-123"))
         assertTrue((result.exceptionOrNull() as GatewayException).authFailed)
+        // Only the upgrade reached the server: no HTTP/SSE health probe or session call followed.
         assertEquals(1, gateway.server.requestCount)
+        assertEquals("/api/ws", gateway.server.takeRequest().path)
     }
 
     @Test

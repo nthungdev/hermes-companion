@@ -35,6 +35,9 @@ object Redaction {
 class GatewayException(
     message: String,
     val httpCode: Int? = null,
-    val fallbackEligible: Boolean = false,
+    fallbackEligible: Boolean = false,
     val authFailed: Boolean = false,
-) : Exception(message)
+) : Exception(message) {
+    /** Always false when [authFailed] is set. */
+    val fallbackEligible: Boolean = fallbackEligible && !authFailed
+}

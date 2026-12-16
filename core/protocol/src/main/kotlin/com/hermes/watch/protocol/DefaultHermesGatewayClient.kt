@@ -124,7 +124,8 @@ class DefaultHermesGatewayClient(
                 return ws.connect()
             } catch (e: GatewayException) {
                 ws.close()
-                if (config.forceMode == TransportMode.WEBSOCKET_RPC || !e.fallbackEligible) throw e
+                // Rejected credentials are never a reason to try HTTP/SSE.
+                if (config.forceMode == TransportMode.WEBSOCKET_RPC || e.authFailed || !e.fallbackEligible) throw e
             }
         }
         val httpListener = listener ?: BoundListener()
