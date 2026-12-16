@@ -160,13 +160,18 @@ class WebSocketRpcTransport(
                 val code = response?.code
                 response?.close()
                 if (!opened.isCompleted) {
-                    val message = if (code != null) {
-                        "WebSocket upgrade failed with HTTP $code"
-                    } else {
-                        "WebSocket connection failed: " + redact(t.message ?: t.javaClass.simpleName)
+                    val message = when {
+                        code != null && code in AUTH_CODES -> upgradeAuthMessage(code)
+                        code != null -> "WebSocket upgrade failed with HTTP $code"
+                        else -> "WebSocket connection failed: " + redact(t.message ?: t.javaClass.simpleName)
                     }
                     opened.completeExceptionally(
-                        GatewayException(message, httpCode = code, fallbackEligible = code != null && code in FALLBACK_CODES),
+                        GatewayException(
+                            message,
+                            httpCode = code,
+                            fallbackEligible = code != null && code in FALLBACK_CODES,
+                            authFailed = code != null && code in AUTH_CODES,
+                        ),
                     )
                 }
                 endInbound(redact(t.message ?: t.javaClass.simpleName))
@@ -251,12 +256,30 @@ class WebSocketRpcTransport(
         expireApprovals(c)
     }
 
+    /**
+     * A gated Hermes gateway reads only `?ticket=`, `?token=`, a ticket subprotocol or native grant
+     * headers on `/api/ws`. It ignores `Authorization`, so a 401 or 403 is a credential problem, never
+     * a reason to fall back to HTTP/SSE.
+     */
+    private fun upgradeAuthMessage(code: Int): String =
+        if (config.ticketEndpoint.isNullOrBlank()) {
+            "Gateway refused the WebSocket sign-in (HTTP $code). /api/ws needs a ticket: " +
+                "set the ticket endpoint to ${GatewayUrls.DEFAULT_TICKET_PATH}"
+        } else {
+            "Gateway refused the WebSocket ticket (HTTP $code)"
+        }
+
+    /**
+     * With a ticket endpoint, the token goes only to that endpoint and the upgrade carries the
+     * ticket. Without one, the bearer header is still sent on the upgrade for gateways or proxies that
+     * read it, but a gated Hermes gateway does not.
+     */
     private suspend fun buildUpgradeRequest(): Request {
         val builder = Request.Builder().header("Sec-WebSocket-Protocol", RpcMethods.SUBPROTOCOL)
         var url = GatewayUrls.toWebSocketUrl(base, GatewayUrls.WEBSOCKET_PATH)
         val ticketEndpoint = config.ticketEndpoint
         if (!ticketEndpoint.isNullOrBlank()) {
-            val ticket = fetchTicket(ticketEndpoint)
+            val ticket = fetchTicket(GatewayUrls.ticketPath(ticketEndpoint))
             url += "?ticket=" + java.net.URLEncoder.encode(ticket, Charsets.UTF_8)
         } else if (!config.token.isNullOrEmpty()) {
             builder.header("Authorization", "Bearer ${config.token}")
@@ -275,10 +298,16 @@ class WebSocketRpcTransport(
             .build()
         ticketClient.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                val auth = response.code in AUTH_CODES
                 throw GatewayException(
-                    "Ticket exchange failed with HTTP ${response.code}",
+                    if (auth) {
+                        "Ticket exchange refused the token (HTTP ${response.code})"
+                    } else {
+                        "Ticket exchange failed with HTTP ${response.code}"
+                    },
                     httpCode = response.code,
                     fallbackEligible = response.code in FALLBACK_CODES,
+                    authFailed = auth,
                 )
             }
             val body = response.body.string()
@@ -820,6 +849,9 @@ class WebSocketRpcTransport(
 
         /** Upgrade responses that suggest the WebSocket endpoint does not exist on this server. */
         val FALLBACK_CODES = setOf(400, 404, 405, 426, 501)
+
+        /** Responses that mean the gateway rejected the credentials. Never fallback-eligible. */
+        val AUTH_CODES = setOf(401, 403)
         private val JSON_MEDIA = "application/json".toMediaType()
     }
 }

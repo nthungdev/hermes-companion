@@ -33,7 +33,7 @@ class TicketOriginTest {
         assertEquals("https://gw.example/evil.com/t", GatewayUrls.resolve(base, "//evil.com/t"))
         assertEquals("https://gw.example/evil.com", GatewayUrls.resolve(base, "/\\evil.com"))
         assertEquals("https://gw.example/https:evil.com", GatewayUrls.resolve(base, "https:evil.com"))
-        assertEquals("https://gw.example/api/ws/ticket", GatewayUrls.resolve("$base/", "/api/ws/ticket"))
+        assertEquals("https://gw.example/api/auth/ws-ticket", GatewayUrls.resolve("$base/", "/api/auth/ws-ticket"))
         assertEquals("https://other.example/t", GatewayUrls.resolve(base, "https://other.example/t/"))
     }
 
@@ -46,7 +46,7 @@ class TicketOriginTest {
         assertNull(GatewayUrls.sameOriginUrl(base, "https://gw.example@evil.com/t"))
         assertNull(GatewayUrls.sameOriginUrl(base, "http://gw.example/t"))
         assertNull(GatewayUrls.sameOriginUrl(base, "https://gw.example:8443/t"))
-        assertEquals("https://gw.example/api/ws/ticket", GatewayUrls.sameOriginUrl(base, "/api/ws/ticket").toString())
+        assertEquals("https://gw.example/api/auth/ws-ticket", GatewayUrls.sameOriginUrl(base, "/api/auth/ws-ticket").toString())
         assertEquals("https://gw.example/t", GatewayUrls.sameOriginUrl(base, "https://gw.example:443/t").toString())
     }
 

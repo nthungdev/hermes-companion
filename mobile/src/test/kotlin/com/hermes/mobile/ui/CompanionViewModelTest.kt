@@ -159,7 +159,7 @@ class CompanionViewModelTest {
         assertEquals("https://qr.example.com", vm.state.value.url)
         assertEquals("qr_tok", vm.state.value.token)
         assertEquals("gpt-5", vm.state.value.model)
-        assertEquals("/api/ws/ticket", vm.state.value.ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", vm.state.value.ticketEndpoint)
         assertNotNull(vm.state.value.qrPrefilledBanner)
 
         vm.syncToWatch()

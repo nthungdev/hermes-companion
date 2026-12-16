@@ -80,9 +80,17 @@ interface HermesGatewayClient {
 data class GatewayConfig(
     /** Base URL, for example `https://hermes.example.ts.net`. */
     val baseUrl: String,
-    /** Bearer token (Hermes `API_SERVER_KEY`) or null. */
+    /**
+     * Bearer token or null. Which credential depends on the host: the dashboard gateway (`/api/ws`,
+     * port 8642) needs a token its ticket endpoint accepts, such as a dashboard session token. The
+     * HTTP/SSE API server (port 8643, no `/api/ws`) takes `API_SERVER_KEY`.
+     */
     val token: String? = null,
-    /** Optional absolute or base-relative URL that exchanges the bearer token for a single-use WebSocket ticket. */
+    /**
+     * Optional absolute or base-relative URL that exchanges the bearer token for a single-use
+     * WebSocket ticket, normally [GatewayUrls.DEFAULT_TICKET_PATH]. A gated gateway needs it, because
+     * `/api/ws` ignores the `Authorization` header.
+     */
     val ticketEndpoint: String? = null,
     /** Optional model override sent with each prompt. */
     val model: String? = null,

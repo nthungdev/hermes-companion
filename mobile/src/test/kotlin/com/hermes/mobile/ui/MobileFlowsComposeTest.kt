@@ -155,13 +155,13 @@ class MobileFlowsComposeTest {
             .assertIsDisplayed()
 
         // Valid HTTPS URL + same-origin ticket path + token saves cleanly.
-        rule.onNodeWithText("Ticket endpoint").performScrollTo().performTextReplacement("/api/ws/ticket")
+        rule.onNodeWithText("Ticket endpoint").performScrollTo().performTextReplacement("/api/auth/ws-ticket")
         rule.onNodeWithText("API Token").performScrollTo().performTextInput("hermes-secret-token")
         rule.onNodeWithText("Save").performScrollTo().performClick()
 
         rule.onNodeWithText("Saved profile \"hermes.example.com\"").performScrollTo().assertIsDisplayed()
         assertEquals("https://hermes.example.com", configStore.savedConfig.gatewayUrl)
-        assertEquals("/api/ws/ticket", configStore.savedConfig.ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", configStore.savedConfig.ticketEndpoint)
         assertEquals("hermes-secret-token", runBlocking { configStore.readToken() })
     }
 
@@ -259,7 +259,7 @@ class MobileFlowsComposeTest {
         rule.onNodeWithText("Save").performScrollTo().performClick()
         rule.onNodeWithText("Saved profile \"qr.example.com\"").performScrollTo().assertIsDisplayed()
         assertEquals("https://qr.example.com", configStore.savedConfig.gatewayUrl)
-        assertEquals("/api/ws/ticket", configStore.savedConfig.ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", configStore.savedConfig.ticketEndpoint)
         assertEquals("gpt-5-mini", configStore.savedConfig.modelOverride)
         assertEquals("qr-secret", runBlocking { configStore.readToken() })
     }

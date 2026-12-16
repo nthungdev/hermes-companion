@@ -329,7 +329,7 @@ fun CompanionScreen(
                             value = state.ticketEndpoint,
                             onValueChange = onTicketEndpointChange,
                             label = { Text("Ticket endpoint") },
-                            placeholder = { Text("/api/ws/ticket") },
+                            placeholder = { Text("/api/auth/ws-ticket") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )

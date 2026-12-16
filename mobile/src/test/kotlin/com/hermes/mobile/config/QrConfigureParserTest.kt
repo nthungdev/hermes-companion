@@ -19,7 +19,7 @@ class QrConfigureParserTest {
         assertEquals("hermes.example.com", config.host)
         assertEquals("tok+abc", config.token)
         assertEquals("claude-sonnet-4-5", config.model)
-        assertEquals("/api/ws/ticket", config.ticketEndpoint)
+        assertEquals("/api/auth/ws-ticket", config.ticketEndpoint)
         assertFalse(config.toString().contains("tok+abc"))
         assertTrue(config.toString().contains("<redacted>"))
     }

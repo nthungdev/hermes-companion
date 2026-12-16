@@ -81,12 +81,12 @@ class WebSocketRpcTransportTest {
     @Test
     fun ticketIsExchangedAndPassedAsQueryParameter() = runBlocking {
         var ticketAuth: String? = null
-        gateway.routes["POST /api/ws/ticket"] = { request ->
+        gateway.routes["POST /api/auth/ws-ticket"] = { request ->
             ticketAuth = request.getHeader("Authorization")
             MockResponse().setBody("""{"ticket":"tk-42"}""")
         }
 
-        client.connect(config(ticket = "/api/ws/ticket")).getOrThrow()
+        client.connect(config(ticket = "/api/auth/ws-ticket")).getOrThrow()
 
         assertEquals("Bearer secret-token-123", ticketAuth)
         val upgrade = gateway.upgradeRequests.single()
@@ -95,15 +95,54 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun legacyTicketPathIsMappedToAuthWsTicket() = runBlocking {
+        gateway.routes["POST /api/auth/ws-ticket"] = { MockResponse().setBody("""{"ticket":"tk-legacy"}""") }
+
+        client.connect(config(ticket = GatewayUrls.LEGACY_TICKET_PATH)).getOrThrow()
+
+        assertEquals("/api/auth/ws-ticket", gateway.server.takeRequest().path)
+        assertEquals("/api/ws?ticket=tk-legacy", gateway.upgradeRequests.single().path)
+    }
+
+    @Test
+    fun rejectedTicketExchangeIsAnAuthErrorWithoutFallback() = runBlocking {
+        gateway.routes["POST /api/auth/ws-ticket"] = { MockResponse().setResponseCode(401) }
+
+        val error = client.connect(config(ticket = "/api/auth/ws-ticket")).exceptionOrNull() as GatewayException
+
+        assertTrue(error.authFailed)
+        assertFalse(error.fallbackEligible)
+        assertEquals(401, error.httpCode)
+        assertTrue(error.message!!.contains("refused the token"))
+        assertTrue(gateway.upgradeRequests.isEmpty())
+        assertEquals(1, gateway.server.requestCount)
+    }
+
+    @Test
+    fun forbiddenUpgradeWithTicketIsAnAuthErrorWithoutFallback() = runBlocking {
+        gateway.routes["POST /api/auth/ws-ticket"] = { MockResponse().setBody("""{"ticket":"tk-1"}""") }
+        gateway.upgradeStatus = 403
+
+        val error = client.connect(config(ticket = "/api/auth/ws-ticket")).exceptionOrNull() as GatewayException
+
+        assertTrue(error.authFailed)
+        assertFalse(error.fallbackEligible)
+        assertEquals(403, error.httpCode)
+        assertTrue(error.message!!.contains("refused the WebSocket ticket"))
+        // Ticket POST plus the upgrade; no HTTP/SSE health probe follows.
+        assertEquals(2, gateway.server.requestCount)
+    }
+
+    @Test
     fun ticketExchangeRejectsRedirects() = runBlocking {
-        gateway.routes["POST /api/ws/ticket"] = {
+        gateway.routes["POST /api/auth/ws-ticket"] = {
             MockResponse().setResponseCode(307).setHeader("Location", "/redirected-ticket")
         }
         gateway.routes["POST /redirected-ticket"] = {
             MockResponse().setBody("""{"ticket":"redirected"}""")
         }
 
-        val result = client.connect(config(ticket = "/api/ws/ticket"))
+        val result = client.connect(config(ticket = "/api/auth/ws-ticket"))
 
         assertEquals(307, (result.exceptionOrNull() as? GatewayException)?.httpCode)
         assertEquals(1, gateway.server.requestCount)
@@ -518,7 +557,9 @@ class WebSocketRpcTransportTest {
         assertTrue(result.isFailure)
         val state = client.connectionState.value as ConnectionState.Failed
         assertTrue(state.reason.contains("401"))
+        assertTrue(state.reason.contains(GatewayUrls.DEFAULT_TICKET_PATH))
         assertTrue(!state.reason.contains("secret-token-123"))
+        assertTrue((result.exceptionOrNull() as GatewayException).authFailed)
         assertEquals(1, gateway.server.requestCount)
     }
 

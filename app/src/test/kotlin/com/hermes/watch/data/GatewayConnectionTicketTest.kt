@@ -41,7 +41,7 @@ class GatewayConnectionTicketTest {
 
     @Test
     fun sameOriginEndpointsAreKept() = runTest {
-        assertEquals("/api/ws/ticket", ticketFor("/api/ws/ticket"))
+        assertEquals("/api/auth/ws-ticket", ticketFor("/api/auth/ws-ticket"))
         assertEquals("https://gw.example:443/t", ticketFor("https://gw.example:443/t"))
         // Harmless after the fix: it resolves to a path on the gateway itself.
         assertEquals("/evil.com?x=://", ticketFor("/evil.com?x=://"))

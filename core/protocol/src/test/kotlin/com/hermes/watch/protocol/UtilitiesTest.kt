@@ -52,7 +52,7 @@ class UtilitiesTest {
     @Test
     fun resolveKeepsAbsoluteUrls() {
         assertEquals("https://auth.example/ticket", GatewayUrls.resolve("https://h.example", "https://auth.example/ticket/"))
-        assertEquals("https://h.example/api/ws/ticket", GatewayUrls.resolve("https://h.example/", "api/ws/ticket"))
+        assertEquals("https://h.example/api/auth/ws-ticket", GatewayUrls.resolve("https://h.example/", "api/auth/ws-ticket"))
     }
 
     @Test
@@ -83,5 +83,15 @@ class UtilitiesTest {
         val error = JsonRpcCodec.decode("""{"jsonrpc":"2.0","id":2,"error":{"code":-1,"message":"no"}}""") as RpcInbound.Response
         assertEquals("no", error.error?.message)
         assertTrue(JsonRpcCodec.decode("[1]") is RpcInbound.Malformed)
+    }
+
+    @Test
+    fun ticketPathMapsOnlyTheLegacyRelativePath() {
+        assertEquals("/api/auth/ws-ticket", GatewayUrls.DEFAULT_TICKET_PATH)
+        assertEquals("/api/auth/ws-ticket", GatewayUrls.ticketPath("/api/ws/ticket"))
+        assertEquals("/api/auth/ws-ticket", GatewayUrls.ticketPath(" api/ws/ticket/ "))
+        assertEquals("/api/auth/ws-ticket", GatewayUrls.ticketPath("/api/auth/ws-ticket"))
+        assertEquals("/custom/ticket", GatewayUrls.ticketPath("/custom/ticket"))
+        assertEquals("https://h.example/api/ws/ticket", GatewayUrls.ticketPath("https://h.example/api/ws/ticket"))
     }
 }

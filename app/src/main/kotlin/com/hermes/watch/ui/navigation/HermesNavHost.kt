@@ -210,7 +210,7 @@ fun HermesNavHost(
                     onLinkPhone = { navController.navigate(Routes.SETTINGS_PAIR) },
                     onEditUrl = { field = "url"; textInput("Gateway URL (https://…)") },
                     onEditToken = { field = "token"; textInput("API token") },
-                    onEditTicket = { field = "ticket"; textInput("Ticket endpoint, e.g. /api/ws/ticket") },
+                    onEditTicket = { field = "ticket"; textInput("Ticket endpoint, e.g. /api/auth/ws-ticket") },
                     onPickModel = { navController.navigate(Routes.SETTINGS_MODEL) },
                     onPickVoice = { navController.navigate(Routes.SETTINGS_VOICE) },
                     onSpeedDown = { vm.changeSpeed(-1) },
