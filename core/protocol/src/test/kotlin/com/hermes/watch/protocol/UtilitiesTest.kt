@@ -92,6 +92,16 @@ class UtilitiesTest {
         assertEquals("/api/auth/ws-ticket", GatewayUrls.ticketPath(" api/ws/ticket/ "))
         assertEquals("/api/auth/ws-ticket", GatewayUrls.ticketPath("/api/auth/ws-ticket"))
         assertEquals("/custom/ticket", GatewayUrls.ticketPath("/custom/ticket"))
-        assertEquals("https://h.example/api/ws/ticket", GatewayUrls.ticketPath("https://h.example/api/ws/ticket"))
+        assertEquals("https://h.example/api/auth/ws-ticket", GatewayUrls.ticketPath("https://h.example/api/ws/ticket"))
+        assertEquals("https://h.example:8443/api/auth/ws-ticket", GatewayUrls.ticketPath("https://h.example:8443/api/ws/ticket/"))
+        assertEquals("https://h.example/api/ws/ticket?x=1", GatewayUrls.ticketPath("https://h.example/api/ws/ticket?x=1"))
+        assertEquals("https://h.example/other/ticket", GatewayUrls.ticketPath("https://h.example/other/ticket"))
+    }
+
+    @Test
+    fun authFailureIsNeverFallbackEligible() {
+        val e = GatewayException("rejected", httpCode = 401, fallbackEligible = true, authFailed = true)
+        assertFalse(e.fallbackEligible)
+        assertTrue(GatewayException("absent", httpCode = 404, fallbackEligible = true).fallbackEligible)
     }
 }

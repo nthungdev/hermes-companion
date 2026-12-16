@@ -14,14 +14,19 @@ object GatewayUrls {
     const val LEGACY_TICKET_PATH = "/api/ws/ticket"
 
     /**
-     * The ticket endpoint to call for a stored [endpoint]. A base-relative [LEGACY_TICKET_PATH] becomes
-     * [DEFAULT_TICKET_PATH], so profiles saved with the old placeholder keep working. Anything else,
-     * including absolute URLs, is returned unchanged.
+     * The ticket endpoint to call for a stored [endpoint]. [LEGACY_TICKET_PATH] becomes
+     * [DEFAULT_TICKET_PATH], so profiles saved with the old placeholder keep working. A relative path
+     * maps to the relative default. An absolute URL keeps its scheme, host and port and only has its
+     * path replaced, so the same-origin check still holds. Anything else is returned unchanged.
      */
     fun ticketPath(endpoint: String): String {
         val trimmed = endpoint.trim()
-        val legacy = !isAbsolute(trimmed) && "/" + trimmed.trimStart('/').trimEnd('/') == LEGACY_TICKET_PATH
-        return if (legacy) DEFAULT_TICKET_PATH else endpoint
+        if (!isAbsolute(trimmed)) {
+            return if ("/" + trimmed.trimStart('/').trimEnd('/') == LEGACY_TICKET_PATH) DEFAULT_TICKET_PATH else endpoint
+        }
+        val url = runCatching { normalizeBase(trimmed).toHttpUrl() }.getOrNull() ?: return endpoint
+        val legacy = url.encodedPath.trimEnd('/') == LEGACY_TICKET_PATH && url.encodedQuery == null && url.encodedFragment == null
+        return if (legacy) url.newBuilder().encodedPath(DEFAULT_TICKET_PATH).build().toString() else endpoint
     }
 
     /**
