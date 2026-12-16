@@ -271,6 +271,20 @@ class NativeSignInContractTest {
     }
 
     @Test
+    fun transcriptAfterTheGrantExpiredReportsAuthRequired() = runBlocking {
+        val grant = grant(fake.mint())
+        test.client.connect(config(grant)).getOrThrow()
+        grant.clear()
+
+        val error = runCatching { test.client.getTranscript("s1") }.exceptionOrNull()
+
+        assertTrue("got $error", error is AuthRequiredException)
+        val state = test.client.connectionState.value as ConnectionState.Failed
+        assertTrue(state.authRequired)
+        assertTrue(gateway.httpLog.none { it.path.startsWith("/api/sessions/") })
+    }
+
+    @Test
     fun configToStringNeverPrintsGrantTokens() {
         val text = config(grant(NativeTokens("fake-access-secret", "fake-refresh-secret", nowMs))).toString()
         assertFalse(text.contains("secret"))

@@ -652,8 +652,16 @@ class WebSocketRpcTransport(
     }
 
     // The gateway exposes transcript history on its authenticated HTTP session endpoint.
-    override suspend fun getTranscript(sessionId: String): SessionTranscript =
-        readSessionTranscript(client, base, currentToken(credentials), sessionId)
+    override suspend fun getTranscript(sessionId: String): SessionTranscript {
+        val token = try {
+            currentToken(credentials)
+        } catch (e: AuthRequiredException) {
+            // The open socket outlives the grant; tell the client so the UI can ask for sign-in.
+            listener.onStateChanged(ConnectionState.Failed(e.message ?: "Sign in again", authRequired = true))
+            throw e
+        }
+        return readSessionTranscript(client, base, token, sessionId)
+    }
 
     override suspend fun createSession(title: String?): String {
         val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())
