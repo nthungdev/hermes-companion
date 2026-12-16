@@ -43,6 +43,12 @@ class FakeGateway {
 
     val sockets = LinkedBlockingQueue<WebSocket>()
     val upgradeRequests = CopyOnWriteArrayList<RecordedRequest>()
+
+    /** One recorded HTTP exchange, with the body read before any route consumes it. */
+    data class HttpCall(val method: String, val path: String, val headers: okhttp3.Headers, val body: String)
+
+    /** Every request the server saw (including upgrades), in arrival order. */
+    val httpLog = CopyOnWriteArrayList<HttpCall>()
     /** Every client frame in arrival order. */
     val log = CopyOnWriteArrayList<JsonObject>()
     private val frames = LinkedBlockingQueue<JsonObject>()
@@ -52,6 +58,7 @@ class FakeGateway {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty().substringBefore('?')
+                httpLog += HttpCall(request.method.orEmpty(), request.path.orEmpty(), request.headers, request.body.snapshot().utf8())
                 if (path == "/api/ws") {
                     upgradeRequests += request
                     upgradeStatus?.let { return MockResponse().setResponseCode(it) }

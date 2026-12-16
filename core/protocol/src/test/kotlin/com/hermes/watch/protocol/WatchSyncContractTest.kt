@@ -169,4 +169,64 @@ class WatchSyncContractTest {
             assertNull(WatchSyncContract.decodeContinueOnWatch("""{"version":1,"sessionId":"ok","profileId":"$bad"}""".toByteArray()))
         }
     }
+
+    private val fakeAccess = "fake-access-" + "a".repeat(300)
+    private val fakeRefresh = "fake-refresh-" + "r".repeat(300)
+
+    private fun nativePayload() = WatchSyncContract.ConfigSyncPayload(
+        url = "https://gateway.example.test",
+        token = fakeAccess,
+        ticketEndpoint = "/api/auth/ws-ticket",
+        model = "hermes-agent",
+        profileId = "profile-1",
+        authKind = WatchSyncContract.AUTH_KIND_NATIVE,
+        refreshToken = fakeRefresh,
+        expiresAt = 1_800_000_000_000L,
+    )
+
+    @Test
+    fun nativeGrantPayloadRoundTripsUnderTheSizeLimit() {
+        val payload = nativePayload()
+        val encoded = WatchSyncContract.encodeConfig(payload)
+        assertTrue("${encoded.size} bytes", encoded.size < WatchSyncContract.MAX_PAYLOAD_BYTES / 2)
+        val decoded = WatchSyncContract.decodeConfig(encoded)
+        assertEquals(payload, decoded)
+        assertTrue(decoded!!.isNativeGrant)
+        assertEquals(WatchSyncContract.CONFIG_VERSION, decoded.version)
+    }
+
+    @Test
+    fun nativeGrantToStringRedactsBothTokens() {
+        val text = nativePayload().toString()
+        assertFalse(text.contains("fake-access"))
+        assertFalse(text.contains("fake-refresh"))
+        assertTrue(text.contains("authKind=native"))
+        assertTrue(text.contains("expiresAt=1800000000000"))
+    }
+
+    @Test
+    fun payloadFromAnOlderPhoneStillDecodesAsAStaticToken() {
+        val old = """{"url":"https://gateway.example.test","token":"fake-static","ticketEndpoint":null,"model":null,"profileId":"p1"}"""
+        val decoded = WatchSyncContract.decodeConfig(old.toByteArray())!!
+        assertEquals("fake-static", decoded.token)
+        assertNull(decoded.authKind)
+        assertNull(decoded.refreshToken)
+        assertNull(decoded.expiresAt)
+        assertEquals(1, decoded.version)
+        assertFalse(decoded.isNativeGrant)
+    }
+
+    @Test
+    fun unknownVersionOrAuthKindIsRejectedWithAReason() {
+        fun check(json: String) = WatchSyncContract.checkConfig(json.toByteArray())
+        val v2 = check("""{"url":"https://g.test","token":"fake","version":2}""")
+        assertEquals(WatchSyncContract.ConfigDecodeResult.Rejected("Unsupported config version"), v2)
+        val kind = check("""{"url":"https://g.test","token":"fake","authKind":"oauth-device"}""")
+        assertEquals(WatchSyncContract.ConfigDecodeResult.Rejected("Unsupported sign-in kind"), kind)
+        val incomplete = check("""{"url":"https://g.test","token":"fake","authKind":"native"}""")
+        assertEquals(WatchSyncContract.ConfigDecodeResult.Rejected("Incomplete sign-in grant"), incomplete)
+        assertNull(WatchSyncContract.decodeConfig("""{"url":"https://g.test","version":2}""".toByteArray()))
+        val static = check("""{"url":"https://g.test","token":"fake","authKind":"static"}""")
+        assertTrue(static is WatchSyncContract.ConfigDecodeResult.Accepted)
+    }
 }
