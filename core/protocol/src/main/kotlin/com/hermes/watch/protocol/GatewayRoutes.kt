@@ -9,7 +9,12 @@ enum class GatewayHost {
     API_SERVER,
 }
 
-/** The credential a route accepts. The transport never sends a credential a route does not list. */
+/**
+ * The credential a route accepts, recorded so each credential's host is written down in one place.
+ * Nothing checks it at request time yet: the transports pick credentials themselves and guard the
+ * token with a same-origin check. `GatewayRoutesTest` checks that no route lists a credential on the
+ * wrong host.
+ */
 enum class RouteAuth {
     /** No credential. */
     PUBLIC,
