@@ -4598,6 +4598,5956 @@
     ],
     "type": "object"
    }
+  },
+  "canonical/session.create": {
+   "app": false,
+   "sha256": "b9d4f9524f4a0de0dcc337db6ea5959271d093c3dc41abd45854518f54549dae",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "request_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "source": {
+      "default": "cli",
+      "enum": [
+       "cli",
+       "tui",
+       "gui",
+       "acp",
+       "tool",
+       "oneshot"
+      ],
+      "type": "string"
+     },
+     "cwd": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "row_cwd": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "base_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "api_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "toolsets": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "reasoning": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "max_turns": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "ignore_rules": {
+      "default": false,
+      "type": "boolean"
+     },
+     "yolo": {
+      "default": false,
+      "type": "boolean"
+     },
+     "safe_mode": {
+      "default": false,
+      "type": "boolean"
+     },
+     "ignore_user_config": {
+      "default": false,
+      "type": "boolean"
+     },
+     "skills": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "checkpoints": {
+      "default": false,
+      "type": "boolean"
+     },
+     "accept_hooks": {
+      "default": false,
+      "type": "boolean"
+     },
+     "pass_session_id": {
+      "default": false,
+      "type": "boolean"
+     },
+     "editor": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "hidden": {
+      "default": false,
+      "type": "boolean"
+     },
+     "follow_profile_config": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "service_tier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "cwd_explicit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "run_budget": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "verbose": {
+      "default": false,
+      "type": "boolean"
+     },
+     "client_env": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "client": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "version": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "kind": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         }
+        },
+        "required": [
+         "name"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "stored_session_id": {
+      "type": "string"
+     },
+     "messages": {
+      "items": {
+       "additionalProperties": true,
+       "properties": {
+        "role": {
+         "type": "string"
+        },
+        "text": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "content": {
+         "anyOf": [
+          {},
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "tool_call_id": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "timestamp": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "row_id": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "display_kind": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "display_metadata": {
+         "anyOf": [
+          {},
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "name": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "context": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "args": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "labels": {
+         "anyOf": [
+          {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "kind": {
+              "enum": [
+               "connector",
+               "mcp",
+               "tool"
+              ],
+              "type": "string"
+             },
+             "app": {
+              "type": "string"
+             },
+             "action": {
+              "type": "string"
+             },
+             "emoji": {
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "preview": {
+              "default": "",
+              "type": "string"
+             }
+            },
+            "required": [
+             "kind",
+             "app",
+             "action",
+             "emoji",
+             "text",
+             "name"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "reasoning": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "role"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "messages_omitted": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "display_messages": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "properties": {
+          "role": {
+           "type": "string"
+          },
+          "text": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "content": {
+           "anyOf": [
+            {},
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "tool_call_id": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "timestamp": {
+           "anyOf": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "row_id": {
+           "anyOf": [
+            {
+             "type": "integer"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "display_kind": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "display_metadata": {
+           "anyOf": [
+            {},
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "name": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "context": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "args": {
+           "anyOf": [
+            {
+             "additionalProperties": true,
+             "type": "object"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "labels": {
+           "anyOf": [
+            {
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "kind": {
+                "enum": [
+                 "connector",
+                 "mcp",
+                 "tool"
+                ],
+                "type": "string"
+               },
+               "app": {
+                "type": "string"
+               },
+               "action": {
+                "type": "string"
+               },
+               "emoji": {
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               },
+               "name": {
+                "type": "string"
+               },
+               "preview": {
+                "default": "",
+                "type": "string"
+               }
+              },
+              "required": [
+               "kind",
+               "app",
+               "action",
+               "emoji",
+               "text",
+               "name"
+              ],
+              "type": "object"
+             },
+             "type": "array"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "reasoning": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          }
+         },
+         "required": [
+          "role"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "message_count": {
+      "type": "integer"
+     },
+     "running": {
+      "type": "boolean"
+     },
+     "authority_epoch": {
+      "type": "integer"
+     },
+     "replay_epoch": {
+      "type": "string"
+     },
+     "last_sequence": {
+      "type": "integer"
+     },
+     "subscription_id": {
+      "type": "string"
+     },
+     "revision": {
+      "type": "integer"
+     },
+     "execution_generation": {
+      "type": "integer"
+     },
+     "pending": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "admission_id": {
+         "type": "string"
+        },
+        "ref": {
+         "additionalProperties": false,
+         "properties": {
+          "profile_id": {
+           "type": "string"
+          },
+          "session_id": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "profile_id",
+          "session_id"
+         ],
+         "type": "object"
+        },
+        "sequence": {
+         "type": "integer"
+        },
+        "status": {
+         "enum": [
+          "queued",
+          "started",
+          "unknown",
+          "terminal"
+         ],
+         "type": "string"
+        },
+        "outcome": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "authority_epoch": {
+         "type": "integer"
+        },
+        "execution_generation": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "input_id": {
+         "type": "string"
+        },
+        "text": {
+         "type": "string"
+        },
+        "controls": {
+         "anyOf": [
+          {
+           "items": {
+            "enum": [
+             "steer",
+             "replace"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steering": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "client": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "name": {
+             "type": "string"
+            },
+            "version": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "kind": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "required": [
+            "name"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "automation": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "display_kind": {
+         "anyOf": [
+          {
+           "const": "hidden",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "admission_id",
+        "ref",
+        "sequence",
+        "status",
+        "outcome",
+        "authority_epoch",
+        "execution_generation",
+        "input_id",
+        "text"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "queue_held": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "prompts": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "enum": [
+          "approval",
+          "clarify"
+         ],
+         "type": "string"
+        },
+        "prompt_id": {
+         "type": "string"
+        },
+        "execution_generation": {
+         "type": "integer"
+        },
+        "choices": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "command": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "edit": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "question": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "multi_select": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "timeout_s": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "kind",
+        "prompt_id",
+        "execution_generation",
+        "choices"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "info": {
+      "additionalProperties": false,
+      "properties": {
+       "provider": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tools": {
+        "anyOf": [
+         {
+          "additionalProperties": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "skills": {
+        "anyOf": [
+         {
+          "additionalProperties": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "mcp_servers": {
+        "anyOf": [
+         {
+          "items": {
+           "additionalProperties": true,
+           "properties": {
+            "name": {
+             "default": "",
+             "type": "string"
+            },
+            "status": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tool_count": {
+             "anyOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "error": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "type": "object"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "release_date": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "update_behind": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "update_command": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "branch": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "project": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "slug": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           },
+           "primary_path": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "required": [
+           "id",
+           "slug",
+           "name"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "system_prompt": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "context_length": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "enabled_toolsets": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tool_availability": {
+        "anyOf": [
+         {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tool_availability_warnings": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "unknown_toolsets": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "usage": {
+        "anyOf": [
+         {
+          "additionalProperties": true,
+          "properties": {
+           "model": {
+            "default": "",
+            "type": "string"
+           },
+           "input": {
+            "default": 0,
+            "type": "integer"
+           },
+           "output": {
+            "default": 0,
+            "type": "integer"
+           },
+           "reasoning": {
+            "default": 0,
+            "type": "integer"
+           },
+           "prompt": {
+            "default": 0,
+            "type": "integer"
+           },
+           "completion": {
+            "default": 0,
+            "type": "integer"
+           },
+           "total": {
+            "default": 0,
+            "type": "integer"
+           },
+           "calls": {
+            "default": 0,
+            "type": "integer"
+           },
+           "compressions": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_used": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_max": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_percent": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_source": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_estimated": {
+            "anyOf": [
+             {
+              "type": "boolean"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_hit_pct": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_read": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_write": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "avg_latency_s": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "avg_tps": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "active_subagents": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "dev_credits_spent_micros": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cost_usd": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cost_status": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "plan_gauge": {
+            "anyOf": [
+             {
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string"
+               },
+               "label": {
+                "type": "string"
+               },
+               "used_bp": {
+                "type": "integer"
+               },
+               "resets_at_ms": {
+                "anyOf": [
+                 {
+                  "type": "integer"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               }
+              },
+              "required": [
+               "id",
+               "label",
+               "used_bp"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_warm_until": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "desktop_protocol": {
+        "const": "hermes-gateway-v1",
+        "type": "string"
+       },
+       "source": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "model": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "lazy": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "profile_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "profile_name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "cwd": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "terminal_backend": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "edit_approval_policy": {
+        "anyOf": [
+         {
+          "enum": [
+           "ask",
+           "workspace_session",
+           "session"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "launch_request": {
+        "anyOf": [
+         {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "client": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "version": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "kind": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "required": [
+           "name"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "reasoning_effort": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "reasoning_effort_wire": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "service_tier": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "fast": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "archived": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "started_at": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "last_active_at": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "yolo": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "approval_mode": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "api_mode": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tool_count": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "credential_hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "config_warning": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "desktop_protocol"
+      ],
+      "type": "object"
+     },
+     "pending_connection": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "op_id": {
+          "type": "string"
+         },
+         "seq": {
+          "type": "integer"
+         },
+         "deadline_at": {
+          "type": "number"
+         },
+         "timeout_seconds": {
+          "type": "number"
+         },
+         "targets": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "name": {
+             "type": "string"
+            },
+            "kind": {
+             "enum": [
+              "connector",
+              "mcp",
+              "plugin",
+              "skill"
+             ],
+             "type": "string"
+            },
+            "action": {
+             "enum": [
+              "authorize",
+              "connect",
+              "disable",
+              "enable",
+              "install",
+              "reconnect",
+              "remove"
+             ],
+             "type": "string"
+            },
+            "state": {
+             "enum": [
+              "pending",
+              "initiated",
+              "connected",
+              "skipped",
+              "failed",
+              "expired",
+              "not_connected"
+             ],
+             "type": "string"
+            },
+            "resolved": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "detail": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "instructions": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "discovery_error": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "connect_url": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "connection_id": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "alias": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "attempt": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "required_env": {
+             "anyOf": [
+              {
+               "items": {
+                "additionalProperties": false,
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "required": {
+                  "type": "boolean"
+                 },
+                 "secret": {
+                  "type": "boolean"
+                 },
+                 "default": {
+                  "type": "string"
+                 },
+                 "prompt": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 }
+                },
+                "required": [
+                 "name",
+                 "required",
+                 "secret",
+                 "default"
+                ],
+                "type": "object"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "launch": {
+             "anyOf": [
+              {
+               "additionalProperties": false,
+               "properties": {
+                "kind": {
+                 "enum": [
+                  "remote",
+                  "stdio"
+                 ],
+                 "type": "string"
+                },
+                "target": {
+                 "type": "string"
+                },
+                "env": {
+                 "anyOf": [
+                  {
+                   "items": {
+                    "type": "string"
+                   },
+                   "type": "array"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                },
+                "cwd": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                },
+                "previous_target": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                }
+               },
+               "required": [
+                "kind",
+                "target"
+               ],
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tools": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tool_count": {
+             "anyOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tools_listing": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "server_instructions": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "update": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "disabled": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "removed": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "hint": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "display": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tier": {
+             "anyOf": [
+              {
+               "enum": [
+                "official",
+                "verified",
+                "community"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "platforms": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "repo": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "sha": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "subdir": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "scan": {
+             "anyOf": [
+              {
+               "additionalProperties": false,
+               "properties": {
+                "status": {
+                 "enum": [
+                  "passed",
+                  "warnings",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "summary": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "status",
+                "summary"
+               ],
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "requires_hermes": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "has_desktop_half": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "target_profile": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "app_state": {
+             "anyOf": [
+              {
+               "enum": [
+                "present",
+                "missing_app",
+                "app_not_running",
+                "unknown"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "skill": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "phase": {
+             "anyOf": [
+              {
+               "enum": [
+                "downloading",
+                "python_packages",
+                "loading_tools"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "approved": {
+             "anyOf": [
+              {
+               "additionalProperties": false,
+               "properties": {
+                "force": {
+                 "type": "boolean"
+                },
+                "enable": {
+                 "type": "boolean"
+                },
+                "ref": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                }
+               },
+               "required": [
+                "force",
+                "enable"
+               ],
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "enabled": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "missing_env": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "server_errors": {
+             "anyOf": [
+              {
+               "items": {
+                "additionalProperties": false,
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "error": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "name",
+                 "error"
+                ],
+                "type": "object"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "already_installed": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "upstream_repo": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "required": [
+            "name",
+            "kind",
+            "action",
+            "state"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "tool_call_id": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "display": {
+          "anyOf": [
+           {
+            "additionalProperties": false,
+            "properties": {
+             "suggested": {
+              "items": {
+               "type": "string"
+              },
+              "type": "array"
+             }
+            },
+            "required": [
+             "suggested"
+            ],
+            "type": "object"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         }
+        },
+        "required": [
+         "op_id",
+         "seq",
+         "deadline_at",
+         "timeout_seconds",
+         "targets"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "todo_state": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "todos": {
+          "items": {
+           "additionalProperties": true,
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "revision": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "todos",
+         "revision"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "open_requests": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string"
+          },
+          "params": {
+           "additionalProperties": true,
+           "type": "object"
+          }
+         },
+         "required": [
+          "id",
+          "method",
+          "params"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "session_id",
+     "stored_session_id",
+     "messages",
+     "message_count",
+     "running",
+     "authority_epoch",
+     "replay_epoch",
+     "last_sequence",
+     "subscription_id",
+     "revision",
+     "execution_generation",
+     "pending",
+     "prompts",
+     "info"
+    ],
+    "type": "object"
+   }
+  },
+  "canonical/session.resume": {
+   "app": false,
+   "sha256": "b8a14c87692dbd2f01451a269806df9e251445dd688c83af8a6c9e55289993f3",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "session_id": {
+      "default": "",
+      "type": "string"
+     },
+     "latest": {
+      "anyOf": [
+       {
+        "enum": [
+         "cli",
+         "tui"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "workspace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "editor": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "api_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "defer_history": {
+      "default": false,
+      "type": "boolean"
+     },
+     "omit_messages": {
+      "default": false,
+      "type": "boolean"
+     },
+     "cols": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "display_projection": {
+      "default": false,
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "session_id": {
+      "type": "string"
+     },
+     "stored_session_id": {
+      "type": "string"
+     },
+     "messages": {
+      "items": {
+       "additionalProperties": true,
+       "properties": {
+        "role": {
+         "type": "string"
+        },
+        "text": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "content": {
+         "anyOf": [
+          {},
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "tool_call_id": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "timestamp": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "row_id": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "display_kind": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "display_metadata": {
+         "anyOf": [
+          {},
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "name": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "context": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "args": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "labels": {
+         "anyOf": [
+          {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "kind": {
+              "enum": [
+               "connector",
+               "mcp",
+               "tool"
+              ],
+              "type": "string"
+             },
+             "app": {
+              "type": "string"
+             },
+             "action": {
+              "type": "string"
+             },
+             "emoji": {
+              "type": "string"
+             },
+             "text": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "preview": {
+              "default": "",
+              "type": "string"
+             }
+            },
+            "required": [
+             "kind",
+             "app",
+             "action",
+             "emoji",
+             "text",
+             "name"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "reasoning": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "role"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "messages_omitted": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "display_messages": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "properties": {
+          "role": {
+           "type": "string"
+          },
+          "text": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "content": {
+           "anyOf": [
+            {},
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "tool_call_id": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "timestamp": {
+           "anyOf": [
+            {
+             "type": "number"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "row_id": {
+           "anyOf": [
+            {
+             "type": "integer"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "display_kind": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "display_metadata": {
+           "anyOf": [
+            {},
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "name": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "context": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "args": {
+           "anyOf": [
+            {
+             "additionalProperties": true,
+             "type": "object"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "labels": {
+           "anyOf": [
+            {
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "kind": {
+                "enum": [
+                 "connector",
+                 "mcp",
+                 "tool"
+                ],
+                "type": "string"
+               },
+               "app": {
+                "type": "string"
+               },
+               "action": {
+                "type": "string"
+               },
+               "emoji": {
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               },
+               "name": {
+                "type": "string"
+               },
+               "preview": {
+                "default": "",
+                "type": "string"
+               }
+              },
+              "required": [
+               "kind",
+               "app",
+               "action",
+               "emoji",
+               "text",
+               "name"
+              ],
+              "type": "object"
+             },
+             "type": "array"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "reasoning": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          }
+         },
+         "required": [
+          "role"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "message_count": {
+      "type": "integer"
+     },
+     "running": {
+      "type": "boolean"
+     },
+     "authority_epoch": {
+      "type": "integer"
+     },
+     "replay_epoch": {
+      "type": "string"
+     },
+     "last_sequence": {
+      "type": "integer"
+     },
+     "subscription_id": {
+      "type": "string"
+     },
+     "revision": {
+      "type": "integer"
+     },
+     "execution_generation": {
+      "type": "integer"
+     },
+     "pending": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "admission_id": {
+         "type": "string"
+        },
+        "ref": {
+         "additionalProperties": false,
+         "properties": {
+          "profile_id": {
+           "type": "string"
+          },
+          "session_id": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "profile_id",
+          "session_id"
+         ],
+         "type": "object"
+        },
+        "sequence": {
+         "type": "integer"
+        },
+        "status": {
+         "enum": [
+          "queued",
+          "started",
+          "unknown",
+          "terminal"
+         ],
+         "type": "string"
+        },
+        "outcome": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "authority_epoch": {
+         "type": "integer"
+        },
+        "execution_generation": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "input_id": {
+         "type": "string"
+        },
+        "text": {
+         "type": "string"
+        },
+        "controls": {
+         "anyOf": [
+          {
+           "items": {
+            "enum": [
+             "steer",
+             "replace"
+            ],
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "steering": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "client": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "name": {
+             "type": "string"
+            },
+            "version": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "kind": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "required": [
+            "name"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "automation": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "display_kind": {
+         "anyOf": [
+          {
+           "const": "hidden",
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "admission_id",
+        "ref",
+        "sequence",
+        "status",
+        "outcome",
+        "authority_epoch",
+        "execution_generation",
+        "input_id",
+        "text"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "queue_held": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "prompts": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "enum": [
+          "approval",
+          "clarify"
+         ],
+         "type": "string"
+        },
+        "prompt_id": {
+         "type": "string"
+        },
+        "execution_generation": {
+         "type": "integer"
+        },
+        "choices": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "command": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "edit": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "question": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "multi_select": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "timeout_s": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "kind",
+        "prompt_id",
+        "execution_generation",
+        "choices"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "info": {
+      "additionalProperties": false,
+      "properties": {
+       "provider": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tools": {
+        "anyOf": [
+         {
+          "additionalProperties": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "skills": {
+        "anyOf": [
+         {
+          "additionalProperties": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "mcp_servers": {
+        "anyOf": [
+         {
+          "items": {
+           "additionalProperties": true,
+           "properties": {
+            "name": {
+             "default": "",
+             "type": "string"
+            },
+            "status": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tool_count": {
+             "anyOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "error": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "type": "object"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "release_date": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "update_behind": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "update_command": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "branch": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "project": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "slug": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           },
+           "primary_path": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "required": [
+           "id",
+           "slug",
+           "name"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "system_prompt": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "context_length": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "enabled_toolsets": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tool_availability": {
+        "anyOf": [
+         {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tool_availability_warnings": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "unknown_toolsets": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "usage": {
+        "anyOf": [
+         {
+          "additionalProperties": true,
+          "properties": {
+           "model": {
+            "default": "",
+            "type": "string"
+           },
+           "input": {
+            "default": 0,
+            "type": "integer"
+           },
+           "output": {
+            "default": 0,
+            "type": "integer"
+           },
+           "reasoning": {
+            "default": 0,
+            "type": "integer"
+           },
+           "prompt": {
+            "default": 0,
+            "type": "integer"
+           },
+           "completion": {
+            "default": 0,
+            "type": "integer"
+           },
+           "total": {
+            "default": 0,
+            "type": "integer"
+           },
+           "calls": {
+            "default": 0,
+            "type": "integer"
+           },
+           "compressions": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_used": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_max": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_percent": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_source": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "context_estimated": {
+            "anyOf": [
+             {
+              "type": "boolean"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_hit_pct": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_read": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_write": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "avg_latency_s": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "avg_tps": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "active_subagents": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "dev_credits_spent_micros": {
+            "anyOf": [
+             {
+              "type": "integer"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cost_usd": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cost_status": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "plan_gauge": {
+            "anyOf": [
+             {
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string"
+               },
+               "label": {
+                "type": "string"
+               },
+               "used_bp": {
+                "type": "integer"
+               },
+               "resets_at_ms": {
+                "anyOf": [
+                 {
+                  "type": "integer"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               }
+              },
+              "required": [
+               "id",
+               "label",
+               "used_bp"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "cache_warm_until": {
+            "anyOf": [
+             {
+              "type": "number"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "desktop_protocol": {
+        "const": "hermes-gateway-v1",
+        "type": "string"
+       },
+       "source": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "model": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "lazy": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "profile_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "profile_name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "cwd": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "terminal_backend": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "edit_approval_policy": {
+        "anyOf": [
+         {
+          "enum": [
+           "ask",
+           "workspace_session",
+           "session"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "launch_request": {
+        "anyOf": [
+         {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "client": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "version": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "kind": {
+            "anyOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "required": [
+           "name"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "reasoning_effort": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "reasoning_effort_wire": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "service_tier": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "fast": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "archived": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "started_at": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "last_active_at": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "yolo": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "approval_mode": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "api_mode": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "tool_count": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "credential_hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "config_warning": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       }
+      },
+      "required": [
+       "desktop_protocol"
+      ],
+      "type": "object"
+     },
+     "pending_connection": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "op_id": {
+          "type": "string"
+         },
+         "seq": {
+          "type": "integer"
+         },
+         "deadline_at": {
+          "type": "number"
+         },
+         "timeout_seconds": {
+          "type": "number"
+         },
+         "targets": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "name": {
+             "type": "string"
+            },
+            "kind": {
+             "enum": [
+              "connector",
+              "mcp",
+              "plugin",
+              "skill"
+             ],
+             "type": "string"
+            },
+            "action": {
+             "enum": [
+              "authorize",
+              "connect",
+              "disable",
+              "enable",
+              "install",
+              "reconnect",
+              "remove"
+             ],
+             "type": "string"
+            },
+            "state": {
+             "enum": [
+              "pending",
+              "initiated",
+              "connected",
+              "skipped",
+              "failed",
+              "expired",
+              "not_connected"
+             ],
+             "type": "string"
+            },
+            "resolved": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "detail": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "instructions": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "discovery_error": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "connect_url": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "connection_id": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "alias": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "attempt": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "required_env": {
+             "anyOf": [
+              {
+               "items": {
+                "additionalProperties": false,
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "required": {
+                  "type": "boolean"
+                 },
+                 "secret": {
+                  "type": "boolean"
+                 },
+                 "default": {
+                  "type": "string"
+                 },
+                 "prompt": {
+                  "anyOf": [
+                   {
+                    "type": "string"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 }
+                },
+                "required": [
+                 "name",
+                 "required",
+                 "secret",
+                 "default"
+                ],
+                "type": "object"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "launch": {
+             "anyOf": [
+              {
+               "additionalProperties": false,
+               "properties": {
+                "kind": {
+                 "enum": [
+                  "remote",
+                  "stdio"
+                 ],
+                 "type": "string"
+                },
+                "target": {
+                 "type": "string"
+                },
+                "env": {
+                 "anyOf": [
+                  {
+                   "items": {
+                    "type": "string"
+                   },
+                   "type": "array"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                },
+                "cwd": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                },
+                "previous_target": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                }
+               },
+               "required": [
+                "kind",
+                "target"
+               ],
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tools": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tool_count": {
+             "anyOf": [
+              {
+               "type": "integer"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tools_listing": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "server_instructions": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "update": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "disabled": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "removed": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "hint": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "display": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "tier": {
+             "anyOf": [
+              {
+               "enum": [
+                "official",
+                "verified",
+                "community"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "platforms": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "repo": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "sha": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "subdir": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "scan": {
+             "anyOf": [
+              {
+               "additionalProperties": false,
+               "properties": {
+                "status": {
+                 "enum": [
+                  "passed",
+                  "warnings",
+                  "failed"
+                 ],
+                 "type": "string"
+                },
+                "summary": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "status",
+                "summary"
+               ],
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "requires_hermes": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "has_desktop_half": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "target_profile": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "app_state": {
+             "anyOf": [
+              {
+               "enum": [
+                "present",
+                "missing_app",
+                "app_not_running",
+                "unknown"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "skill": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "phase": {
+             "anyOf": [
+              {
+               "enum": [
+                "downloading",
+                "python_packages",
+                "loading_tools"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "approved": {
+             "anyOf": [
+              {
+               "additionalProperties": false,
+               "properties": {
+                "force": {
+                 "type": "boolean"
+                },
+                "enable": {
+                 "type": "boolean"
+                },
+                "ref": {
+                 "anyOf": [
+                  {
+                   "type": "string"
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ],
+                 "default": null
+                }
+               },
+               "required": [
+                "force",
+                "enable"
+               ],
+               "type": "object"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "enabled": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "missing_env": {
+             "anyOf": [
+              {
+               "items": {
+                "type": "string"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "server_errors": {
+             "anyOf": [
+              {
+               "items": {
+                "additionalProperties": false,
+                "properties": {
+                 "name": {
+                  "type": "string"
+                 },
+                 "error": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "name",
+                 "error"
+                ],
+                "type": "object"
+               },
+               "type": "array"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "already_installed": {
+             "anyOf": [
+              {
+               "type": "boolean"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
+            "upstream_repo": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            }
+           },
+           "required": [
+            "name",
+            "kind",
+            "action",
+            "state"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "tool_call_id": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "display": {
+          "anyOf": [
+           {
+            "additionalProperties": false,
+            "properties": {
+             "suggested": {
+              "items": {
+               "type": "string"
+              },
+              "type": "array"
+             }
+            },
+            "required": [
+             "suggested"
+            ],
+            "type": "object"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         }
+        },
+        "required": [
+         "op_id",
+         "seq",
+         "deadline_at",
+         "timeout_seconds",
+         "targets"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "todo_state": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "todos": {
+          "items": {
+           "additionalProperties": true,
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "revision": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "todos",
+         "revision"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "open_requests": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string"
+          },
+          "params": {
+           "additionalProperties": true,
+           "type": "object"
+          }
+         },
+         "required": [
+          "id",
+          "method",
+          "params"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "session_id",
+     "stored_session_id",
+     "messages",
+     "message_count",
+     "running",
+     "authority_epoch",
+     "replay_epoch",
+     "last_sequence",
+     "subscription_id",
+     "revision",
+     "execution_generation",
+     "pending",
+     "prompts",
+     "info"
+    ],
+    "type": "object"
+   }
+  },
+  "canonical/session.list": {
+   "app": false,
+   "sha256": "cc0b79c4c227b1d513e065e2c6a80860dbb7e692d8308e7c80ac90d851e77532",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "scope": {
+      "default": "live",
+      "enum": [
+       "live",
+       "stored"
+      ],
+      "type": "string"
+     },
+     "limit": {
+      "default": 200,
+      "type": "integer"
+     },
+     "include_hidden": {
+      "default": false,
+      "type": "boolean"
+     },
+     "workspace": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "picker": {
+      "default": false,
+      "type": "boolean"
+     },
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "sessions": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "session_id": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        },
+        "source": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "started_at": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "message_count": {
+         "type": "integer"
+        },
+        "running": {
+         "type": "boolean"
+        },
+        "model": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "resolved_id": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "root_title": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "preview": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "last_reply": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "cwd": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "git_branch": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "workspace": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "last_active_at": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "pinned": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "session_id",
+        "id",
+        "title",
+        "source",
+        "started_at",
+        "message_count",
+        "running"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "scope": {
+      "enum": [
+       "stored",
+       "live"
+      ],
+      "type": "string"
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "sessions",
+     "scope"
+    ],
+    "type": "object"
+   }
+  },
+  "canonical/session.events.since": {
+   "app": false,
+   "sha256": "856fda17362c178c3a7e6eb3e0cc48975948f0be87634f77cfa191701db96966",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "last_sequence": {
+      "default": 0,
+      "type": "integer"
+     },
+     "last_seen": {
+      "default": 0,
+      "type": "integer"
+     },
+     "replay_epoch": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "events": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "type": {
+         "type": "string"
+        },
+        "session_id": {
+         "type": "string"
+        },
+        "payload": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "replay_epoch": {
+         "type": "string"
+        },
+        "seq": {
+         "type": "integer"
+        },
+        "authority_epoch": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "execution_generation": {
+         "anyOf": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "admission_id": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        }
+       },
+       "required": [
+        "type",
+        "session_id",
+        "payload",
+        "replay_epoch",
+        "seq"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "latest_seq": {
+      "type": "integer"
+     },
+     "last_sequence": {
+      "type": "integer"
+     },
+     "epoch": {
+      "type": "string"
+     },
+     "replay_epoch": {
+      "type": "string"
+     },
+     "truncated": {
+      "type": "boolean"
+     },
+     "snapshot_required": {
+      "type": "boolean"
+     },
+     "count": {
+      "type": "integer"
+     },
+     "open_requests": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string"
+          },
+          "params": {
+           "additionalProperties": true,
+           "type": "object"
+          }
+         },
+         "required": [
+          "id",
+          "method",
+          "params"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "events",
+     "latest_seq",
+     "last_sequence",
+     "epoch",
+     "replay_epoch",
+     "truncated",
+     "snapshot_required",
+     "count"
+    ],
+    "type": "object"
+   }
+  },
+  "canonical/session.interrupt": {
+   "app": false,
+   "sha256": "60cbbd226c47ab78a2de930c1346c261beb5874011e6ee53d683dfa933c47a66",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "execution_generation": {
+      "type": "integer"
+     },
+     "hold_queue": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "session_id",
+     "execution_generation"
+    ],
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "ref": {
+      "additionalProperties": false,
+      "properties": {
+       "profile_id": {
+        "type": "string"
+       },
+       "session_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "profile_id",
+       "session_id"
+      ],
+      "type": "object"
+     },
+     "instance_id": {
+      "type": "string"
+     },
+     "authority_epoch": {
+      "type": "integer"
+     },
+     "revision": {
+      "type": "integer"
+     },
+     "execution_generation": {
+      "type": "integer"
+     },
+     "execution_state": {
+      "enum": [
+       "idle",
+       "running",
+       "waiting",
+       "unknown",
+       "terminal"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "ref",
+     "instance_id",
+     "authority_epoch",
+     "revision",
+     "execution_generation",
+     "execution_state"
+    ],
+    "type": "object"
+   }
+  },
+  "canonical/prompt.submit": {
+   "app": false,
+   "sha256": "8f5441c5cb8ca0e5f544ae50dcb2ae4a91aa56d76fab6a8bc5ca54b47997eee2",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "submission_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "input_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "queued": {
+      "default": false,
+      "type": "boolean"
+     },
+     "attachments": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "path": {
+           "type": "string"
+          },
+          "mime": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "path",
+          "mime"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "finite": {
+      "default": false,
+      "type": "boolean"
+     },
+     "unattended": {
+      "default": false,
+      "type": "boolean"
+     },
+     "hermes_launched": {
+      "default": false,
+      "type": "boolean"
+     },
+     "surface": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "voice_context": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "interrupted": {
+      "default": false,
+      "type": "boolean"
+     },
+     "voice_turn": {
+      "default": false,
+      "type": "boolean"
+     },
+     "voice_aside": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "spoken": {
+          "type": "boolean"
+         },
+         "mode": {
+          "anyOf": [
+           {
+            "enum": [
+             "live",
+             "chained"
+            ],
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         }
+        },
+        "required": [
+         "spoken"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "display_kind": {
+      "anyOf": [
+       {
+        "const": "hidden",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "title_preview": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "turn_author": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "is_bot": {
+          "default": false,
+          "type": "boolean"
+         },
+         "origin": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         }
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "api_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "model_override": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "model": {
+          "type": "string"
+         },
+         "provider": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "reasoning": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         }
+        },
+        "required": [
+         "model"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "clarify_batch": {
+      "default": false,
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "session_id",
+     "text"
+    ],
+    "type": "object"
+   },
+   "result": {
+    "anyOf": [
+     {
+      "additionalProperties": false,
+      "properties": {
+       "admission_id": {
+        "type": "string"
+       },
+       "ref": {
+        "additionalProperties": false,
+        "properties": {
+         "profile_id": {
+          "type": "string"
+         },
+         "session_id": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "profile_id",
+         "session_id"
+        ],
+        "type": "object"
+       },
+       "sequence": {
+        "type": "integer"
+       },
+       "status": {
+        "enum": [
+         "queued",
+         "started",
+         "unknown",
+         "terminal"
+        ],
+        "type": "string"
+       },
+       "outcome": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "authority_epoch": {
+        "type": "integer"
+       },
+       "execution_generation": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "admission_id",
+       "ref",
+       "sequence",
+       "status",
+       "outcome",
+       "authority_epoch",
+       "execution_generation"
+      ],
+      "type": "object"
+     },
+     {
+      "additionalProperties": false,
+      "properties": {
+       "voice_stopped": {
+        "const": true,
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "voice_stopped"
+      ],
+      "type": "object"
+     }
+    ]
+   }
   }
  }
 }

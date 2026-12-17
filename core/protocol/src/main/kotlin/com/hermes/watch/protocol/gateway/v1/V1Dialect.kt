@@ -38,6 +38,10 @@ import kotlinx.serialization.json.contentOrNull
  * - `prompt.submit` returns no turn id, so [decodeTurnId] returns null and the transport waits for
  *   `message.start`.
  * - `session.interrupt` cancels the running turn.
+ * - When `gateway.ready` says `session_authority`, session verbs go to the gateway's session
+ *   authority, which checks the `x-canonical-methods` shapes: `prompt.submit` needs a
+ *   `submission_id`, `session.interrupt` the session's `execution_generation`, and a session must be
+ *   resumed on the connection before it takes a prompt.
  * - Approvals are `approval` server requests answered with `{choice}`. `approval.cancelled` and
  *   `request.cancel` withdraw them.
  */
@@ -93,9 +97,9 @@ internal object V1Dialect : GatewayDialect {
         decodeResult(V1Names.SESSION_CREATE, SessionCreateResult.serializer(), result).sessionId
 
     /** 1.0.3 rejects a per-prompt model, so [model] is not sent. */
-    override fun submitPrompt(sessionId: String, text: String, model: String?) = RpcCall(
+    override fun submitPrompt(sessionId: String, text: String, model: String?, submissionId: String?) = RpcCall(
         V1Names.PROMPT_SUBMIT,
-        encode(PromptSubmitParams.serializer(), PromptSubmitParams(sessionId, text)),
+        encode(PromptSubmitParams.serializer(), PromptSubmitParams(sessionId, text, submissionId)),
     )
 
     override fun decodeTurnId(result: JsonElement?): String? {
@@ -103,8 +107,16 @@ internal object V1Dialect : GatewayDialect {
         return null
     }
 
-    override fun cancel(sessionId: String) =
-        RpcCall(V1Names.SESSION_INTERRUPT, encode(SessionInterruptParams.serializer(), SessionInterruptParams(sessionId)))
+    override fun cancel(sessionId: String, executionGeneration: Long?) = RpcCall(
+        V1Names.SESSION_INTERRUPT,
+        encode(SessionInterruptParams.serializer(), SessionInterruptParams(sessionId, executionGeneration)),
+    )
+
+    override fun subscribe(sessionId: String) =
+        RpcCall(V1Names.SESSION_RESUME, encode(SessionResumeParams.serializer(), SessionResumeParams(sessionId)))
+
+    override fun executionGeneration(result: JsonElement?): Long? =
+        result?.let { decodeOrNull(ExecutionGeneration.serializer(), it) }?.executionGeneration
 
     override fun eventsSince(checkpoint: ReplayCheckpoint) = RpcCall(
         V1Names.SESSION_EVENTS_SINCE,
@@ -134,7 +146,7 @@ internal object V1Dialect : GatewayDialect {
         return when (event.type) {
             V1Names.GATEWAY_READY -> {
                 val ready = decodeOrNull(ReadyPayload.serializer(), payload) ?: ReadyPayload()
-                GatewayNotification.Ready(GatewayHello(replayEpoch = ready.replayEpoch))
+                GatewayNotification.Ready(GatewayHello(replayEpoch = ready.replayEpoch, sessionAuthority = ready.sessionAuthority == true))
             }
             V1Names.APPROVAL_CANCELLED -> decodeOrNull(ApprovalCancelledPayload.serializer(), payload)
                 ?.let { GatewayNotification.ApprovalCancelled(it.sessionId ?: event.sessionId, it.requestIds) }

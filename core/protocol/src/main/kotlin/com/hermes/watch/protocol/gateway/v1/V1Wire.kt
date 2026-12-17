@@ -18,6 +18,7 @@ internal object V1Names {
     const val SESSION_CREATE = "session.create"
     const val SESSION_EVENTS_SINCE = "session.events.since"
     const val SESSION_INTERRUPT = "session.interrupt"
+    const val SESSION_RESUME = "session.resume"
     const val PROMPT_SUBMIT = "prompt.submit"
 
     /** The server request that asks for a tool approval. */
@@ -81,16 +82,38 @@ internal data class SessionListResult(val sessions: List<SessionListItem>)
 @Serializable
 internal data class SessionCreateResult(@SerialName("session_id") val sessionId: String)
 
-/** 1.0.3 takes no per-prompt model. */
+/**
+ * 1.0.3 takes no per-prompt model. A session authority requires [submissionId] and the older
+ * dispatcher refuses it, so it is sent only to an authority (null is left out).
+ */
 @Serializable
-internal data class PromptSubmitParams(@SerialName("session_id") val sessionId: String, val text: String)
+internal data class PromptSubmitParams(
+    @SerialName("session_id") val sessionId: String,
+    val text: String,
+    @SerialName("submission_id") val submissionId: String? = null,
+)
 
 /** No turn id: it arrives in `message.start`. */
 @Serializable
 internal data class PromptSubmitResult(val status: String? = null)
 
+/** A session authority requires [executionGeneration]; the older dispatcher has no such key. */
 @Serializable
-internal data class SessionInterruptParams(@SerialName("session_id") val sessionId: String)
+internal data class SessionInterruptParams(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("execution_generation") val executionGeneration: Long? = null,
+)
+
+/** Subscribes the connection to a session on a session authority, without its transcript. */
+@Serializable
+internal data class SessionResumeParams(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("omit_messages") val omitMessages: Boolean = true,
+)
+
+/** `execution_generation` in an authority's create, resume and prompt results. */
+@Serializable
+internal data class ExecutionGeneration(@SerialName("execution_generation") val executionGeneration: Long? = null)
 
 @Serializable
 internal data class SessionEventsSinceParams(
@@ -112,7 +135,10 @@ internal data class SessionEventsSinceResult(
 )
 
 @Serializable
-internal data class ReadyPayload(@SerialName("replay_epoch") val replayEpoch: String? = null)
+internal data class ReadyPayload(
+    @SerialName("replay_epoch") val replayEpoch: String? = null,
+    @SerialName("session_authority") val sessionAuthority: Boolean? = null,
+)
 
 @Serializable
 internal data class ApprovalCancelledPayload(

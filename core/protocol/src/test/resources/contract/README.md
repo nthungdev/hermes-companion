@@ -30,6 +30,8 @@ The dialect the app spoke before D2 (`gateway.legacy`, now removed) did not unde
 4. The old dialect sent `title` in `session.create` and `model` in `prompt.submit`, which the 1.0.3 schemas do not allow. The `v1` dialect sends neither.
 5. `turn.cancel`, `turn.event` and `approval.request` are not 1.0.3 names. The `v1` dialect interrupts a turn with `session.interrupt`.
 
+A gateway with a session authority (`gateway.ready` says `session_authority: true`, as the owner's 1.0.3 gateway does) routes session verbs to the authority. The authority checks the `x-canonical-methods` shapes instead of the `methods` ones. `prompt.submit` needs a `submission_id`, `session.interrupt` the session's `execution_generation`, and a session must be created or resumed on the socket before it takes a prompt. The first live chat failed with `4001 invalid_params` because the fixtures pinned only the `methods` shapes. The pinned contract now also holds the canonical schemas (`canonical/*`), and `V1DialectContractTest.authorityRequestsMatchTheCanonicalContract` checks the authority-mode requests against them.
+
 One gap remains, on the HTTP side: `/api/sessions` sends `last_active` and the app reads `updated_at`, so the session list shows no time.
 
 ## Drift check

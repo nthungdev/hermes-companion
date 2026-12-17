@@ -570,6 +570,69 @@ class WebSocketRpcTransportTest {
         assertEquals("t1", cancelled.turnId)
     }
 
+    /** The owner's gateway has a session authority, which refused today's prompt.submit with 4001. */
+    @Test
+    fun sessionAuthorityGetsResumeSubmissionIdAndGeneration() = runBlocking {
+        gateway.sessionAuthority = true
+        var prompts = 0
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            prompts++
+            gateway.reply(ws, frame, """{"admission_id":"adm-$prompts","status":"accepted","execution_generation":9}""")
+            gateway.turnEvent(ws, prompts.toLong(), "message.start", turn = "t$prompts")
+        }
+        gateway.rpcHandlers["session.interrupt"] = { ws, frame -> gateway.reply(ws, frame, """{"execution_generation":9}""") }
+        client.connect(config()).getOrThrow()
+
+        assertEquals("t1", client.submitPrompt("s1", "hi"))
+        assertEquals("t2", client.submitPrompt("s1", "again"))
+        client.cancelTurn("s1")
+
+        val methods = gateway.log.mapNotNull { it["method"]?.jsonPrimitive?.contentOrNull }.drop(2)
+        assertEquals(listOf("session.resume", "prompt.submit", "prompt.submit", "session.interrupt"), methods)
+        val submissions = gateway.log.filter { it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" }
+            .map { it["params"]!!.jsonObject["submission_id"]!!.jsonPrimitive.content }
+        assertEquals(2, submissions.toSet().size)
+        assertTrue(submissions.all { it.isNotBlank() })
+        val interrupt = gateway.awaitMethod("session.interrupt")["params"]!!.jsonObject
+        assertEquals(9L, interrupt["execution_generation"]!!.jsonPrimitive.long)
+        assertEquals(true, gateway.awaitMethod("session.resume")["params"]!!.jsonObject["omit_messages"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun sessionCreatedOnTheSocketNeedsNoResume() = runBlocking {
+        gateway.sessionAuthority = true
+        gateway.rpcHandlers["session.create"] = { ws, frame ->
+            gateway.subscribeAll("s9")
+            gateway.reply(ws, frame, """{"session_id":"s9","execution_generation":2}""")
+        }
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"admission_id":"adm-1","status":"accepted","execution_generation":3}""")
+            gateway.turnEvent(ws, 1, "message.start", session = "s9")
+        }
+        client.connect(config()).getOrThrow()
+
+        assertEquals("t1", client.submitPrompt(client.createSession("x"), "hi"))
+
+        assertTrue(gateway.log.none { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+    }
+
+    @Test
+    fun gatewayWithoutAnAuthorityGetsTheOlderShapes() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+        }
+        gateway.rpcHandlers["session.interrupt"] = { ws, frame -> gateway.reply(ws, frame, """{"status":"interrupted"}""") }
+        client.connect(config()).getOrThrow()
+
+        client.submitPrompt("s1", "hi")
+        client.cancelTurn("s1")
+
+        assertFalse("submission_id" in gateway.awaitMethod("prompt.submit")["params"]!!.jsonObject)
+        assertFalse("execution_generation" in gateway.awaitMethod("session.interrupt")["params"]!!.jsonObject)
+        assertTrue(gateway.log.none { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+    }
+
     @Test
     fun turnIdArrivesBeforeThePromptResult() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->

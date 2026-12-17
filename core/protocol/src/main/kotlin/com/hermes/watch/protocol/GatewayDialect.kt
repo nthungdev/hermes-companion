@@ -38,7 +38,11 @@ internal interface GatewayDialect {
     /** The new session's id. Throws [GatewayException] when [result] is malformed or has none. */
     fun decodeCreatedSession(result: JsonElement?): String
 
-    fun submitPrompt(sessionId: String, text: String, model: String?): RpcCall
+    /**
+     * [submissionId] is set only on a gateway with a session authority, which requires one per prompt
+     * as its idempotency key. An older dispatcher refuses the key.
+     */
+    fun submitPrompt(sessionId: String, text: String, model: String?, submissionId: String? = null): RpcCall
 
     /**
      * The new turn's id, or null when the result has none and the id arrives in the first turn event
@@ -46,8 +50,21 @@ internal interface GatewayDialect {
      */
     fun decodeTurnId(result: JsonElement?): String?
 
-    /** Interrupts the running turn in [sessionId]. */
-    fun cancel(sessionId: String): RpcCall
+    /**
+     * Interrupts the running turn in [sessionId]. A session authority requires the session's
+     * [executionGeneration], from the last [executionGeneration] read.
+     */
+    fun cancel(sessionId: String, executionGeneration: Long? = null): RpcCall
+
+    /**
+     * Subscribes this connection to [sessionId] on a gateway with a session authority, which accepts a
+     * prompt and sends live events only for sessions this connection created or resumed. Null when the
+     * dialect needs no subscription.
+     */
+    fun subscribe(sessionId: String): RpcCall? = null
+
+    /** The session's `execution_generation` in a create, resume or prompt result, when it has one. */
+    fun executionGeneration(result: JsonElement?): Long? = null
 
     fun eventsSince(checkpoint: ReplayCheckpoint): RpcCall
 
@@ -87,6 +104,8 @@ internal data class GatewayHello(
     val protocol: String? = null,
     val serverVersion: String? = null,
     val replayEpoch: String? = null,
+    /** The socket's requests go to a session authority, which speaks the canonical method shapes. */
+    val sessionAuthority: Boolean = false,
 )
 
 internal data class RuntimeDescription(
