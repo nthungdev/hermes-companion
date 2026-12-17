@@ -94,6 +94,29 @@ class NativeSignInManagerTest {
     }
 
     @Test
+    fun replacedAttemptCannotStoreItsGrantOrOverwriteProgress() {
+        val exchangeStarted = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        // Blocks the thread, so cancelling the old attempt cannot stop it before it returns.
+        api.exchangeResult = { _, _ ->
+            exchangeStarted.countDown()
+            release.await()
+            fakeTokens("stale")
+        }
+        val first = runBlocking { manager.begin("p1")!! }
+        FakeBrowser.completeSignIn(first)
+        assertTrue(exchangeStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        runBlocking { manager.begin("p1") }
+        release.countDown()
+        Thread.sleep(300)
+
+        assertEquals(SignInProgress.WaitingForBrowser("p1"), manager.progress.value)
+        assertNull(runBlocking { store.read("p1") })
+        assertTrue(signedIn.isEmpty())
+    }
+
+    @Test
     fun leavingTheBrowserCancelsAndClosesTheListener() {
         val url = runBlocking { manager.begin("p1")!! }
         val port = url.toHttpUrl().queryParameter("redirect_uri")!!.toHttpUrl().port

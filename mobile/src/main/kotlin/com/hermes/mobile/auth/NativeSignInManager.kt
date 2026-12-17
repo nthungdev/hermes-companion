@@ -87,6 +87,9 @@ class NativeSignInManager(
     private var receiver: LoopbackRedirectReceiver? = null
     private val lock = Any()
 
+    /** Bumped by every [begin] and [cancel]. An attempt writes [progress] only while it is current. */
+    private var generation = 0L
+
     override val statuses: Flow<Map<String, NativeSignInStatus>> get() = store.statuses
 
     override suspend fun authFlows(baseUrl: String): Set<String> = authFlowsProbe.authFlows(baseUrl)
@@ -123,9 +126,10 @@ class NativeSignInManager(
         }
         val url = api.authorizeUrl(pkce.challenge, listener.redirectUri, state)
         synchronized(lock) {
+            val current = ++generation
             receiver = listener
             _progress.value = SignInProgress.WaitingForBrowser(profileId)
-            attempt = scope.launch { run(profileId, base, api, pkce.verifier, listener) }
+            attempt = scope.launch { run(current, profileId, base, api, pkce.verifier, listener) }
         }
         return url
     }
@@ -142,6 +146,7 @@ class NativeSignInManager(
     /** Stops any attempt and closes the listener. */
     fun cancel() {
         synchronized(lock) {
+            generation++
             attempt?.cancel()
             attempt = null
             receiver?.close()
@@ -157,7 +162,15 @@ class NativeSignInManager(
         }
     }
 
+    /** Sets [progress] only if attempt [id] is still current. Returns whether it was. */
+    private fun publish(id: Long, value: SignInProgress): Boolean = synchronized(lock) {
+        if (id != generation) return false
+        _progress.value = value
+        true
+    }
+
     private suspend fun run(
+        id: Long,
         profileId: String,
         base: String,
         api: NativeAuthApi,
@@ -169,26 +182,28 @@ class NativeSignInManager(
             is LoopbackResult.Code -> result.code
             LoopbackResult.Closed -> return
             LoopbackResult.TimedOut -> {
-                _progress.value = SignInProgress.Failed(profileId, "Sign-in timed out. Try again.")
+                publish(id, SignInProgress.Failed(profileId, "Sign-in timed out. Try again."))
                 return
             }
             is LoopbackResult.Rejected -> {
-                _progress.value = SignInProgress.Failed(profileId, "Sign-in was refused (${result.reason}). Try again.")
+                publish(id, SignInProgress.Failed(profileId, "Sign-in was refused (${result.reason}). Try again."))
                 return
             }
         }
-        _progress.value = SignInProgress.Exchanging(profileId)
+        if (!publish(id, SignInProgress.Exchanging(profileId))) return
         try {
             val tokens = api.exchange(code, verifier)
             // The profile may have changed gateway while the browser was open.
             val profile = configStore.settings.first().profiles.firstOrNull { it.id == profileId }
             val stillSame = profile != null && runCatching { GatewayUrls.normalizeBase(profile.gatewayUrl) }.getOrNull() == base
             if (!stillSame) {
-                _progress.value = SignInProgress.Failed(profileId, "The profile changed during sign-in. Try again.")
+                publish(id, SignInProgress.Failed(profileId, "The profile changed during sign-in. Try again."))
                 return
             }
+            // A cancelled or replaced attempt must not store its grant.
+            if (synchronized(lock) { id != generation }) return
             credentials.signedIn(profileId, base, tokens)
-            _progress.value = SignInProgress.SignedIn(profileId)
+            if (!publish(id, SignInProgress.SignedIn(profileId))) return
             try {
                 onSignedIn(profileId)
             } catch (e: CancellationException) {
@@ -204,9 +219,9 @@ class NativeSignInManager(
                 is NativeAuthException.Unavailable -> "The gateway could not be reached. Try again."
                 else -> "Sign-in failed: ${Redaction.redact(e.message ?: "unexpected response", code, verifier)}"
             }
-            _progress.value = SignInProgress.Failed(profileId, message)
+            publish(id, SignInProgress.Failed(profileId, message))
         } catch (e: Exception) {
-            _progress.value = SignInProgress.Failed(profileId, "Sign-in failed: ${e.javaClass.simpleName}")
+            publish(id, SignInProgress.Failed(profileId, "Sign-in failed: ${e.javaClass.simpleName}"))
         } finally {
             synchronized(lock) { if (receiver === listener) receiver = null }
         }
