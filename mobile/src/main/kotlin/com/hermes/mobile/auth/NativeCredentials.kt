@@ -1,12 +1,35 @@
 package com.hermes.mobile.auth
 
+import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.auth.CredentialSource
+import com.hermes.watch.protocol.auth.NativeAuthException
 import com.hermes.watch.protocol.auth.NativeGrant
 import com.hermes.watch.protocol.auth.NativeTokens
 import com.hermes.watch.protocol.auth.TokenRefresher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** What one background keep-alive run did for one profile. */
+enum class KeepAliveResult {
+    /** The profile has no grant (signed out, or never signed in). */
+    NoGrant,
+
+    /** The access token was still well within its lifetime: nothing to do. */
+    StillValid,
+
+    /** The pair was rotated and stored. */
+    Refreshed,
+
+    /** The gateway ended the session. The profile is marked as needing a new sign-in. */
+    SignInRequired,
+
+    /** The gateway could not be reached (503, 5xx, 429 or an IO error). Tokens are kept. */
+    Retry,
+
+    /** Another unexpected answer. Tokens are kept. */
+    Failed,
+}
 
 /** What the gateway connection asks for each profile. The default has no native grants. */
 interface GatewayCredentialProvider {
@@ -63,11 +86,57 @@ class NativeCredentials(
         }
     }
 
-    /** Forgets the profile's grant locally: sign-out, or the profile was deleted. */
-    suspend fun forget(profileId: String) {
+    /**
+     * Forgets the profile's grant locally: sign-out, or the profile was deleted. Returns the grant it
+     * held, the in-memory tokens first because they may be newer than [store], so the caller can ask
+     * the gateway to revoke it. Null when the profile had no grant.
+     */
+    suspend fun forget(profileId: String): StoredGrant? = mutex.withLock {
+        val cached = cache.remove(profileId)
+        val stored = store.read(profileId)
+        store.clear(profileId)
+        val held = cached?.grant?.current
+        when {
+            cached != null && held != null -> StoredGrant(cached.gatewayUrl, held)
+            else -> stored
+        }
+    }
+
+    /**
+     * Keeps the profile's grant alive for the background job. Asks the grant for its access token,
+     * which refreshes it through the same single-flight lock as every connect when the token is
+     * within the grant's refresh margin. The basic provider's access token lasts 12 h and its refresh
+     * token 30 d, so a daily run finds an expired access token and rotates the pair, which restarts
+     * the 30 d window. Never throws, except for cancellation.
+     */
+    suspend fun keepAlive(profileId: String): KeepAliveResult {
+        val stored = store.read(profileId) ?: return KeepAliveResult.NoGrant
+        val grant = credentialsFor(profileId, stored.gatewayUrl) as? NativeGrant ?: return KeepAliveResult.NoGrant
+        val before = grant.current ?: return KeepAliveResult.SignInRequired
+        return try {
+            grant.accessToken()
+            if (grant.current?.refreshToken != before.refreshToken) KeepAliveResult.Refreshed else KeepAliveResult.StillValid
+        } catch (_: NativeAuthException.SessionExpired) {
+            // The grant cleared itself and marked the profile through onTokensChanged, unless a new
+            // sign-in replaced it meanwhile: that newer grant is left alone.
+            KeepAliveResult.SignInRequired
+        } catch (_: AuthRequiredException) {
+            markSignInRequiredIfCurrent(profileId, grant)
+            KeepAliveResult.SignInRequired
+        } catch (_: NativeAuthException.Unavailable) {
+            KeepAliveResult.Retry
+        } catch (_: NativeAuthException) {
+            // An unexpected answer: the tokens are kept, as on a connect, and not retried now.
+            KeepAliveResult.Failed
+        }
+    }
+
+    /** Marks the profile only while [grant] is still its grant, so a newer sign-in is never undone. */
+    private suspend fun markSignInRequiredIfCurrent(profileId: String, grant: NativeGrant) {
         mutex.withLock {
+            if (cache[profileId]?.grant !== grant) return@withLock
             cache.remove(profileId)
-            store.clear(profileId)
+            store.markSignInRequired(profileId)
         }
     }
 
