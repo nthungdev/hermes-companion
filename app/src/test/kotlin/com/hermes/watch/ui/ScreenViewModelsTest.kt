@@ -237,6 +237,10 @@ class ScreenViewModelsTest {
         )
         assertEquals(ConnectionBadge.NotConfigured, ConnectionBadge.from(ConnectionState.Disconnected, false))
         assertEquals(ConnectionBadge.Offline("boom"), ConnectionBadge.from(ConnectionState.Failed("boom"), true))
+        val refused = ConnectionState.Failed("Hermes 2.0.0 is not supported yet.", unsupportedGateway = true)
+        assertEquals(ConnectionBadge.Unsupported("Hermes 2.0.0 is not supported yet."), ConnectionBadge.from(refused, true))
+        assertEquals("Update needed", ConnectionBadge.from(refused, true).label)
+        assertEquals(ConnectionBadge.NotConfigured, ConnectionBadge.from(refused, false))
         assertEquals(ConnectionBadge.Connecting, ConnectionBadge.from(ConnectionState.Reconnecting(2, null), true))
         assertEquals("HTTP · approvals off", ConnectionBadge.HttpApprovalsOff.label)
     }

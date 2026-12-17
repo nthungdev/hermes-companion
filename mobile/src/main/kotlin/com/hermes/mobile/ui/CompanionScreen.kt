@@ -407,6 +407,9 @@ fun CompanionScreen(
                                 health.latencyMs?.let { Text("Latency: $it ms", style = MaterialTheme.typography.bodySmall) }
                                 health.serverVersion?.let { Text("Version: $it", style = MaterialTheme.typography.bodySmall) }
                                 Text(health.message, style = MaterialTheme.typography.bodySmall)
+                                health.warning?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
