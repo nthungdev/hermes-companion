@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                         gatewayClient = container.gatewayClient,
                         watchSync = container.watchSync,
                         gateway = container.gateway,
+                        nativeAuth = container.nativeSignIn,
                     )
                 }
                 val sessionsVm = viewModel {

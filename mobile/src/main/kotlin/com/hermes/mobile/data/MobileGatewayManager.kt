@@ -1,5 +1,6 @@
 package com.hermes.mobile.data
 
+import com.hermes.mobile.auth.GatewayCredentialProvider
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
@@ -88,6 +89,8 @@ class MobileGatewayManager(
     private val newRealClient: () -> HermesGatewayClient,
     private val demoClient: HermesGatewayClient,
     scope: CoroutineScope,
+    /** Native sign-in grants. A profile with a grant connects with it instead of its static token. */
+    private val credentials: GatewayCredentialProvider = GatewayCredentialProvider.NONE,
 ) : MobileGateway {
     constructor(
         configStore: MobileConfigRepository,
@@ -125,6 +128,17 @@ class MobileGatewayManager(
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
+        scope.launch {
+            // A refused grant (AuthRequired) means the profile must sign in again.
+            activeClient.flatMapLatest { bound ->
+                bound?.client?.connectionState?.map { bound.profile to it } ?: emptyFlow()
+            }.collect { (profile, state) ->
+                val profileId = profile.profileId
+                if (!profile.demo && profileId != null && state is ConnectionState.Failed && state.authRequired) {
+                    credentials.onAuthRequired(profileId)
+                }
+            }
+        }
         scope.launch {
             configStore.settings.map { it.gatewayScope() }.distinctUntilChanged().collect {
                 connectMutex.withLock {
@@ -179,9 +193,11 @@ class MobileGatewayManager(
                     ?: error("Configure a gateway URL in the Watch tab first")
                 GatewayConfig(
                     baseUrl = url,
+                    // Kept with a grant too: the HTTP/SSE API server only takes a static API key.
                     token = configStore.readToken(profile.profileId),
                     ticketEndpoint = profile.ticketEndpoint,
                     model = settings.activeProfile?.modelOverride,
+                    credentials = credentials.credentialsFor(profile.profileId, url),
                 )
             }
             check(configStore.settings.first().gatewayScope() == profile) { "The gateway profile changed" }

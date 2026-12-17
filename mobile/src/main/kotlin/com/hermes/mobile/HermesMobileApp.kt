@@ -9,6 +9,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.glance.appwidget.updateAll
 import androidx.room.Room
+import com.hermes.mobile.auth.DataStoreNativeGrantStore
+import com.hermes.mobile.auth.NativeCredentials
+import com.hermes.mobile.auth.NativeGrantRepository
+import com.hermes.mobile.auth.NativeSignInHost
+import com.hermes.mobile.auth.NativeSignInManager
+import com.hermes.mobile.auth.OkHttpGatewayAuthFlows
+import com.hermes.mobile.auth.OkHttpNativeAuthApi
 import com.hermes.mobile.data.DataStoreMobileConfigRepository
 import com.hermes.mobile.data.DemoHermesGatewayClient
 import com.hermes.mobile.data.MobileConfigRepository
@@ -37,10 +44,12 @@ import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.DefaultHermesGatewayClient
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.protocol.auth.NativeAuthClient
 import com.hermes.watch.protocol.transport.ClientIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val Context.mobileDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes_mobile")
@@ -51,8 +60,37 @@ class MobileContainer(private val context: Context) {
     val configStore: MobileConfigRepository by lazy {
         DataStoreMobileConfigRepository(
             context.mobileDataStore,
-            onProfileRemoved = { id -> roomHistory.deleteProfile(id) },
+            onProfileRemoved = { id ->
+                nativeCredentials.forget(id)
+                roomHistory.deleteProfile(id)
+            },
         ) { MobileTinkAead.create(context) }
+    }
+
+    private val nativeGrantStore: NativeGrantRepository by lazy {
+        DataStoreNativeGrantStore(context.mobileDataStore) { MobileTinkAead.create(context) }
+    }
+
+    private val nativeCredentials: NativeCredentials by lazy {
+        NativeCredentials(nativeGrantStore, refresherFor = { base -> NativeAuthClient(base, httpClient) })
+    }
+
+    val nativeSignIn: NativeSignInManager by lazy {
+        NativeSignInManager(
+            configStore = configStore,
+            store = nativeGrantStore,
+            credentials = nativeCredentials,
+            authFlowsProbe = OkHttpGatewayAuthFlows(httpClient),
+            apiFor = { base -> OkHttpNativeAuthApi(base, httpClient) },
+            scope = appScope,
+            onSignedIn = { id -> reconnectIfActive(id) },
+            onSignedOut = { id -> reconnectIfActive(id) },
+        )
+    }
+
+    private suspend fun reconnectIfActive(profileId: String) {
+        val settings = configStore.settings.first()
+        if (!settings.demoMode && settings.activeProfile?.id == profileId) gateway.reconnectActiveProfile()
     }
 
     private val httpClient by lazy(DefaultHermesGatewayClient::defaultHttpClient)
@@ -88,6 +126,7 @@ class MobileContainer(private val context: Context) {
             newRealClient = ::newGatewayClient,
             demoClient = demoClient,
             scope = appScope,
+            credentials = nativeCredentials,
         ).also(::reconnectWhenNetworkReturns)
     }
 
@@ -159,8 +198,10 @@ class MobileContainer(private val context: Context) {
     fun startSurfaceSync() = surfaceSync.start()
 }
 
-class HermesMobileApp : Application() {
+class HermesMobileApp : Application(), NativeSignInHost {
     val container: MobileContainer by lazy { MobileContainer(this) }
+
+    override val nativeSignInManager: NativeSignInManager get() = container.nativeSignIn
 
     override fun onCreate() {
         super.onCreate()
