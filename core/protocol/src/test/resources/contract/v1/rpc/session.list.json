@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"id3","result":{"sessions":[{"id":"sess-fixture-1","preview":"What is on my calendar today?","started_at":1765500000.5,"message_count":4,"source":"tui"},{"id":"sess-fixture-2","resolved_id":"sess-fixture-2b","preview":"","started_at":1765400000,"message_count":0,"live_message_count":0,"source":"gui"}]}}

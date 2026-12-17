@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"event","params":{"type":"approval.cancelled","session_id":"sess-fixture-1","seq":12,"payload":{"session_id":"sess-fixture-1","stored_session_id":"stored-fixture-1","reason":"interrupted","cancelled_count":1,"request_ids":["apr-fixture-1"]}}}

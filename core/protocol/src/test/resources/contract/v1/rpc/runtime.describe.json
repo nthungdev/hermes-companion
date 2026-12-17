@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"id2","result":{"instance_id":"instance-fixture","profile_id":"default","authority_epoch":1,"capabilities":["event-replay-v1","session-transcript-v1","plugin-rpc-v1"],"session_create":{"sources":["cli","tui","gui"],"parameters":["model","cwd"]}}}

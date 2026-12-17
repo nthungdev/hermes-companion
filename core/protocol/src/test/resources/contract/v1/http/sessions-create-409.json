@@ -1,0 +1,1 @@
+{"error":{"message":"Session already exists: watch-fixture-1","type":"invalid_request_error","param":null,"code":"session_exists"}}

@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"id4","result":{"session_id":"sess-fixture-3","stored_session_id":"stored-fixture-3","message_count":0,"messages":[],"info":{"model":"hermes-agent","provider":"","cwd":"","approval_mode":"manual","tools":{},"skills":{}}}}

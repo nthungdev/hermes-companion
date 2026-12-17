@@ -1,0 +1,12 @@
+data: {"id": "chatcmpl-fixture1", "object": "chat.completion.chunk", "created": 1765500003, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture1", "object": "chat.completion.chunk", "created": 1765500003, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "Two meetings "}, "finish_reason": null}]}
+
+: keepalive
+
+data: {"id": "chatcmpl-fixture1", "object": "chat.completion.chunk", "created": 1765500003, "model": "hermes-agent", "choices": [{"index": 0, "delta": {"content": "today."}, "finish_reason": null}]}
+
+data: {"id": "chatcmpl-fixture1", "object": "chat.completion.chunk", "created": 1765500003, "model": "hermes-agent", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+data: [DONE]
+

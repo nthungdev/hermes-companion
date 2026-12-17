@@ -40,3 +40,4 @@ google-services.json
 .idea/
 .DS_Store
 *.apk
+__pycache__/

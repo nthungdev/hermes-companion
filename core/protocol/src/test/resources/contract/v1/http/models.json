@@ -1,0 +1,1 @@
+{"object":"list","data":[{"id":"hermes-agent","object":"model","created":1765500000,"owned_by":"hermes","permission":[],"root":"hermes-agent","parent":null},{"id":"fast","object":"model","created":1765500000,"owned_by":"hermes","permission":[],"root":"provider-model-fixture","parent":"hermes-agent"}]}
