@@ -31,6 +31,7 @@ import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnEventDelivery
+import com.hermes.watch.protocol.TurnPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -868,6 +869,46 @@ class ChatViewModelPersistenceTest {
                 assertFalse(failed.offline)
                 assertNull(failed.liveTurn)
                 assertEquals("what time is it?", failed.lastFailedPrompt)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun eventsTheAppDoesNotShowKeepTheStreamLiveThroughALongTurn() = runTest {
+        // The numbering of contract/v1/rpc/turn-long.jsonl: the gateway numbers session.info,
+        // agent.step, thinking.delta and session.usage too, and the transport passes them on as Progress.
+        val gateway = ReplayGateway(canResume = true)
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("Write a 600 word story about a lighthouse keeper.")
+                vm.state.first { it.liveTurn?.turnId == "turn-1" }
+
+                gateway.emit(TurnEvent.TurnStarted("session-1", "turn-1", seq = 2L, replayEpoch = "ep-1"))
+                val thinking = vm.state.first { it.liveTurn?.statusLine == "Thinking..." }
+                assertEquals(TurnPhase.THINKING, thinking.liveTurn?.phase)
+                for (seq in 3L..8L) gateway.emit(TurnEvent.Progress("session-1", "turn-1", seq, "ep-1"))
+                gateway.emit(TurnEvent.ToolStarted("session-1", "turn-1", "call-1", "todo", null, seq = 9L, replayEpoch = "ep-1"))
+                gateway.emit(TurnEvent.ToolFinished("session-1", "turn-1", "call-1", "todo", true, null, seq = 10L, replayEpoch = "ep-1"))
+                for (seq in 11L..14L) gateway.emit(TurnEvent.Progress("session-1", "turn-1", seq, "ep-1"))
+                val words = (1..40).map { "word$it " }
+                words.forEachIndexed { i, word ->
+                    gateway.emit(TurnEvent.TextDelta("session-1", "turn-1", word, seq = 15L + i, replayEpoch = "ep-1"))
+                }
+                val streamed = vm.state.first { it.liveTurn?.streamingText == words.joinToString("") }
+                assertEquals(TurnPhase.RESPONDING, streamed.liveTurn?.phase)
+                assertFalse(streamed.liveTurn!!.interrupted)
+                gateway.emit(TurnEvent.Progress("session-1", "turn-1", 55L, "ep-1"))
+                gateway.emit(TurnEvent.TurnCompleted("session-1", "turn-1", words.joinToString("").trim(), seq = 56L, replayEpoch = "ep-1"))
+
+                val done = vm.state.first { it.liveTurn == null && it.messages.size == 2 }
+                assertEquals(words.joinToString("").trim(), done.messages.last().text)
+                assertEquals(emptyList<String>(), gateway.transcriptRequests)
+                assertEquals(0, gateway.resumeRequests.size)
             } finally {
                 vm.viewModelScope.coroutineContext.job.cancelAndJoin()
             }

@@ -64,7 +64,7 @@ internal class ContractFixtures(private val dialect: String) {
             "rpc/approval.cancelled.json",
         )
         /** Recorded turns: chat with tool calls and an approval, a cancelled turn, and failures. */
-        val TURN_FILES = listOf("rpc/turn-chat.jsonl", "rpc/turn-cancel.jsonl", "rpc/turn-error.jsonl")
+        val TURN_FILES = listOf("rpc/turn-chat.jsonl", "rpc/turn-cancel.jsonl", "rpc/turn-error.jsonl", "rpc/turn-long.jsonl")
     }
 }
 
