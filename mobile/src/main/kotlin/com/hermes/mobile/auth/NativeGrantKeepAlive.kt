@@ -7,6 +7,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -124,17 +125,19 @@ class NativeGrantRefreshWorker(
 /** Runs [NativeGrantRefreshWorker] about once a day, only on a network, as one unique periodic job. */
 class WorkManagerKeepAliveScheduler(private val context: Context) : KeepAliveScheduler {
     override fun schedule() {
-        val request = PeriodicWorkRequestBuilder<NativeGrantRefreshWorker>(
+        // UPDATE keeps the job's schedule, so a new sign-in or an app restart does not push the next
+        // run out by another full period, and still applies a changed spec from a newer app version.
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request())
+    }
+
+    internal fun request(): PeriodicWorkRequest =
+        PeriodicWorkRequestBuilder<NativeGrantRefreshWorker>(
             REPEAT_INTERVAL_HOURS, TimeUnit.HOURS,
             FLEX_INTERVAL_HOURS, TimeUnit.HOURS,
         )
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
             .build()
-        // UPDATE keeps the job's schedule, so a new sign-in or an app restart does not push the next
-        // run out by another full period, and still applies a changed spec from a newer app version.
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
-    }
 
     override fun cancel() {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
