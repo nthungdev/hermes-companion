@@ -19,6 +19,7 @@ import com.hermes.watch.protocol.rpc.JsonRpcCodec
 import com.hermes.watch.protocol.sse.HermesEventMapper
 import com.hermes.watch.protocol.transport.ClientIdentity
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -58,7 +59,10 @@ internal object LegacyDialect : GatewayDialect {
 
     override fun decodeRuntime(result: JsonElement?): RuntimeDescription {
         val describe = decodeResult(RpcMethods.RUNTIME_DESCRIBE, RuntimeDescribeResult.serializer(), result)
-        return RuntimeDescription(describe.version, describe.models.mapNotNull { modelId(it) }, describe.defaultModel)
+        val capabilities = (describe.capabilities as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            .toSet()
+        return RuntimeDescription(describe.version, describe.models.mapNotNull { modelId(it) }, describe.defaultModel, capabilities)
     }
 
     override fun listSessions(limit: Int) =

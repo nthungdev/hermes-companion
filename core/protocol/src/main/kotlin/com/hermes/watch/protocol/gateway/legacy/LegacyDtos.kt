@@ -36,6 +36,8 @@ internal data class RuntimeDescribeResult(
     val version: String? = null,
     val models: List<JsonElement> = emptyList(),
     @SerialName("default_model") val defaultModel: String? = null,
+    /** A list of names; any other shape is ignored rather than failing the handshake. */
+    val capabilities: JsonElement? = null,
 )
 
 @Serializable

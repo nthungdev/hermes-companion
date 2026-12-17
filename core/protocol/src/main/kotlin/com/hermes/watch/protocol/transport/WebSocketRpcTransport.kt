@@ -118,6 +118,8 @@ class WebSocketRpcTransport(
         @Volatile var closeReason: String = "closed"
         @Volatile private var inboundEnded = false
         val opened = CompletableDeferred<Unit>()
+        /** The `Sec-WebSocket-Protocol` the server accepted, or null when it sent none. */
+        @Volatile var acceptedProtocol: String? = null
         val ready = CompletableDeferred<GatewayHello>()
         val pending = ConcurrentHashMap<Long, Pending>()
         @Volatile var handshakeDone = false
@@ -129,6 +131,7 @@ class WebSocketRpcTransport(
 
         val socketListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                acceptedProtocol = response.header("Sec-WebSocket-Protocol")?.trim()?.takeIf { it.isNotEmpty() }
                 opened.complete(Unit)
             }
 
@@ -211,9 +214,12 @@ class WebSocketRpcTransport(
             val describe = call(c, dialect.describe(), dialect::decodeRuntime)
             runtime = RuntimeInfo(
                 serverVersion = describe.version ?: ready.serverVersion,
-                protocol = ready.protocol ?: dialect.subprotocol,
+                // A protocol other than the dialect's wins, so the version gate sees the mismatch.
+                protocol = listOfNotNull(c.acceptedProtocol, ready.protocol).firstOrNull { it != dialect.subprotocol }
+                    ?: dialect.subprotocol,
                 models = describe.models,
                 defaultModel = describe.defaultModel,
+                capabilities = describe.capabilities,
             )
             c.handshakeDone = true
             val (epoch, gen) = synchronized(emitLock) { gatewayReplayEpoch to replayGeneration }
@@ -604,6 +610,7 @@ class WebSocketRpcTransport(
             serverVersion = describe.version ?: runtime.serverVersion,
             models = describe.models,
             defaultModel = describe.defaultModel,
+            capabilities = describe.capabilities.ifEmpty { runtime.capabilities },
         )
         return runtime
     }

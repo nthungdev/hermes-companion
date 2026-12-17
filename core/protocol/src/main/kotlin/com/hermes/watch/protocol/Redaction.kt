@@ -40,6 +40,18 @@ open class GatewayException(
 ) : Exception(message) {
     /** Always false when [authFailed] is set. */
     val fallbackEligible: Boolean = fallbackEligible && !authFailed
+
+    /**
+     * The gateway is outside [SupportedGateway]: an unknown protocol, an older version or a new major
+     * version. Never a reason to fall back to HTTP/SSE or to retry with other credentials.
+     */
+    class Unsupported(val compatibility: GatewayCompatibility.Unsupported) : GatewayException(compatibility.message) {
+        val serverVersion: String? get() = compatibility.serverVersion
+        val protocol: String? get() = compatibility.protocol
+
+        /** The supported range in words. */
+        val supported: String get() = SupportedGateway.RANGE
+    }
 }
 
 /**

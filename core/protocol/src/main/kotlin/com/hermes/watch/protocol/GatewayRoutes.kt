@@ -93,6 +93,9 @@ object GatewayRoutes {
     /** JSON `{refresh_token}`: rotates both tokens. */
     val NATIVE_REFRESH = GatewayRoute("POST", "/auth/native/refresh", GatewayHost.DASHBOARD, RouteAuth.REFRESH_TOKEN)
 
+    /** Public server version and `auth_flows`, read by the version gate before connecting. */
+    val STATUS = GatewayRoute("GET", "/api/status", GatewayHost.DASHBOARD, RouteAuth.PUBLIC)
+
     /** The signed-in user, to check a grant. */
     val AUTH_ME = GatewayRoute("GET", "/api/auth/me", GatewayHost.DASHBOARD, RouteAuth.SESSION_BEARER)
 
@@ -127,6 +130,7 @@ object GatewayRoutes {
         NATIVE_AUTHORIZE,
         NATIVE_TOKEN,
         NATIVE_REFRESH,
+        STATUS,
         AUTH_ME,
         DASHBOARD_SESSION_MESSAGES,
         HEALTH,
