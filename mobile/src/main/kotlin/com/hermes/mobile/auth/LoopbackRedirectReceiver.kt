@@ -33,8 +33,8 @@ sealed interface LoopbackResult {
  * A one-shot HTTP listener on `127.0.0.1:<ephemeral port>` that receives the native PKCE redirect.
  *
  * - It binds when constructed, so [redirectUri] is known before the browser opens.
- * - It answers one request and then closes. Connections that close or stay silent without sending a
- *   request line (browser preconnects) do not count. The request must be `GET [path]` with a `state`
+ * - It answers one request and then closes. Connections that close, stay silent (browser
+ *   preconnects) or do not finish their request head within [headDeadlineMs] do not count. The request must be `GET [path]` with a `state`
  *   equal to [expectedState] (constant-time check) and a non-empty `code`; anything else is
  *   [LoopbackResult.Rejected], and the user starts again.
  * - Request headers are capped at [maxHeaderBytes]. The whole wait is capped at [timeoutMs].
@@ -47,6 +47,8 @@ class LoopbackRedirectReceiver(
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val maxHeaderBytes: Int = DEFAULT_MAX_HEADER_BYTES,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+    /** Cap on reading one request head, so a client that trickles bytes cannot hold the listener. */
+    private val headDeadlineMs: Long = DEFAULT_HEAD_DEADLINE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : Closeable {
     // A small backlog so a browser preconnect cannot crowd out the real request while it is read.
@@ -65,8 +67,11 @@ class LoopbackRedirectReceiver(
      */
     suspend fun await(): LoopbackResult = suspendCancellableCoroutine { cont ->
         val worker = Thread({
+            // Any failure must still resume the caller, or its coroutine would wait forever.
             val result = try {
                 receive()
+            } catch (e: Throwable) {
+                LoopbackResult.Rejected("Listener failed: ${e.javaClass.simpleName}")
             } finally {
                 close()
             }
@@ -99,6 +104,7 @@ class LoopbackRedirectReceiver(
             } catch (e: IOException) {
                 return if (closed) LoopbackResult.Closed else LoopbackResult.Rejected("Listener failed: ${e.javaClass.simpleName}")
             }
+            // A connection that stalls or trickles past the head deadline is dropped and the next one is read.
             val handled = socket.use { handle(it) }
             if (handled != null) return handled
         }
@@ -108,7 +114,7 @@ class LoopbackRedirectReceiver(
     private fun handle(socket: Socket): LoopbackResult? {
         socket.soTimeout = readTimeoutMs
         val head = try {
-            readHead(socket.getInputStream().buffered())
+            readHead(socket, socket.getInputStream().buffered())
         } catch (_: SocketTimeoutException) {
             null
         } catch (_: IOException) {
@@ -154,11 +160,15 @@ class LoopbackRedirectReceiver(
     }
 
     /** Reads the request line and headers up to the blank line, counting bytes against the cap. */
-    private fun readHead(input: InputStream): Head? {
+    private fun readHead(socket: Socket, input: InputStream): Head? {
+        val deadline = clock() + headDeadlineMs
         val line = StringBuilder()
         var requestLine: String? = null
         var total = 0
         while (true) {
+            val remaining = deadline - clock()
+            if (remaining <= 0) throw SocketTimeoutException("Request head took longer than $headDeadlineMs ms")
+            socket.soTimeout = minOf(readTimeoutMs.toLong(), remaining).toInt().coerceAtLeast(1)
             val b = input.read()
             if (b < 0) return requestLine?.let { Head.Lines(it) }
             total++
@@ -205,7 +215,8 @@ class LoopbackRedirectReceiver(
         const val DEFAULT_PATH = "/cb"
         const val DEFAULT_TIMEOUT_MS = 600_000L
         const val DEFAULT_MAX_HEADER_BYTES = 64 * 1024
-        const val DEFAULT_READ_TIMEOUT_MS = 10_000
+        const val DEFAULT_READ_TIMEOUT_MS = 5_000
+        const val DEFAULT_HEAD_DEADLINE_MS = 5_000L
         private const val BACKLOG = 4
         private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 

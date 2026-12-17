@@ -112,6 +112,39 @@ class LoopbackRedirectReceiverTest {
     }
 
     @Test
+    fun tricklingClientIsDroppedAndTheRealRedirectStillArrives() {
+        val receiver = LoopbackRedirectReceiver(state, headDeadlineMs = 300)
+        val (result, reply) = receive(receiver) { r ->
+            Socket("127.0.0.1", r.port).use { slow ->
+                // One byte at a time, never finishing the head: it must not hold the listener.
+                val out = slow.getOutputStream()
+                // The listener drops it after the deadline, so later writes may fail.
+                runCatching {
+                    repeat(5) {
+                        out.write('G'.code)
+                        out.flush()
+                        Thread.sleep(100)
+                    }
+                }
+                FakeBrowser.get(r.port, "/cb?code=fake-code&state=$state")
+            }
+        }
+
+        assertTrue(result is LoopbackResult.Code)
+        assertEquals(200, reply!!.status)
+    }
+
+    @Test
+    fun unexpectedFailureStillResumesTheCaller() {
+        var calls = 0
+        val receiver = LoopbackRedirectReceiver(state, clock = { if (++calls > 1) error("boom") else 0L })
+        val (result, _) = receive(receiver) { null }
+
+        assertEquals(LoopbackResult.Rejected("Listener failed: IllegalStateException"), result)
+        assertListenerClosed(receiver.port)
+    }
+
+    @Test
     fun timesOutWhenNoRequestArrives() {
         val receiver = LoopbackRedirectReceiver(state, timeoutMs = 300)
         val (result, _) = receive(receiver) { null }
