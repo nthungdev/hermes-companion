@@ -33,10 +33,13 @@ internal class ContractFixtures(private val dialect: String) {
     val pinned: JsonObject by lazy { json("openrpc-pinned.json").jsonObject }
 
     /** Contract names by section (`methods`, `x-canonical-methods`, `x-server-requests`, `x-notifications`). */
-    fun names(section: String): Set<String> =
-        pinned["names"]!!.jsonObject[section]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+    fun names(section: String): Set<String> {
+        val names = pinned["names"]?.jsonObject?.get(section) ?: error("openrpc-pinned.json has no names.$section")
+        return names.jsonArray.map { it.jsonPrimitive.content }.toSet()
+    }
 
-    val allNames: Set<String> by lazy { pinned["names"]!!.jsonObject.keys.flatMap(::names).toSet() }
+    /** Every name in the four [SECTIONS]; other keys under `names` are ignored. */
+    val allNames: Set<String> by lazy { SECTIONS.flatMap(::names).toSet() }
 
     /** The resolved schema of a watched name, such as `method/session.list`, and [part] `params` or `result`. */
     fun schema(key: String, part: String): JsonElement {
@@ -45,6 +48,9 @@ internal class ContractFixtures(private val dialect: String) {
     }
 
     companion object {
+        /** The OpenRPC sections `openrpc.py pin` records under `names`. */
+        val SECTIONS = listOf("methods", "x-canonical-methods", "x-server-requests", "x-notifications")
+
         /** Single-frame RPC fixtures, one per contract name the app uses. */
         val RPC_FILES = listOf(
             "rpc/gateway.ready.json",
@@ -63,14 +69,28 @@ internal class ContractFixtures(private val dialect: String) {
 }
 
 /**
- * The JSON Schema subset the generated OpenRPC contract uses: `type`, `enum`, `const`, `anyOf`,
- * `properties`, `required`, `additionalProperties`, `items` and the length bounds. Formats and
- * patterns are not checked. Returns one message per violation, prefixed with its JSON path.
+ * The JSON Schema subset the generated OpenRPC contract uses: boolean schemas, `type`, `enum`,
+ * `const`, `anyOf`, `properties`, `required`, `additionalProperties`, `items`, `maxItems` and the
+ * length bounds. `pattern` and `default` are read but not checked. Any other keyword, such as an
+ * unresolved `$ref`, or an unknown `type` is reported as a violation, so a schema the checker cannot
+ * read never passes. Returns one message per violation, prefixed with its JSON path.
  */
 internal object SchemaCheck {
+    private val KEYWORDS = setOf(
+        "type", "enum", "const", "anyOf", "properties", "required", "additionalProperties", "items",
+        "maxItems", "minLength", "maxLength", "pattern", "default",
+    )
+    private val TYPES = setOf("object", "array", "null", "string", "boolean", "integer", "number")
+
     fun violations(schema: JsonElement, value: JsonElement, path: String = "$"): List<String> {
-        val s = schema as? JsonObject ?: return emptyList()
+        val s = when {
+            schema is JsonPrimitive && schema.booleanOrNull == true -> return emptyList()
+            schema is JsonPrimitive && schema.booleanOrNull == false -> return listOf("$path is not allowed")
+            schema is JsonObject -> schema
+            else -> return listOf("$path has an unreadable schema $schema")
+        }
         val out = mutableListOf<String>()
+        (s.keys - KEYWORDS).forEach { out += "$path schema uses unsupported keyword $it" }
         s["anyOf"]?.jsonArray?.let { options ->
             if (options.none { violations(it, value, path).isEmpty() }) out += "$path matches no anyOf option"
         }
@@ -78,6 +98,7 @@ internal object SchemaCheck {
         s["enum"]?.jsonArray?.let { if (value !in it) out += "$path is not one of $it" }
         s["type"]?.let { type ->
             val allowed = (type as? JsonArray)?.map { it.jsonPrimitive.content } ?: listOf(type.jsonPrimitive.content)
+            (allowed - TYPES).forEach { out += "$path schema uses unsupported type $it" }
             if (allowed.none { typeMatches(it, value) }) {
                 out += "$path is not ${allowed.joinToString("|")}"
                 return out
@@ -97,16 +118,19 @@ internal object SchemaCheck {
                 val childSchema = properties[name]
                 when {
                     childSchema != null -> out += violations(childSchema, child, "$path.$name")
-                    additional is JsonPrimitive && additional.booleanOrNull == false -> out += "$path.$name is not allowed"
-                    additional is JsonObject -> out += violations(additional, child, "$path.$name")
+                    additional != null -> out += violations(additional, child, "$path.$name")
                 }
             }
         }
         if (value is JsonArray) {
+            s["maxItems"]?.jsonPrimitive?.longOrNull?.let { if (value.size > it) out += "$path has more than $it items" }
             s["items"]?.let { items -> value.forEachIndexed { i, child -> out += violations(items, child, "$path[$i]") } }
         }
         return out
     }
+
+    private fun number(value: JsonElement): Double? =
+        if (value is JsonPrimitive && !value.isString && value !is JsonNull) value.content.toDoubleOrNull() else null
 
     private fun typeMatches(type: String, value: JsonElement): Boolean = when (type) {
         "object" -> value is JsonObject
@@ -114,8 +138,9 @@ internal object SchemaCheck {
         "null" -> value is JsonNull
         "string" -> value is JsonPrimitive && value.isString
         "boolean" -> value is JsonPrimitive && !value.isString && value.booleanOrNull != null
-        "integer" -> value is JsonPrimitive && !value.isString && value.longOrNull != null
-        "number" -> value is JsonPrimitive && !value.isString && value !is JsonNull && value.content.toDoubleOrNull() != null
-        else -> true
+        // JSON Schema counts 1.0 as an integer.
+        "integer" -> number(value)?.let { it % 1.0 == 0.0 } == true
+        "number" -> number(value) != null
+        else -> false
     }
 }
