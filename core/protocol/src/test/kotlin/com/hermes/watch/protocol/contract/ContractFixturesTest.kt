@@ -15,7 +15,7 @@ import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnPhase
 import com.hermes.watch.protocol.awaitFirst
 import com.hermes.watch.protocol.dto.TicketResponse
-import com.hermes.watch.protocol.gateway.legacy.RpcMethods
+import com.hermes.watch.protocol.gateway.v1.V1Names
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -44,7 +44,8 @@ import java.io.File
  * the app: every fixture matches the pinned OpenRPC schema, every route the app calls has a fixture
  * from upstream source, and the HTTP fixtures decode through the HTTP transport.
  *
- * What the current (legacy) WebSocket dialect makes of the RPC fixtures is in `LegacyDialectContractTest`.
+ * What the WebSocket dialect makes of the RPC fixtures is in `V1DialectContractTest` and
+ * `V1TurnFixturesTest`.
  */
 class ContractFixturesTest {
     private val contract = ContractFixtures("v1")
@@ -136,23 +137,16 @@ class ContractFixturesTest {
         assertEquals(listOf("$ is not integer"), SchemaCheck.violations(json("""{"type":"integer"}"""), json("1.5")))
     }
 
-    /**
-     * Names the legacy dialect uses that 1.0.3 does not define. The `v1` dialect replaces each one;
-     * when a name leaves the legacy dialect or appears upstream, this list must change with it.
-     */
+    /** Every event and server request the `v1` dialect reads is a 1.0.3 name. */
     @Test
-    fun legacyNamesOutsideThe103ContractAreKnownGaps() {
-        val legacyNames = listOf(
-            RpcMethods.GATEWAY_READY, RpcMethods.CLIENT_CAPABILITIES, RpcMethods.RUNTIME_DESCRIBE,
-            RpcMethods.SESSION_LIST, RpcMethods.SESSION_CREATE, RpcMethods.SESSION_RESUME,
-            RpcMethods.SESSION_EVENTS_SINCE, RpcMethods.PROMPT_SUBMIT, RpcMethods.TURN_CANCEL,
-            RpcMethods.TURN_EVENT, RpcMethods.APPROVAL, RpcMethods.APPROVAL_REQUEST, RpcMethods.APPROVAL_CANCELLED,
+    fun v1DialectNamesAreAllInThe103Contract() {
+        val notifications = listOf(
+            V1Names.GATEWAY_READY, V1Names.APPROVAL_CANCELLED, V1Names.REQUEST_CANCEL, V1Names.MESSAGE_START,
+            V1Names.MESSAGE_INTERIM, V1Names.MESSAGE_DELTA, V1Names.MESSAGE_COMPLETE, V1Names.STATUS_UPDATE,
+            V1Names.TOOL_START, V1Names.TOOL_COMPLETE, V1Names.ERROR,
         )
-        assertEquals(
-            setOf(RpcMethods.TURN_CANCEL, RpcMethods.TURN_EVENT, RpcMethods.APPROVAL_REQUEST),
-            legacyNames.filterNot { it in contract.allNames }.toSet(),
-        )
-        assertEquals(RpcMethods.SUBPROTOCOL, "hermes-gateway-v1")
+        assertEquals(emptyList<String>(), notifications.filterNot { it in contract.names("x-notifications") })
+        assertTrue(V1Names.APPROVAL in contract.names("x-server-requests"))
     }
 
     @Test

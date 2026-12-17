@@ -1,0 +1,235 @@
+package com.hermes.watch.protocol.gateway.v1
+
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.DialectHandshake
+import com.hermes.watch.protocol.GatewayDialect
+import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayHello
+import com.hermes.watch.protocol.GatewayNotification
+import com.hermes.watch.protocol.OpenRequest
+import com.hermes.watch.protocol.ReplayCheckpoint
+import com.hermes.watch.protocol.ReplayPage
+import com.hermes.watch.protocol.RpcCall
+import com.hermes.watch.protocol.RuntimeDescription
+import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.WireApproval
+import com.hermes.watch.protocol.WireTurnEvent
+import com.hermes.watch.protocol.rpc.JsonRpcCodec
+import com.hermes.watch.protocol.sse.HermesEventMapper
+import com.hermes.watch.protocol.transport.ClientIdentity
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * The Hermes 1.0.x gateway contract, as pinned in `contract/v1/openrpc-pinned.json`:
+ *
+ * - Every notification is `method: "event"` with `params: {type, session_id, seq, payload}`.
+ *   `gateway.ready` carries no `session_id` or `seq`.
+ * - A turn is `message.start` (with `turn_id`), `message.interim`, `message.delta`, `tool.start`,
+ *   `tool.complete` and ends with `message.complete`, whose `status` is `complete`, `error` or
+ *   `interrupted`. Only `message.*` events carry `turn_id`; the transport gives the others the turn
+ *   in flight.
+ * - `prompt.submit` returns no turn id, so [decodeTurnId] returns null and the transport waits for
+ *   `message.start`.
+ * - `session.interrupt` cancels the running turn.
+ * - Approvals are `approval` server requests answered with `{choice}`. `approval.cancelled` and
+ *   `request.cancel` withdraw them.
+ */
+internal object V1Dialect : GatewayDialect {
+    private val json = JsonRpcCodec.json
+
+    override val subprotocol: String = V1Names.SUBPROTOCOL
+
+    override val readyNotification: String = V1Names.GATEWAY_READY
+
+    override fun handshake(identity: ClientIdentity) = DialectHandshake(
+        capabilities = RpcCall(
+            V1Names.CLIENT_CAPABILITIES,
+            encode(
+                ClientCapabilitiesParams.serializer(),
+                ClientCapabilitiesParams(true, ClientInfo(identity.name, identity.version, identity.platform)),
+            ),
+        ),
+        approvalsNegotiated = { result ->
+            result
+                ?.let { decodeOrNull(ClientCapabilitiesResult.serializer(), it) }
+                ?.let { V1Names.APPROVAL in it.serverRequests }
+        },
+    )
+
+    override fun describe() = RpcCall(V1Names.RUNTIME_DESCRIBE, null)
+
+    override fun decodeRuntime(result: JsonElement?): RuntimeDescription {
+        val describe = decodeResult(V1Names.RUNTIME_DESCRIBE, RuntimeDescribeResult.serializer(), result)
+        val capabilities = (describe.capabilities as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            .toSet()
+        return RuntimeDescription(version = null, models = emptyList(), defaultModel = null, capabilities = capabilities)
+    }
+
+    override fun listSessions(limit: Int) =
+        RpcCall(V1Names.SESSION_LIST, encode(SessionListParams.serializer(), SessionListParams(limit)))
+
+    override fun decodeSessions(result: JsonElement?): List<SessionSummary> =
+        decodeResult(V1Names.SESSION_LIST, SessionListResult.serializer(), result).sessions.map { s ->
+            SessionSummary(
+                id = s.id,
+                title = null,
+                updatedAtEpochMs = s.startedAt?.let { (it * 1000).toLong() },
+                preview = s.preview?.takeIf { it.isNotBlank() },
+            )
+        }
+
+    /** 1.0.3 rejects a title, so [title] is not sent. The server titles the session from its first prompt. */
+    override fun createSession(title: String?) = RpcCall(V1Names.SESSION_CREATE, JsonObject(emptyMap()))
+
+    override fun decodeCreatedSession(result: JsonElement?): String =
+        decodeResult(V1Names.SESSION_CREATE, SessionCreateResult.serializer(), result).sessionId
+
+    /** 1.0.3 rejects a per-prompt model, so [model] is not sent. */
+    override fun submitPrompt(sessionId: String, text: String, model: String?) = RpcCall(
+        V1Names.PROMPT_SUBMIT,
+        encode(PromptSubmitParams.serializer(), PromptSubmitParams(sessionId, text)),
+    )
+
+    override fun decodeTurnId(result: JsonElement?): String? {
+        decodeResult(V1Names.PROMPT_SUBMIT, PromptSubmitResult.serializer(), result)
+        return null
+    }
+
+    override fun cancel(sessionId: String) =
+        RpcCall(V1Names.SESSION_INTERRUPT, encode(SessionInterruptParams.serializer(), SessionInterruptParams(sessionId)))
+
+    override fun eventsSince(checkpoint: ReplayCheckpoint) = RpcCall(
+        V1Names.SESSION_EVENTS_SINCE,
+        encode(
+            SessionEventsSinceParams.serializer(),
+            SessionEventsSinceParams(checkpoint.sessionId, checkpoint.lastSeen, checkpoint.replayEpoch),
+        ),
+    )
+
+    override fun decodeReplay(result: JsonElement?): ReplayPage? {
+        val replay = result?.let { decodeOrNull(SessionEventsSinceResult.serializer(), it) } ?: return null
+        return ReplayPage(
+            events = replay.events.map { it.toWire() },
+            latestSeq = replay.latestSeq,
+            truncated = replay.truncated,
+            epoch = replay.epoch,
+            // 1.0.3 has one gateway-wide epoch and no per-session one.
+            replayEpoch = null,
+            openRequests = replay.openRequests.map { OpenRequest(it.id, it.method, it.params) },
+        )
+    }
+
+    override fun decodeNotification(method: String, params: JsonElement?): GatewayNotification? {
+        if (method != V1Names.EVENT) return null
+        val event = params?.let { decodeOrNull(EventEnvelope.serializer(), it) } ?: return null
+        val payload = event.payload ?: JsonObject(emptyMap())
+        return when (event.type) {
+            V1Names.GATEWAY_READY -> {
+                val ready = decodeOrNull(ReadyPayload.serializer(), payload) ?: ReadyPayload()
+                GatewayNotification.Ready(GatewayHello(replayEpoch = ready.replayEpoch))
+            }
+            V1Names.APPROVAL_CANCELLED -> decodeOrNull(ApprovalCancelledPayload.serializer(), payload)
+                ?.let { GatewayNotification.ApprovalCancelled(it.sessionId ?: event.sessionId, it.requestIds) }
+            V1Names.REQUEST_CANCEL -> decodeOrNull(RequestCancelPayload.serializer(), payload)
+                ?.let { GatewayNotification.RequestCancelled(event.sessionId, it.id) }
+            else -> GatewayNotification.Turn(event.toWire())
+        }
+    }
+
+    override fun toTurnEvent(event: WireTurnEvent, approvalsActionable: Boolean, replayEpoch: String?): TurnEvent? {
+        val d = event.data ?: JsonObject(emptyMap())
+        val session = event.sessionId
+        val turn = event.turnId
+        val seq = event.seq
+        return when (event.type) {
+            V1Names.MESSAGE_START -> TurnEvent.TurnStarted(session, turn, seq, replayEpoch)
+            V1Names.MESSAGE_INTERIM, V1Names.STATUS_UPDATE -> d.str("text")?.takeIf { it.isNotBlank() }
+                ?.let { TurnEvent.Commentary(session, turn, it, seq, replayEpoch) }
+            V1Names.MESSAGE_DELTA -> d.str("text")?.takeIf { it.isNotEmpty() }
+                ?.let { TurnEvent.TextDelta(session, turn, it, seq, replayEpoch) }
+            V1Names.TOOL_START -> {
+                val name = d.str("name") ?: "tool"
+                TurnEvent.ToolStarted(session, turn, d.str("tool_id") ?: name, name, d.str("preview"), seq, replayEpoch)
+            }
+            // 1.0.3 reports a failed tool in its summary, not as a separate status.
+            V1Names.TOOL_COMPLETE -> {
+                val name = d.str("name")
+                TurnEvent.ToolFinished(
+                    session, turn, d.str("tool_id") ?: name ?: "tool", name,
+                    success = true, summary = d.str("summary"), seq = seq, replayEpoch = replayEpoch,
+                )
+            }
+            V1Names.MESSAGE_COMPLETE -> when (d.str("status")) {
+                STATUS_INTERRUPTED ->
+                    TurnEvent.TurnFailed(session, turn, "Cancelled", cancelled = true, seq = seq, replayEpoch = replayEpoch)
+                STATUS_ERROR -> TurnEvent.TurnFailed(
+                    session, turn, d.str("error")?.takeIf { it.isNotBlank() } ?: "The turn failed",
+                    seq = seq, replayEpoch = replayEpoch,
+                )
+                else -> TurnEvent.TurnCompleted(session, turn, d.str("text"), seq, replayEpoch)
+            }
+            V1Names.ERROR -> TurnEvent.TurnFailed(session, turn, d.str("message") ?: "Unknown error", seq = seq, replayEpoch = replayEpoch)
+            else -> null
+        }
+    }
+
+    override fun isApprovalRequest(method: String): Boolean = method == V1Names.APPROVAL
+
+    override fun decodeApprovalRequest(rpcId: JsonElement, params: JsonElement?): WireApproval {
+        val p = params?.let { decodeOrNull(ApprovalParams.serializer(), it) } ?: ApprovalParams()
+        val summary = p.command?.takeIf { it.isNotBlank() }
+            ?: p.description?.takeIf { it.isNotBlank() }
+            ?: p.label?.takeIf { it.isNotBlank() }
+            ?: listOfNotNull(p.access?.takeIf { it.isNotBlank() }, p.path?.takeIf { it.isNotBlank() })
+                .joinToString(" ").takeIf { it.isNotBlank() }
+            ?: p.host?.takeIf { it.isNotBlank() }
+            ?: p.toolName?.takeIf { it.isNotBlank() }
+            ?: "Tool action"
+        return WireApproval(
+            requestId = p.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString(),
+            sessionId = p.sessionId,
+            // 1.0.3 approvals carry no turn id; the transport uses the turn in flight.
+            turnId = null,
+            toolName = p.toolName ?: p.kind ?: "tool",
+            summary = summary,
+            argumentsJson = HermesEventMapper.prettyJson(params ?: JsonNull),
+        )
+    }
+
+    override fun approvalResult(decision: ApprovalDecision): JsonElement =
+        encode(ApprovalResult.serializer(), ApprovalResult(decision.toChoice()))
+
+    private fun ApprovalDecision.toChoice(): String = when (this) {
+        ApprovalDecision.ALLOW_ONCE -> "once"
+        ApprovalDecision.ALWAYS_ALLOW_SESSION -> "session"
+        ApprovalDecision.DECLINE -> "deny"
+    }
+
+    private fun EventEnvelope.toWire() =
+        WireTurnEvent(sessionId, payload?.str("turn_id"), seq, replayEpoch = null, type = type, data = payload)
+
+    private const val STATUS_ERROR = "error"
+    private const val STATUS_INTERRUPTED = "interrupted"
+
+    /** Throws "Malformed [method] result" when [result] does not decode. */
+    private fun <T> decodeResult(method: String, serializer: KSerializer<T>, result: JsonElement?): T = try {
+        json.decodeFromJsonElement(serializer, result ?: JsonNull)
+    } catch (e: Exception) {
+        throw GatewayException("Malformed $method result")
+    }
+
+    private fun <T> encode(serializer: KSerializer<T>, value: T): JsonElement = json.encodeToJsonElement(serializer, value)
+
+    private fun <T> decodeOrNull(serializer: KSerializer<T>, element: JsonElement): T? =
+        runCatching { json.decodeFromJsonElement(serializer, element) }.getOrNull()
+
+    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+}
