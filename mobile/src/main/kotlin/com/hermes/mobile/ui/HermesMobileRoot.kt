@@ -22,7 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hermes.mobile.auth.NativeSignInActivity
 import com.hermes.mobile.sync.IncomingPhoneHandoff
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.launch.PendingLaunch
@@ -60,6 +62,7 @@ internal fun HermesMobileRoot(
     onLaunchHandled: () -> Unit = {},
     onFirstSend: () -> Unit,
 ) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
     var chatOpenCount by remember { mutableIntStateOf(0) }
@@ -277,6 +280,12 @@ internal fun HermesMobileRoot(
                     onTestConnection = companionViewModel::testConnection,
                     onRefreshWatches = companionViewModel::refreshWatches,
                     onSyncToWatch = { companionViewModel.syncToWatch() },
+                    onSignInWithHermes = {
+                        companionViewModel.signInWithHermes { profileId ->
+                            context.startActivity(NativeSignInActivity.intent(context, profileId))
+                        }
+                    },
+                    onSignOutOfHermes = companionViewModel::signOutOfHermes,
                 )
             }
         }

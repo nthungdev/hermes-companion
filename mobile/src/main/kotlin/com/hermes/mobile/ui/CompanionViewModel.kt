@@ -2,6 +2,10 @@ package com.hermes.mobile.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.auth.GatewayAuthFlows
+import com.hermes.mobile.auth.NativeAuthController
+import com.hermes.mobile.auth.NativeSignInStatus
+import com.hermes.mobile.auth.statusFor
 import com.hermes.mobile.config.MobileConfigValidator
 import com.hermes.mobile.config.QrConfigureParseResult
 import com.hermes.mobile.config.QrConfigureParser
@@ -20,6 +24,7 @@ import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.WatchSyncContract
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,18 +62,47 @@ data class CompanionUiState(
     val validationError: String? = null,
     val qrError: String? = null,
     val qrPrefilledBanner: String? = null,
-)
+    /** The edited profile's gateway lists `native_pkce` in `/api/status.auth_flows`. */
+    val nativeSignInAvailable: Boolean = false,
+    /** Native sign-in status of the edited profile. */
+    val nativeSignIn: NativeSignInStatus = NativeSignInStatus.SignedOut,
+    val nativeSignInMessage: String? = null,
+) {
+    /** Show the "Sign in with Hermes" block when the gateway offers it or the profile already has a grant. */
+    val showNativeSignIn: Boolean
+        get() = nativeSignInAvailable || nativeSignIn != NativeSignInStatus.SignedOut
+}
 
 class CompanionViewModel(
     private val configStore: MobileConfigRepository,
     private val gatewayClient: HermesGatewayClient,
     private val watchSync: WatchSyncGateway,
     private val gateway: MobileGateway? = null,
+    private val nativeAuth: NativeAuthController? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(CompanionUiState())
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
+    private var nativeStatuses: Map<String, NativeSignInStatus> = emptyMap()
+    private var authFlowsJob: Job? = null
+    private var probedUrl: String? = null
+
     init {
+        if (nativeAuth != null) {
+            viewModelScope.launch {
+                nativeAuth.statuses.collect { statuses ->
+                    nativeStatuses = statuses
+                    _state.update { it.copy(nativeSignIn = statuses.statusFor(it.editingProfileId)) }
+                }
+            }
+            viewModelScope.launch {
+                // Probe the edited profile's saved gateway whenever it changes.
+                state.collect { current ->
+                    val saved = current.profiles.firstOrNull { it.id == current.editingProfileId }?.gatewayUrl
+                    if (saved != probedUrl) refreshAuthFlows(saved)
+                }
+            }
+        }
         viewModelScope.launch {
             configStore.settings.collect { settings ->
                 val active = settings.activeProfile
@@ -84,6 +118,7 @@ class CompanionViewModel(
                             model = active.modelOverride.orEmpty(),
                             ticketEndpoint = active.ticketEndpoint.orEmpty(),
                             hasSavedToken = hasToken,
+                            nativeSignIn = nativeStatuses.statusFor(active.id),
                             demoMode = settings.demoMode,
                             autoReadReplies = settings.autoReadReplies,
                             quickPrompts = settings.quickPrompts,
@@ -126,6 +161,53 @@ class CompanionViewModel(
 
     fun onProfileNameChange(value: String) =
         _state.update { it.copy(profileName = value, validationError = null) }
+
+    /** Asks the gateway at [url] whether it offers native sign-in. */
+    private fun refreshAuthFlows(url: String?) {
+        probedUrl = url
+        authFlowsJob?.cancel()
+        val controller = nativeAuth ?: return
+        if (url.isNullOrBlank()) {
+            _state.update { it.copy(nativeSignInAvailable = false) }
+            return
+        }
+        authFlowsJob = viewModelScope.launch {
+            val flows = try {
+                controller.authFlows(url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptySet()
+            }
+            _state.update { current ->
+                val saved = current.profiles.firstOrNull { it.id == current.editingProfileId }?.gatewayUrl
+                if (saved == url) current.copy(nativeSignInAvailable = GatewayAuthFlows.NATIVE_PKCE in flows) else current
+            }
+        }
+    }
+
+    /**
+     * Saves the edited profile, then hands its id to [launch], which opens the sign-in screen.
+     * The status updates from the grant store when the sign-in finishes.
+     */
+    fun signInWithHermes(launch: (profileId: String) -> Unit) {
+        viewModelScope.launch {
+            val validated = validateInputs() ?: return@launch
+            val saved = saveValidatedProfile(validated)
+            _state.update { it.copy(nativeSignInMessage = null) }
+            launch(saved.id)
+        }
+    }
+
+    /** Forgets the edited profile's grant on this phone. The static token, if any, stays. */
+    fun signOutOfHermes() {
+        val controller = nativeAuth ?: return
+        val profileId = _state.value.editingProfileId ?: return
+        viewModelScope.launch {
+            controller.signOut(profileId)
+            _state.update { it.copy(nativeSignInMessage = "Signed out on this phone", health = null) }
+        }
+    }
 
     fun onUrlChange(value: String) {
         _state.update { current ->
@@ -183,6 +265,8 @@ class CompanionViewModel(
                     url = target.gatewayUrl,
                     token = "",
                     hasSavedToken = hasToken,
+                    nativeSignIn = nativeStatuses.statusFor(profileId),
+                    nativeSignInMessage = null,
                     model = target.modelOverride.orEmpty(),
                     ticketEndpoint = target.ticketEndpoint.orEmpty(),
                     health = null,
@@ -202,6 +286,8 @@ class CompanionViewModel(
                 url = "",
                 token = "",
                 hasSavedToken = false,
+                nativeSignIn = NativeSignInStatus.SignedOut,
+                nativeSignInMessage = null,
                 model = "",
                 ticketEndpoint = "",
                 health = null,
@@ -234,6 +320,8 @@ class CompanionViewModel(
                     url = next?.gatewayUrl.orEmpty(),
                     token = "",
                     hasSavedToken = hasToken,
+                    nativeSignIn = nativeStatuses.statusFor(next?.id),
+                    nativeSignInMessage = null,
                     model = next?.modelOverride.orEmpty(),
                     ticketEndpoint = next?.ticketEndpoint.orEmpty(),
                     health = null,
@@ -388,6 +476,7 @@ class CompanionViewModel(
                         url = cfg.url,
                         token = cfg.token.orEmpty(),
                         hasSavedToken = false,
+                        nativeSignIn = nativeStatuses.statusFor(editingId),
                         model = (cfg.model ?: existing?.modelOverride).orEmpty(),
                         ticketEndpoint = (cfg.ticketEndpoint ?: existing?.ticketEndpoint).orEmpty(),
                         validationError = null,
@@ -439,13 +528,14 @@ class CompanionViewModel(
     fun testConnection() {
         viewModelScope.launch {
             val validated = validateInputs() ?: return@launch
-            saveValidatedProfile(validated)
+            val saved = saveValidatedProfile(validated)
             _state.update { it.copy(testing = true, health = null, validationError = null) }
             val config = GatewayConfig(
                 baseUrl = validated.url,
                 token = validated.token,
                 ticketEndpoint = validated.ticketEndpoint,
                 model = validated.model,
+                credentials = nativeAuth?.credentialsFor(saved.id, validated.url),
             )
             val result = try {
                 if (gateway != null) gateway.healthCheck(config) else gatewayClient.healthCheck(config)
@@ -558,6 +648,7 @@ class CompanionViewModel(
                 refreshed.copy(
                     editingProfileId = saved.id,
                     profileName = saved.name,
+                    nativeSignIn = nativeStatuses.statusFor(saved.id),
                     token = if (validated.token == null || it.token.trim() == validated.token) "" else it.token,
                     hasSavedToken = hasToken,
                 )

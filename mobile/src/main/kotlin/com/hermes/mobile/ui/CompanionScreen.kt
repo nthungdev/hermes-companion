@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
@@ -52,7 +54,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.hermes.mobile.auth.NativeSignInStatus
 
 @Composable
 fun HermesMobileTheme(content: @Composable () -> Unit) {
@@ -87,6 +91,8 @@ fun CompanionScreen(
     onTestConnection: () -> Unit,
     onRefreshWatches: () -> Unit,
     onSyncToWatch: () -> Unit,
+    onSignInWithHermes: () -> Unit = {},
+    onSignOutOfHermes: () -> Unit = {},
 ) {
     var showToken by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -247,10 +253,19 @@ fun CompanionScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    if (state.showNativeSignIn) {
+                        NativeSignInSection(
+                            status = state.nativeSignIn,
+                            message = state.nativeSignInMessage,
+                            onSignIn = onSignInWithHermes,
+                            onSignOut = onSignOutOfHermes,
+                        )
+                    }
+
                     OutlinedTextField(
                         value = state.token,
                         onValueChange = onTokenChange,
-                        label = { Text("API Token") },
+                        label = { Text(if (state.showNativeSignIn) "API key (optional)" else "API Token") },
                         placeholder = {
                             Text(if (state.hasSavedToken) "Saved (leave blank to keep)" else "Paste Hermes API token")
                         },
@@ -522,6 +537,52 @@ fun CompanionScreen(
             }
 
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun NativeSignInSection(
+    status: NativeSignInStatus,
+    message: String?,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val container = when (status) {
+        NativeSignInStatus.SignInRequired -> MaterialTheme.colorScheme.errorContainer
+        NativeSignInStatus.SignedIn -> MaterialTheme.colorScheme.secondaryContainer
+        NativeSignInStatus.SignedOut -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = container),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("native-sign-in"),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val (title, detail) = when (status) {
+                NativeSignInStatus.SignedOut ->
+                    "Hermes sign-in" to "Sign in with your gateway account in the browser. No token to paste."
+                NativeSignInStatus.SignedIn ->
+                    "Signed in with Hermes" to "Chat connects with this sign-in on this phone."
+                NativeSignInStatus.SignInRequired ->
+                    "Sign in again" to "The gateway ended this session, for example after a restart. Sign in again to reconnect."
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+            when (status) {
+                NativeSignInStatus.SignedIn -> OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Sign out")
+                }
+                else -> Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(if (status == NativeSignInStatus.SignInRequired) "Sign in again" else "Sign in with Hermes")
+                }
+            }
+            message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
