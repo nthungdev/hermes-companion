@@ -159,12 +159,14 @@ internal object V1Dialect : GatewayDialect {
                 val name = d.str("name") ?: "tool"
                 TurnEvent.ToolStarted(session, turn, d.str("tool_id") ?: name, name, d.str("preview"), seq, replayEpoch)
             }
-            // 1.0.3 reports a failed tool in its summary, not as a separate status.
             V1Names.TOOL_COMPLETE -> {
                 val name = d.str("name")
+                val error = toolFailure(d["result"])
                 TurnEvent.ToolFinished(
                     session, turn, d.str("tool_id") ?: name ?: "tool", name,
-                    success = true, summary = d.str("summary"), seq = seq, replayEpoch = replayEpoch,
+                    success = error == null,
+                    summary = d.str("summary") ?: error?.takeIf { it.isNotBlank() },
+                    seq = seq, replayEpoch = replayEpoch,
                 )
             }
             V1Names.MESSAGE_COMPLETE -> when (d.str("status")) {
@@ -211,6 +213,25 @@ internal object V1Dialect : GatewayDialect {
         ApprovalDecision.ALLOW_ONCE -> "once"
         ApprovalDecision.ALWAYS_ALLOW_SESSION -> "session"
         ApprovalDecision.DECLINE -> "deny"
+    }
+
+    /**
+     * 1.0.3 has no failure flag on `tool.complete`. Like the gateway's own `_tool_result_needs_user`,
+     * a `result` object with `success` or `ok` false, a non-blank `error`, or a non-zero integer
+     * `exit_code` is a failed call. Returns the error text (blank when the result names none), or
+     * null when the call succeeded.
+     */
+    private fun toolFailure(result: JsonElement?): String? {
+        val r = result as? JsonObject ?: return null
+        val error = r.str("error")?.takeIf { it.isNotBlank() }
+        val flagged = listOf("success", "ok").any { (r[it] as? JsonPrimitive)?.takeIf { p -> !p.isString }?.content == "false" }
+        val exitCode = (r["exit_code"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
+        return when {
+            error != null -> error
+            flagged -> ""
+            exitCode != null && exitCode != 0L -> "exit code $exitCode"
+            else -> null
+        }
     }
 
     private fun EventEnvelope.toWire() =

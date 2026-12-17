@@ -116,6 +116,34 @@ class V1DialectContractTest {
         assertEquals("Model switch failed: unknown model", (mapped["32:error"] as TurnEvent.TurnFailed).message)
     }
 
+    /** 1.0.3 has no failure flag on tool.complete: the `result` says whether the call failed. */
+    @Test
+    fun failedToolCallsAreReportedAsFailed() {
+        fun finish(result: String, summary: String? = null): TurnEvent.ToolFinished {
+            val payload = buildString {
+                append("""{"tool_id":"c","name":"terminal","result":$result""")
+                summary?.let { append(""","summary":"$it"""") }
+                append("}")
+            }
+            val wire = (dialect.decodeNotification(
+                "event",
+                kotlinx.serialization.json.Json.parseToJsonElement("""{"type":"tool.complete","session_id":"s","seq":1,"payload":$payload}"""),
+            ) as GatewayNotification.Turn).event
+            return dialect.toTurnEvent(wire, approvalsActionable = true, replayEpoch = null) as TurnEvent.ToolFinished
+        }
+        assertEquals(true, finish("""{"output":"ok","exit_code":0,"error":null}""", "2 files").success)
+        assertEquals(true, finish(""""plain text"""").success)
+        val exit = finish("""{"output":"","exit_code":1,"error":null}""")
+        assertEquals(false, exit.success)
+        assertEquals("exit code 1", exit.summary)
+        val error = finish("""{"error":"permission denied"}""", "terminal failed")
+        assertEquals(false, error.success)
+        assertEquals("terminal failed", error.summary)
+        assertEquals("permission denied", finish("""{"error":"permission denied"}""").summary)
+        assertEquals(false, finish("""{"success":false}""").success)
+        assertNull(finish("""{"ok":false}""").summary)
+    }
+
     @Test
     fun replayPageDecodes() {
         val page = dialect.decodeReplay(result("rpc/session.events.since.json"))!!
