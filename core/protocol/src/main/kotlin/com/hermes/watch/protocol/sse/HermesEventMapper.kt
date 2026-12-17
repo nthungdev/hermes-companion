@@ -10,8 +10,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * Maps Hermes event names and payloads (shared by the SSE stream and the WebSocket `turn.event`
- * notification) to [TurnEvent]. Field names follow what Hermes 0.21.5 emits:
+ * Maps the HTTP SSE stream's Hermes event names and payloads to [TurnEvent]. The WebSocket dialect
+ * maps its own `message.*` and `tool.*` events. Field names follow what Hermes 0.21.5 emits:
  * `assistant.delta.delta`, `assistant.commentary.text`, `tool.*.tool_name` and `preview`,
  * `assistant.completed.content`, `error.message`, `approval.request.command` or `description`.
  */

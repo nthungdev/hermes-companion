@@ -6,6 +6,7 @@ import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayDialect
+import com.hermes.watch.protocol.GatewayDialects
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
@@ -24,7 +25,6 @@ import com.hermes.watch.protocol.WireTurnEvent
 import com.hermes.watch.protocol.auth.CredentialSource
 import com.hermes.watch.protocol.auth.NativeAuthException
 import com.hermes.watch.protocol.dto.TicketResponse
-import com.hermes.watch.protocol.gateway.legacy.LegacyDialect
 import com.hermes.watch.protocol.rpc.JsonRpcCodec
 import com.hermes.watch.protocol.rpc.RpcInbound
 import kotlinx.coroutines.CompletableDeferred
@@ -51,35 +51,47 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * `hermes-gateway-v1` JSON-RPC 2.0 over an OkHttp WebSocket. This class owns the socket, the ticket,
- * replay cursors and reconnects. A [GatewayDialect] owns the wire shapes: method names, params, and
- * how results and notifications decode. Today that is always [LegacyDialect].
+ * replay cursors and reconnects. A [GatewayDialect], picked by [GatewayDialects] from the version
+ * gate, owns the wire shapes: method names, params, and how results and notifications decode.
  *
- * - Handshake: wait for `gateway.ready`, send `client.capabilities` with `server_requests: true`
- *   (approvals are enabled when `"approval"` is returned in `server_requests`), then
- *   `runtime.describe`.
- * - `turn.event` notifications become [TurnEvent]s, de-duplicated per session by `seq`.
- * - `approval` (and legacy `approval.request`) server requests become [TurnEvent.ApprovalRequested];
- *   [respondToApproval] sends the JSON-RPC `choice` result (`once`, `session`, `deny`).
+ * - Handshake: wait for the dialect's ready notification, send its capability request (approvals
+ *   are enabled when the server lists the approval request), then describe the runtime.
+ * - Turn events become [TurnEvent]s, de-duplicated per session by `seq`. An event without a turn id
+ *   gets the turn its session last named, or else the turn in flight.
+ * - When the prompt result has no turn id, [submitPrompt] returns the id from the first turn event.
+ * - Approval server requests become [TurnEvent.ApprovalRequested]; [respondToApproval] sends the
+ *   dialect's JSON-RPC result. A server cancellation resolves them with no decision.
  * - When the socket drops after a successful handshake, it reconnects with exponential backoff,
- *   re-runs the handshake and calls `session.events.since` with `last_seen` and `replay_epoch`
- *   for the in-flight session, re-delivering any open approval requests.
+ *   re-runs the handshake and replays events since the last `seq` for the in-flight session,
+ *   re-delivering any open approval requests.
  */
-class WebSocketRpcTransport(
+class WebSocketRpcTransport internal constructor(
     private val config: GatewayConfig,
     private val client: OkHttpClient,
     private val scope: CoroutineScope,
     private val listener: TransportListener,
-    private val timings: TransportTimings = TransportTimings(),
-    private val identity: ClientIdentity = ClientIdentity(),
-    private val limits: TransportLimits = TransportLimits(),
+    private val timings: TransportTimings,
+    private val identity: ClientIdentity,
+    private val limits: TransportLimits,
+    private val dialect: GatewayDialect,
 ) : GatewayTransport {
+    /** Speaks the dialect of every supported gateway, for callers that ran no version gate. */
+    constructor(
+        config: GatewayConfig,
+        client: OkHttpClient,
+        scope: CoroutineScope,
+        listener: TransportListener,
+        timings: TransportTimings = TransportTimings(),
+        identity: ClientIdentity = ClientIdentity(),
+        limits: TransportLimits = TransportLimits(),
+    ) : this(config, client, scope, listener, timings, identity, limits, GatewayDialects.select(null))
+
     override val mode: TransportMode = TransportMode.WEBSOCKET_RPC
 
     private val json = JsonRpcCodec.json
     private val base = GatewayUrls.normalizeBase(config.baseUrl)
     private val ticketClient = client.newBuilder().followRedirects(false).build()
     private val credentials: CredentialSource = config.credentialSource()
-    private val dialect: GatewayDialect = LegacyDialect
 
     /** The last token handed out by [credentials], kept so error messages can redact it. */
     @Volatile private var lastToken: String? = null
@@ -87,6 +99,9 @@ class WebSocketRpcTransport(
     /** Last seen `seq` and optional session epoch, least recently used first. Guarded by [emitLock]. */
     private val replayCursors = BoundedLruMap<String, ReplayCursor>(limits.maxTrackedSessions)
     private var gatewayReplayEpoch: String? = null
+
+    /** The turn each session is running, from the last event that named one. Guarded by [emitLock]. */
+    private val sessionTurns = BoundedLruMap<String, String>(limits.maxTrackedSessions)
     private var replayGeneration = 0L
 
     /** Approvals awaiting an answer, each tied to the socket whose rpc id it must be answered on. */
@@ -104,8 +119,20 @@ class WebSocketRpcTransport(
 
     private class PendingApproval(val conn: Connection, val rpcId: JsonElement, val request: ApprovalRequest)
 
-    /** Guarded by [emitLock]. */
-    private class InFlightTurn(val sessionId: String, var turnId: String? = null)
+    /** Guarded by [emitLock]. [started] completes with the turn id once it is known. */
+    private class InFlightTurn(val sessionId: String, turnId: String? = null) {
+        val started = CompletableDeferred<String>()
+
+        var turnId: String? = null
+            set(value) {
+                field = value
+                value?.let(started::complete)
+            }
+
+        init {
+            this.turnId = turnId
+        }
+    }
 
     private data class ReplayCursor(val seq: Long?, val epoch: String?)
 
@@ -394,6 +421,7 @@ class WebSocketRpcTransport(
                 } else Unit
                 is GatewayNotification.Turn -> handleTurnEvent(c, notification.event)
                 is GatewayNotification.ApprovalCancelled -> handleApprovalCancelled(c, notification)
+                is GatewayNotification.RequestCancelled -> handleRequestCancelled(c, notification)
                 null -> Unit
             }
             is RpcInbound.Request -> if (dialect.isApprovalRequest(frame.method)) {
@@ -417,7 +445,18 @@ class WebSocketRpcTransport(
                 replayCursors.put(session, ReplayCursor(seq, cursor?.epoch))
             }
             val epoch = session?.let { replayCursors.get(it)?.epoch } ?: gatewayReplayEpoch
-            val event = dialect.toTurnEvent(p, c.approvalsSupported == true, epoch) ?: return
+            val turn = inFlight?.takeIf { it.sessionId == session }
+            // Only some events name their turn. The others belong to the turn the session last
+            // named, which a gateway runs one at a time per session, or else to the turn in flight.
+            if (session != null && p.turnId != null) sessionTurns.put(session, p.turnId)
+            val turnId = p.turnId ?: session?.let { sessionTurns.get(it) } ?: turn?.turnId
+            val wire = if (turnId != p.turnId) p.copy(turnId = turnId) else p
+            val event = dialect.toTurnEvent(wire, c.approvalsSupported == true, epoch) ?: return
+            if (session != null && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
+                sessionTurns.remove(session)
+            }
+            // A failure outside any turn (a failed model switch) must not end a later turn.
+            if (event is TurnEvent.TurnFailed && event.turnId == null && turn == null) return
             if (event is TurnEvent.ApprovalRequested) {
                 // Approvals the server announces as events (not as requests) cannot be answered here.
                 if (!pendingApprovals.containsKey(event.request.requestId)) {
@@ -425,7 +464,6 @@ class WebSocketRpcTransport(
                 }
                 return
             }
-            val turn = inFlight?.takeIf { it.sessionId == session }
             if (turn != null && (turn.turnId == null || event.turnId == null || turn.turnId == event.turnId)) {
                 turn.turnId = turn.turnId ?: event.turnId
                 if (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed) inFlight = null
@@ -447,11 +485,14 @@ class WebSocketRpcTransport(
         }
         val p = dialect.decodeApprovalRequest(rpcId, params)
         val effectiveSessionId = p.sessionId ?: fallbackSessionId ?: synchronized(emitLock) { inFlight?.sessionId }
+        val turnId = p.turnId ?: synchronized(emitLock) {
+            effectiveSessionId?.let { sessionTurns.get(it) } ?: inFlight?.takeIf { it.sessionId == effectiveSessionId }?.turnId
+        }
         val requestId = p.requestId
         val request = ApprovalRequest(
             requestId = requestId,
             sessionId = effectiveSessionId,
-            turnId = p.turnId,
+            turnId = turnId,
             toolName = p.toolName,
             summary = p.summary,
             argumentsJson = p.argumentsJson,
@@ -469,7 +510,7 @@ class WebSocketRpcTransport(
                         listener.onEvent(
                             TurnEvent.ApprovalRequested(
                                 effectiveSessionId,
-                                existing.request.turnId ?: p.turnId,
+                                existing.request.turnId ?: turnId,
                                 existing.request,
                             ),
                         )
@@ -480,7 +521,7 @@ class WebSocketRpcTransport(
                 c.ws.send(JsonRpcCodec.encodeError(rpcId, -32600, "Duplicate approval request_id"))
                 return
             }
-            listener.onEvent(TurnEvent.ApprovalRequested(effectiveSessionId, p.turnId, request))
+            listener.onEvent(TurnEvent.ApprovalRequested(effectiveSessionId, turnId, request))
         }
     }
 
@@ -500,6 +541,20 @@ class WebSocketRpcTransport(
                     ),
                 )
             }
+        }
+    }
+
+    /** The server withdrew a request it sent on [c]: an approval asked with that rpc id resolves with no decision. */
+    private fun handleRequestCancelled(c: Connection, p: GatewayNotification.RequestCancelled) {
+        synchronized(emitLock) {
+            val (requestId, entry) = pendingApprovals.entries
+                .firstOrNull { (_, e) -> e.conn === c && (e.rpcId as? JsonPrimitive)?.contentOrNull == p.rpcId }
+                ?.toPair() ?: return
+            if (!pendingApprovals.remove(requestId, entry)) return
+            expiredApprovals.put(requestId, Unit)
+            listener.onEvent(
+                TurnEvent.ApprovalResolved(entry.request.sessionId ?: p.sessionId, entry.request.turnId, requestId, null),
+            )
         }
     }
 
@@ -637,10 +692,25 @@ class WebSocketRpcTransport(
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
         val turn = InFlightTurn(sessionId)
-        synchronized(emitLock) { inFlight = turn }
-        val turnId = call(current(), dialect.submitPrompt(sessionId, text, model), dialect::decodeTurnId)
-        synchronized(emitLock) { turn.turnId = turnId }
-        return turnId
+        synchronized(emitLock) {
+            inFlight = turn
+            // A new turn starts here: events before its message.start must not inherit the last one.
+            sessionTurns.remove(sessionId)
+        }
+        try {
+            val resultTurnId = call(current(), dialect.submitPrompt(sessionId, text, model), dialect::decodeTurnId)
+            if (resultTurnId != null) {
+                synchronized(emitLock) { turn.turnId = resultTurnId }
+                return resultTurnId
+            }
+            // The id comes with the turn's first event, which may have arrived before the result.
+            return withTimeoutOrNull(timings.requestTimeoutMs) { turn.started.await() }
+                ?: throw GatewayException("The gateway accepted the prompt but started no turn")
+        } catch (e: Throwable) {
+            // A prompt that started no turn must not keep catching the session's later events.
+            synchronized(emitLock) { if (inFlight === turn && turn.turnId == null) inFlight = null }
+            throw e
+        }
     }
 
     override suspend fun resumeSession(sessionId: String) {
@@ -699,6 +769,7 @@ class WebSocketRpcTransport(
                             adoptSessionReplayEpoch(sessionId, resultEpoch, forceReset = true)
                         } else {
                             replayCursors.remove(sessionId)
+                            sessionTurns.remove(sessionId)
                             replayGeneration++
                             listener.onReplayCursorReset(sessionId)
                         }
@@ -714,7 +785,7 @@ class WebSocketRpcTransport(
             }
             replay.events.forEach { event ->
                 val expectedSession = event.sessionId == null || event.sessionId == sessionId
-                val expectedTurn = checkpoint == null || event.turnId == turn.turnId
+                val expectedTurn = checkpoint == null || event.turnId == null || event.turnId == turn.turnId
                 if (expectedSession && expectedTurn) handleTurnEvent(c, event.copy(sessionId = sessionId))
             }
             replayed = true
@@ -745,6 +816,7 @@ class WebSocketRpcTransport(
         gatewayReplayEpoch = epoch
         if (changed) {
             replayCursors.clear()
+            sessionTurns.clear()
             replayGeneration++
             listener.onReplayCursorReset(null)
         }
@@ -756,6 +828,7 @@ class WebSocketRpcTransport(
         val knownEpoch = cursor?.epoch ?: gatewayReplayEpoch
         val changed = forceReset || (knownEpoch != null && knownEpoch != epoch)
         replayCursors.put(sessionId, ReplayCursor(if (changed) null else cursor?.seq, epoch))
+        if (changed) sessionTurns.remove(sessionId)
         if (changed && (cursor != null || forceReset)) {
             replayGeneration++
             listener.onReplayCursorReset(sessionId)

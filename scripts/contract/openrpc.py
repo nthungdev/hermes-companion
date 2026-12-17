@@ -16,8 +16,8 @@ Subcommands:
 
 Drift mode (--mode, or the CONTRACT_DRIFT_MODE environment variable):
 
-  warn   Print GitHub `::warning::` annotations and exit 0. The default until the v1 dialect lands.
-  fail   Print `::error::` annotations and exit 1 on drift.
+  warn   Print GitHub `::warning::` annotations and exit 0. The default for local runs.
+  fail   Print `::error::` annotations and exit 1 on drift. The CI workflow sets this.
 
 A failed download is never drift: the script prints a warning and exits 0 in both modes, so a
 GitHub outage cannot fail the build. Only the Python standard library is used.
@@ -215,7 +215,7 @@ def drift(ref: str | None, mode: str, source_file: str | None) -> int:
         )
     for key, entry in pinned["watched"].items():
         schema = watched_schema(contract, key)
-        use = "used by the app" if entry["app"] else "planned for the v1 dialect"
+        use = "used by the app" if entry["app"] else "read by the v1 dialect"
         if schema is None:
             problems.append(f"{key} ({use}) is gone")
         elif digest(schema) != entry["sha256"]:

@@ -10,7 +10,8 @@ import kotlinx.serialization.json.JsonObject
  * asks the dialect only how a message looks on the wire.
  *
  * Implementations live in `gateway.*` packages and are internal to this module, so `mobile` and `app`
- * cannot import one. A gateway version that changes the wire gets a new dialect, not new callers.
+ * cannot import one. [GatewayDialects] picks one from the version gate's result. A gateway version
+ * that changes the wire gets a new dialect, not new callers.
  */
 internal interface GatewayDialect {
     /** The `Sec-WebSocket-Protocol` the client asks for. */
@@ -39,8 +40,11 @@ internal interface GatewayDialect {
 
     fun submitPrompt(sessionId: String, text: String, model: String?): RpcCall
 
-    /** The new turn's id. Throws [GatewayException] when [result] is malformed or has none. */
-    fun decodeTurnId(result: JsonElement?): String
+    /**
+     * The new turn's id, or null when the result has none and the id arrives in the first turn event
+     * instead. Throws [GatewayException] when [result] is malformed.
+     */
+    fun decodeTurnId(result: JsonElement?): String?
 
     /** Interrupts the running turn in [sessionId]. */
     fun cancel(sessionId: String): RpcCall
@@ -109,6 +113,9 @@ internal sealed interface GatewayNotification {
     data class Turn(val event: WireTurnEvent) : GatewayNotification
 
     data class ApprovalCancelled(val sessionId: String?, val requestIds: List<String>) : GatewayNotification
+
+    /** The server withdrew its own request with JSON-RPC id [rpcId], such as an approval nobody answered. */
+    data class RequestCancelled(val sessionId: String?, val rpcId: String) : GatewayNotification
 }
 
 /** Where a replay starts: the last `seq` seen and the epoch it belongs to. */

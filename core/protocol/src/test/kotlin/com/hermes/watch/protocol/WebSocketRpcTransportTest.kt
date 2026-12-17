@@ -54,9 +54,10 @@ class WebSocketRpcTransportTest {
         val connected = result.getOrThrow()
         assertEquals(TransportMode.WEBSOCKET_RPC, connected.mode)
         assertTrue(connected.approvalsSupported)
-        assertEquals("1.0.3", connected.runtime.serverVersion)
+        // 1.0.3 reports its version only on /api/status, and lists no models over the socket.
+        assertNull(connected.runtime.serverVersion)
         assertEquals("hermes-gateway-v1", connected.runtime.protocol)
-        assertEquals(listOf("hermes-agent", "gpt-x"), connected.runtime.models)
+        assertEquals(emptyList<String>(), connected.runtime.models)
         assertEquals(connected, client.connectionState.value)
 
         val methods = gateway.log.map { it["method"]?.jsonPrimitive?.contentOrNull }
@@ -166,14 +167,14 @@ class WebSocketRpcTransportTest {
     @Test
     fun streamingTurnEventsAssembleIntoSnapshot() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
-            gateway.turnEvent(ws, 2, "assistant.commentary", """{"text":"Planning"}""")
-            gateway.turnEvent(ws, 3, "tool.started", """{"call_id":"c1","tool_name":"terminal","preview":"ls"}""")
-            gateway.turnEvent(ws, 4, "tool.completed", """{"call_id":"c1","tool_name":"terminal","preview":"ls"}""")
-            gateway.turnEvent(ws, 5, "assistant.delta", """{"delta":"Hel"}""")
-            gateway.turnEvent(ws, 6, "assistant.delta", """{"delta":"lo"}""")
-            gateway.turnEvent(ws, 7, "assistant.completed", """{"content":"Hello"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+            gateway.turnEvent(ws, 2, "message.interim", """{"text":"Planning","already_streamed":false}""")
+            gateway.turnEvent(ws, 3, "tool.start", """{"tool_id":"c1","name":"terminal","preview":"ls"}""")
+            gateway.turnEvent(ws, 4, "tool.complete", """{"tool_id":"c1","name":"terminal","summary":"ls"}""")
+            gateway.turnEvent(ws, 5, "message.delta", """{"text":"Hel"}""")
+            gateway.turnEvent(ws, 6, "message.delta", """{"text":"lo"}""")
+            gateway.turnEvent(ws, 7, "message.complete", """{"text":"Hello","status":"complete"}""")
         }
         client.connect(config()).getOrThrow()
 
@@ -192,10 +193,10 @@ class WebSocketRpcTransportTest {
     @Test
     fun reconnectMidTurnResumesFromLastSeqWithoutDuplicates() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
-            gateway.turnEvent(ws, 2, "assistant.delta", """{"delta":"Hello"}""")
-            gateway.turnEvent(ws, 3, "assistant.delta", """{"delta":" "}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+            gateway.turnEvent(ws, 2, "message.delta", """{"text":"Hello"}""")
+            gateway.turnEvent(ws, 3, "message.delta", """{"text":" "}""")
         }
         var sinceParams: kotlinx.serialization.json.JsonObject? = null
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
@@ -204,13 +205,13 @@ class WebSocketRpcTransportTest {
             gateway.reply(
                 ws, frame,
                 """{"events":[
-                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":"Hello"}},
-                  {"session_id":"s1","turn_id":"t1","seq":3,"type":"assistant.delta","payload":{"delta":" "}},
-                  {"session_id":"s1","turn_id":"t1","seq":4,"type":"assistant.delta","payload":{"delta":"world"}}
+                  {"session_id":"s1","seq":2,"type":"message.delta","payload":{"turn_id":"t1","text":"Hello"}},
+                  {"session_id":"s1","seq":3,"type":"message.delta","payload":{"turn_id":"t1","text":" "}},
+                  {"session_id":"s1","seq":4,"type":"message.delta","payload":{"turn_id":"t1","text":"world"}}
                 ],"latest_seq":9,"truncated":false,"count":3,"epoch":"ep-1","open_requests":[]}""",
             )
-            gateway.turnEvent(ws, 3, "assistant.delta", """{"delta":" "}""")
-            gateway.turnEvent(ws, 5, "done")
+            gateway.turnEvent(ws, 3, "message.delta", """{"text":" "}""")
+            gateway.turnEvent(ws, 5, "message.complete", """{"status":"complete"}""")
         }
         client.connect(config()).getOrThrow()
         val firstSocket = gateway.awaitSocket()
@@ -248,10 +249,10 @@ class WebSocketRpcTransportTest {
     fun resumesKnownTurnFromCheckpointOnFreshClient() = runBlocking {
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(ws, frame, """{"events":[
-                {"seq":4,"turn_id":"old","type":"done"},
-                {"seq":5,"turn_id":"t1","type":"assistant.delta","payload":{"delta":"tail"}},
-                {"seq":6,"turn_id":"t1","type":"done"}
-            ],"latest_seq":6,"replay_epoch":"ep-1"}""")
+                {"session_id":"s1","seq":4,"type":"message.delta","payload":{"turn_id":"old","text":"stale"}},
+                {"session_id":"s1","seq":5,"type":"message.delta","payload":{"turn_id":"t1","text":"tail"}},
+                {"session_id":"s1","seq":6,"type":"message.complete","payload":{"text":"tail","status":"complete"}}
+            ],"latest_seq":6,"truncated":false,"count":3,"epoch":"ep-1","open_requests":[]}""")
         }
         assertTrue(client.connect(config()).isSuccess)
 
@@ -292,13 +293,13 @@ class WebSocketRpcTransportTest {
 
     private fun reconnectWithNewEpoch(changedOnReady: Boolean) = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 97, "assistant.delta", """{"delta":"Hello"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 97, "message.delta", """{"text":"Hello"}""")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"epoch":"ep-2"}""")
-            gateway.turnEvent(ws, 1, "assistant.delta", """{"delta":" world"}""")
-            gateway.turnEvent(ws, 2, "done")
+            gateway.turnEvent(ws, 1, "message.delta", """{"text":" world"}""")
+            gateway.turnEvent(ws, 2, "message.complete", """{"status":"complete"}""")
         }
         client.connect(config()).getOrThrow()
         val first = gateway.awaitSocket()
@@ -319,13 +320,13 @@ class WebSocketRpcTransportTest {
     @Test
     fun truncatedReplayFailsThePartialTurnWithoutDroppingLiveEvents() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 4, "assistant.delta", """{"delta":"partial"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 4, "message.delta", """{"text":"partial"}""")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws, frame,
-                """{"events":[{"session_id":"s1","turn_id":"t1","seq":8,"type":"assistant.delta","payload":{"delta":" tail"}}],
+                """{"events":[{"session_id":"s1","seq":8,"type":"message.delta","payload":{"turn_id":"t1","text":" tail"}}],
                    "latest_seq":12,"truncated":true,"epoch":"ep-1"}""",
             )
         }
@@ -345,7 +346,8 @@ class WebSocketRpcTransportTest {
         assertEquals("partial", failed.text)
         client.connectionState.awaitFirst { it is ConnectionState.Connected }
         val second = gateway.awaitSocket()
-        gateway.turnEvent(second, 10, "done", """{"text":"new turn"}""", turn = "t2")
+        gateway.turnEvent(second, 9, "message.start", turn = "t2")
+        gateway.turnEvent(second, 10, "message.complete", """{"text":"new turn","status":"complete"}""")
         val done = client.activeTurn.awaitFirst { it?.turnId == "t2" && it.phase == TurnPhase.COMPLETED }!!
         assertEquals(10L, done.lastSeq)
     }
@@ -353,15 +355,15 @@ class WebSocketRpcTransportTest {
     @Test
     fun reconnectReDeliversApprovalWithTheSameRequestIdOnTheNewSocket() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, "\"srv-old\"", "ap-reopen")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws, frame,
                 """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
-                  {"id":"srv-99","method":"approval","params":{"request_id":"ap-reopen","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls -la","description":"List files"}}
+                  {"id":"srv-99","method":"approval","params":{"request_id":"ap-reopen","session_id":"s1","tool_name":"terminal","command":"ls -la","description":"List files"}}
                 ]}""",
             )
         }
@@ -387,9 +389,10 @@ class WebSocketRpcTransportTest {
 
     @Test
     fun failedResumeKeepsTheNewSocketAndFailsTheTurn() = runBlocking {
+        gateway.describeCapabilities = listOf("event-replay-v1")
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "assistant.delta", """{"delta":"Hi"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.delta", """{"text":"Hi"}""")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":-32004,"message":"unknown session"}}""")
@@ -405,21 +408,21 @@ class WebSocketRpcTransportTest {
         assertTrue(failed.error!!.contains("Could not resume"))
         client.connectionState.awaitFirst { it is ConnectionState.Connected }
         // The resumed socket is kept: no third upgrade, and it still answers calls.
-        assertEquals(listOf("hermes-agent", "gpt-x"), client.describeRuntime().models)
+        assertEquals(setOf("event-replay-v1"), client.describeRuntime().capabilities)
         assertEquals(2, gateway.upgradeRequests.size)
     }
 
     @Test
     fun reconnectRejectsApprovalsWhenTheNewSocketDoesNotAdvertiseThem() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws, frame,
                 """{"events":[],"open_requests":[
-                  {"id":"replayed","method":"approval","params":{"request_id":"ap-replayed","session_id":"s1","turn_id":"t1"}}
+                  {"id":"replayed","method":"approval","params":{"request_id":"ap-replayed","session_id":"s1"}}
                 ]}""",
             )
             gateway.approvalRequest(ws, "\"live\"", "ap-live")
@@ -461,11 +464,11 @@ class WebSocketRpcTransportTest {
 
     private fun approvalRoundTrip(decision: ApprovalDecision, expectedChoice: String) = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             ws.send(
                 """{"jsonrpc":"2.0","id":"srv-7","method":"approval","params":{"request_id":"ap-1",
-                  "session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"rm -rf build",
+                  "session_id":"s1","tool_name":"terminal","command":"rm -rf build",
                   "description":"Clean build directory"}}""",
             )
         }
@@ -477,6 +480,8 @@ class WebSocketRpcTransportTest {
         client.submitPrompt("s1", "clean")
         val event = requested.await()
         assertEquals("ap-1", event.request.requestId)
+        // The approval names no turn; it belongs to the one message.start opened.
+        assertEquals("t1", event.turnId)
         assertEquals("terminal", event.request.toolName)
         assertEquals("rm -rf build", event.request.summary)
         assertTrue(event.request.actionable)
@@ -496,8 +501,8 @@ class WebSocketRpcTransportTest {
     @Test
     fun approvalCancelledNotificationClearsPendingApproval() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, "\"srv-11\"", "ap-cancel")
         }
         client.connect(config()).getOrThrow()
@@ -505,8 +510,10 @@ class WebSocketRpcTransportTest {
         client.submitPrompt("s1", "clean")
         client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-cancel" }
 
-        socket.send(
-            """{"jsonrpc":"2.0","method":"approval.cancelled","params":{"session_id":"s1","stored_session_id":"s1","reason":"interrupt","cancelled_count":1,"request_ids":["ap-cancel"]}}""",
+        gateway.event(
+            socket, "approval.cancelled",
+            """{"session_id":"s1","stored_session_id":"s1","reason":"interrupted","cancelled_count":1,"request_ids":["ap-cancel"]}""",
+            seq = 2,
         )
 
         val cleared = client.activeTurn.awaitFirst { it?.pendingApproval == null && it?.phase == TurnPhase.THINKING }!!
@@ -522,31 +529,114 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
-    fun coOccurringTurnEventApprovalDoesNotOverwriteRpcBoundApproval() = runBlocking {
+    fun requestCancelWithdrawsTheApprovalWithThatRpcId() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
-            gateway.approvalRequest(ws, "\"srv-12\"", "ap-dup")
-            gateway.turnEvent(
-                ws,
-                2,
-                "approval.request",
-                """{"request_id":"ap-dup","tool_name":"terminal","summary":"from event"}""",
-            )
-            gateway.turnEvent(ws, 3, "assistant.commentary", """{"text":"waiting"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+            gateway.approvalRequest(ws, "\"srq-0a1b2c3d4e5f\"", "ap-withdrawn")
         }
         client.connect(config()).getOrThrow()
+        val socket = gateway.awaitSocket()
         client.submitPrompt("s1", "hi")
-        val waiting = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-dup" }!!
-        client.activeTurn.awaitFirst { it?.lastSeq == 3L }
+        val pending = client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "ap-withdrawn" }!!.pendingApproval!!
 
-        val currentApproval = client.activeTurn.value!!.pendingApproval!!
-        assertTrue(currentApproval === waiting.pendingApproval)
-        assertTrue(currentApproval.actionable)
-        client.respondToApproval(currentApproval, ApprovalDecision.ALLOW_ONCE)
+        gateway.event(socket, "request.cancel", """{"id":"srq-0a1b2c3d4e5f","method":"approval","reason":"timeout"}""", seq = 2)
 
-        val reply = gateway.awaitFrame { it["id"]?.jsonPrimitive?.contentOrNull == "srv-12" }
-        assertEquals("once", reply["result"]!!.jsonObject["choice"]!!.jsonPrimitive.content)
+        client.activeTurn.awaitFirst { it?.pendingApproval == null }
+        val late = runCatching { client.respondToApproval(pending, ApprovalDecision.ALLOW_ONCE) }.exceptionOrNull()
+        assertEquals(com.hermes.watch.protocol.transport.WebSocketRpcTransport.APPROVAL_EXPIRED, late?.message)
+        assertTrue(gateway.log.none { it["id"]?.jsonPrimitive?.contentOrNull == "srq-0a1b2c3d4e5f" })
+    }
+
+    @Test
+    fun cancelSendsSessionInterruptAndTheInterruptedTurnEndsCancelled() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+            gateway.turnEvent(ws, 2, "message.delta", """{"text":"Draft"}""")
+        }
+        gateway.rpcHandlers["session.interrupt"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"status":"interrupted","interrupted":true}""")
+            gateway.turnEvent(ws, 3, "message.complete", """{"text":"Draft","status":"interrupted","partial":true}""")
+        }
+        client.connect(config()).getOrThrow()
+        assertEquals("t1", client.submitPrompt("s1", "hi"))
+        client.activeTurn.awaitFirst { it?.text == "Draft" }
+
+        client.cancelTurn("s1")
+
+        assertEquals("s1", gateway.awaitMethod("session.interrupt")["params"]!!.jsonObject["session_id"]!!.jsonPrimitive.content)
+        val cancelled = client.activeTurn.awaitFirst { it?.phase == TurnPhase.CANCELLED }!!
+        assertEquals("t1", cancelled.turnId)
+    }
+
+    @Test
+    fun turnIdArrivesBeforeThePromptResult() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.turnEvent(ws, 1, "message.start", turn = "early")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+        }
+        client.connect(config()).getOrThrow()
+
+        assertEquals("early", client.submitPrompt("s1", "hi"))
+    }
+
+    @Test
+    fun promptWithoutATurnFailsAfterTheRequestTimeout() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame -> gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED) }
+        client.connect(config()).getOrThrow()
+
+        val failure = runCatching { client.submitPrompt("s1", "hi") }.exceptionOrNull()
+        assertEquals("The gateway accepted the prompt but started no turn", failure?.message)
+
+        // The failed prompt leaves no turn in flight, so a session error is not taken as its failure.
+        val failures = Collections.synchronizedList(mutableListOf<TurnEvent.TurnFailed>())
+        val collector = launch(Dispatchers.Unconfined) { client.events.filterIsInstance<TurnEvent.TurnFailed>().collect { failures += it } }
+        gateway.turnEvent(gateway.awaitSocket(), 1, "error", """{"message":"Model switch failed"}""")
+        client.describeRuntime()
+        collector.cancel()
+        assertEquals(emptyList<TurnEvent.TurnFailed>(), failures.toList())
+    }
+
+    @Test
+    fun aNewPromptDoesNotInheritTheLastNamedTurn() = runBlocking {
+        var prompts = 0
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            prompts++
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            if (prompts == 1) {
+                // The first turn never completes.
+                gateway.turnEvent(ws, 1, "message.start", turn = "t1")
+            } else {
+                gateway.turnEvent(ws, 2, "status.update", """{"kind":"status","text":"Thinking"}""")
+                gateway.turnEvent(ws, 3, "message.start", turn = "t2")
+            }
+        }
+        client.connect(config()).getOrThrow()
+        assertEquals("t1", client.submitPrompt("s1", "first"))
+
+        assertEquals("t2", client.submitPrompt("s1", "second"))
+    }
+
+    @Test
+    fun sessionErrorOutsideATurnDoesNotFailTheNextTurn() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+            gateway.turnEvent(ws, 2, "message.complete", """{"text":"Done","status":"complete"}""")
+            gateway.turnEvent(ws, 3, "error", """{"message":"Model switch failed","code":"model_unavailable"}""")
+        }
+        client.connect(config()).getOrThrow()
+        val failures = Collections.synchronizedList(mutableListOf<TurnEvent.TurnFailed>())
+        val collector = launch(Dispatchers.Unconfined) { client.events.filterIsInstance<TurnEvent.TurnFailed>().collect { failures += it } }
+
+        client.submitPrompt("s1", "hi")
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }
+        // Frames are handled in order, so this answer comes after the error event.
+        client.describeRuntime()
+        collector.cancel()
+
+        assertEquals(emptyList<TurnEvent.TurnFailed>(), failures.toList())
     }
 
     @Test
@@ -568,9 +658,9 @@ class WebSocketRpcTransportTest {
     @Test
     fun eventDeliveriesFromSetsGapBeforeWhenMoreThan512EventsEmittedBeforeCollection() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
             for (seq in 1L..520L) {
-                gateway.turnEvent(ws, seq, "assistant.delta", """{"delta":"x"}""")
+                gateway.turnEvent(ws, seq, "message.delta", """{"text":"x"}""")
             }
         }
         client.connect(config()).getOrThrow()
@@ -586,8 +676,8 @@ class WebSocketRpcTransportTest {
     @Test
     fun eventDeliveriesFromSetsGapBeforeWhenOverflowDropsPrefixDuringCollection() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1L, "assistant.delta", """{"delta":"first"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1L, "message.delta", """{"text":"first"}""")
         }
         client.connect(config()).getOrThrow()
         val socket = gateway.awaitSocket()
@@ -614,7 +704,7 @@ class WebSocketRpcTransportTest {
         assertEquals(1L, first.ordinal)
 
         for (seq in 2L..521L) {
-            gateway.turnEvent(socket, seq, "assistant.delta", """{"delta":"y"}""")
+            gateway.turnEvent(socket, seq, "message.delta", """{"text":"y"}""")
         }
         client.activeTurn.awaitFirst { it?.lastSeq == 521L }
         releaseCollector.complete(Unit)
@@ -628,15 +718,15 @@ class WebSocketRpcTransportTest {
     @Test
     fun reconnectWithMismatchedEpochSkipsReplayBatchResetsCursorAndEmitsReplayReset() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1L, "assistant.delta", """{"delta":"Hello"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1L, "message.delta", """{"text":"Hello"}""")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws,
                 frame,
                 """{"events":[
-                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":" stale"}}
+                  {"session_id":"s1","seq":2,"type":"message.delta","payload":{"turn_id":"t1","text":" stale"}}
                 ],"latest_seq":2,"truncated":false,"epoch":"ep-2"}""",
             )
         }
@@ -664,8 +754,8 @@ class WebSocketRpcTransportTest {
         assertEquals("Hello", client.activeTurn.value?.text)
 
         val secondSocket = gateway.awaitSocket()
-        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" fresh"}""")
-        gateway.turnEvent(secondSocket, 2L, "done")
+        gateway.turnEvent(secondSocket, 1L, "message.delta", """{"text":" fresh"}""")
+        gateway.turnEvent(secondSocket, 2L, "message.complete", """{"status":"complete"}""")
         val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
         assertEquals("Hello fresh", done.text)
         assertEquals(2L, done.lastSeq)
@@ -674,15 +764,15 @@ class WebSocketRpcTransportTest {
     @Test
     fun reconnectWhenLatestSeqBehindLastSeenSkipsReplayBatchResetsCursorAndEmitsReplayReset() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 10L, "assistant.delta", """{"delta":"Hello"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 10L, "message.delta", """{"text":"Hello"}""")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws,
                 frame,
                 """{"events":[
-                  {"session_id":"s1","turn_id":"t1","seq":2,"type":"assistant.delta","payload":{"delta":" stale"}}
+                  {"session_id":"s1","seq":2,"type":"message.delta","payload":{"turn_id":"t1","text":" stale"}}
                 ],"latest_seq":3,"truncated":false,"epoch":"ep-1"}""",
             )
         }
@@ -709,26 +799,26 @@ class WebSocketRpcTransportTest {
         assertEquals("Hello", client.activeTurn.value?.text)
 
         val secondSocket = gateway.awaitSocket()
-        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" reset"}""")
-        gateway.turnEvent(secondSocket, 2L, "done")
+        gateway.turnEvent(secondSocket, 1L, "message.delta", """{"text":" reset"}""")
+        gateway.turnEvent(secondSocket, 2L, "message.complete", """{"status":"complete"}""")
         val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
         assertEquals("Hello reset", done.text)
         assertEquals(2L, done.lastSeq)
     }
 
     @Test
-    fun reconnectWithSessionReplayEpochMismatchResetsCursorIncrementsGenerationAndAcceptsLowerSeqs() = runBlocking {
+    fun reconnectWithChangedReplayEpochResetsCursorIncrementsGenerationAndAcceptsLowerSeqs() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1L, "run.started")
-            gateway.turnEvent(ws, 2L, "assistant.delta", """{"delta":"Hello"}""")
-            gateway.turnEvent(ws, 10L, "assistant.delta", """{"delta":"!"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1L, "message.start")
+            gateway.turnEvent(ws, 2L, "message.delta", """{"text":"Hello"}""")
+            gateway.turnEvent(ws, 10L, "message.delta", """{"text":"!"}""")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
             gateway.reply(
                 ws,
                 frame,
-                """{"events":[],"latest_seq":0,"truncated":false,"replay_epoch":"ep-2"}""",
+                """{"events":[],"latest_seq":0,"truncated":false,"count":0,"epoch":"ep-2","open_requests":[]}""",
             )
         }
         val initialConnected = client.connect(config()).getOrThrow()
@@ -760,11 +850,11 @@ class WebSocketRpcTransportTest {
             }
         }
 
-        gateway.turnEvent(secondSocket, 1L, "assistant.delta", """{"delta":" a"}""")
-        gateway.turnEvent(secondSocket, 2L, "assistant.delta", """{"delta":" b"}""")
-        gateway.turnEvent(secondSocket, 3L, "assistant.delta", """{"delta":" c"}""")
-        gateway.turnEvent(secondSocket, 4L, "assistant.delta", """{"delta":" d"}""")
-        gateway.turnEvent(secondSocket, 5L, "done")
+        gateway.turnEvent(secondSocket, 1L, "message.delta", """{"text":" a"}""")
+        gateway.turnEvent(secondSocket, 2L, "message.delta", """{"text":" b"}""")
+        gateway.turnEvent(secondSocket, 3L, "message.delta", """{"text":" c"}""")
+        gateway.turnEvent(secondSocket, 4L, "message.delta", """{"text":" d"}""")
+        gateway.turnEvent(secondSocket, 5L, "message.complete", """{"status":"complete"}""")
 
         withTimeout(5_000) { allReceived.await() }
         val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
@@ -797,9 +887,9 @@ class WebSocketRpcTransportTest {
         }
 
         for (seq in 51L..59L) {
-            gateway.turnEvent(socket, seq, "assistant.delta", """{"delta":"x"}""", turn = "t2")
+            gateway.turnEvent(socket, seq, "message.delta", """{"text":"x"}""", turn = "t2")
         }
-        gateway.turnEvent(socket, 60L, "done", turn = "t2")
+        gateway.turnEvent(socket, 60L, "message.complete", """{"status":"complete"}""", turn = "t2")
 
         withTimeout(5_000) { allReceived.await() }
         val done = client.activeTurn.awaitFirst { it?.turnId == "t2" && it.phase == TurnPhase.COMPLETED }!!
@@ -813,8 +903,8 @@ class WebSocketRpcTransportTest {
     @Test
     fun resumeSessionOnLiveSocketReEmitsTrackedApprovalWithoutError() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, "\"srv-live\"", "ap-live-1")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
@@ -822,7 +912,7 @@ class WebSocketRpcTransportTest {
                 ws,
                 frame,
                 """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
-                  {"id":"srv-live","method":"approval","params":{"request_id":"ap-live-1","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls"}}
+                  {"id":"srv-live","method":"approval","params":{"request_id":"ap-live-1","session_id":"s1","tool_name":"terminal","command":"ls"}}
                 ]}""",
             )
         }
@@ -848,8 +938,8 @@ class WebSocketRpcTransportTest {
     @Test
     fun replayWithNewRpcIdRoutesTheAnswerToTheLatestRpcId() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
-            gateway.turnEvent(ws, 1, "run.started")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, "\"srv-old\"", "ap-reissued")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
@@ -857,7 +947,7 @@ class WebSocketRpcTransportTest {
                 ws,
                 frame,
                 """{"events":[],"latest_seq":1,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[
-                  {"id":"srv-new","method":"approval","params":{"request_id":"ap-reissued","session_id":"s1","turn_id":"t1","tool_name":"terminal","command":"ls"}}
+                  {"id":"srv-new","method":"approval","params":{"request_id":"ap-reissued","session_id":"s1","tool_name":"terminal","command":"ls"}}
                 ]}""",
             )
         }

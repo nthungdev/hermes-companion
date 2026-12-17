@@ -34,7 +34,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Default [HermesGatewayClient]. Tries the WebSocket transport first and falls back to HTTP/SSE when
- * the upgrade looks unsupported (HTTP 400, 404, 405, 426 or 501, or no `gateway.ready`).
+ * the upgrade looks unsupported (HTTP 400, 404, 405, 426 or 501, or no `gateway.ready`). The
+ * WebSocket dialect comes from [GatewayDialects], chosen by the version `/api/status` reports.
  *
  * A version gate runs around every connect. Before it, the client reads the public `/api/status` and
  * refuses a version outside [SupportedGateway]. After it, the client refuses a WebSocket protocol other
@@ -136,11 +137,11 @@ class DefaultHermesGatewayClient(
         install: (GatewayTransport) -> Unit,
     ): ConnectionState.Connected {
         val status = statusProbe.fetch(config.baseUrl)
-        status?.version?.let { version ->
-            (SupportedGateway.checkVersion(version) as? GatewayCompatibility.Unsupported)?.let { throw it.toException() }
-        }
+        val announced = status?.version?.let(SupportedGateway::checkVersion)
+        (announced as? GatewayCompatibility.Unsupported)?.let { throw it.toException() }
+        val dialect = GatewayDialects.select(announced)
         var opened: GatewayTransport? = null
-        val connected = openTransport(config, listener) { transport ->
+        val connected = openTransport(config, dialect, listener) { transport ->
             opened = transport
             install(transport)
         }
@@ -176,15 +177,16 @@ class DefaultHermesGatewayClient(
         return connected.copy(compatibility = gate.compatibility, features = features)
     }
 
-    /** Opens WebSocket first, then HTTP/SSE when allowed. [install] runs before the transport connects. */
+    /** Opens WebSocket in [dialect] first, then HTTP/SSE when allowed. [install] runs before the transport connects. */
     private suspend fun openTransport(
         config: GatewayConfig,
+        dialect: GatewayDialect,
         listener: TransportListener? = null,
         install: (GatewayTransport) -> Unit,
     ): ConnectionState.Connected {
         if (config.forceMode != TransportMode.HTTP_SSE) {
             val wsListener = listener ?: BoundListener()
-            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits)
+            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits, dialect)
             (wsListener as? BoundListener)?.bound = ws
             install(ws)
             try {

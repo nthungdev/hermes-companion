@@ -51,7 +51,8 @@ class SecurityHardeningTest {
     @Test
     fun approvalFromDroppedSocketIsNotSentOnReconnectedSocketThatReusesRpcId() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, rpcId = "1", requestId = "ap-A")
         }
         gateway.rpcHandlers["session.events.since"] = { ws, frame ->
@@ -84,7 +85,8 @@ class SecurityHardeningTest {
     @Test
     fun duplicateRequestIdGetsErrorAndKeepsOriginalRpcId() = runBlocking {
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, rpcId = "5", requestId = "ap-1")
             gateway.approvalRequest(ws, rpcId = "6", requestId = "ap-1")
         }
@@ -111,7 +113,8 @@ class SecurityHardeningTest {
             override fun onStateChanged(state: ConnectionState) = Unit
         }
         gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
-            gateway.reply(ws, frame, """{"turn_id":"t1"}""")
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
             gateway.approvalRequest(ws, rpcId = "9", requestId = "ap-9")
         }
         val transport = WebSocketRpcTransport(config(), testHttpClient(), scope, listener, testTimings)
@@ -137,7 +140,7 @@ class SecurityHardeningTest {
         val socket = gateway.awaitSocket()
 
         val big = "x".repeat((1 shl 20) + 1)
-        socket.send("""{"jsonrpc":"2.0","method":"turn.event","params":{"type":"assistant.delta","data":{"delta":"$big"}}}""")
+        gateway.turnEvent(socket, 1, "message.delta", """{"text":"$big"}""")
 
         assertEquals(1009, gateway.closeCodes.poll(5, TimeUnit.SECONDS))
         assertNull(client.activeTurn.value)

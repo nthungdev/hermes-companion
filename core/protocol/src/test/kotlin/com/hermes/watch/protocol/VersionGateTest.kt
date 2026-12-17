@@ -16,7 +16,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.Collections
-import java.util.concurrent.TimeUnit
 
 /** The version gate around [DefaultHermesGatewayClient.connect] and [DefaultHermesGatewayClient.healthCheck]. */
 class VersionGateTest {
@@ -114,54 +113,30 @@ class VersionGateTest {
         assertEquals(listOf(FakeGateway.STATUS_PATH), paths())
     }
 
+    /** 1.0.3 reports its version only on /api/status: without one, the socket connects with a warning. */
     @Test
-    fun missingStatusVersionFallsBackToTheVersionTheTransportReports() = runBlocking {
+    fun missingStatusVersionConnectsWithWarning() = runBlocking {
         gateway.serveStatus(version = null)
-
-        val connected = client.connect(config()).getOrThrow()
-
-        assertEquals(GatewayCompatibility.Supported("1.0.3"), connected.compatibility)
-        // auth_flows still counts even without a version.
-        assertTrue(connected.features.has(GatewayFeature.NATIVE_PKCE))
-    }
-
-    @Test
-    fun missingVersionEverywhereConnectsWithWarning() = runBlocking {
-        gateway.serveStatus(version = null)
-        gateway.serverVersion = null
 
         val connected = client.connect(config()).getOrThrow()
 
         val compatibility = connected.compatibility as GatewayCompatibility.Unverified
         assertNull(compatibility.serverVersion)
         assertTrue(connected.warning!!.contains("did not report its version"))
+        // auth_flows still counts even without a version.
+        assertTrue(connected.features.has(GatewayFeature.NATIVE_PKCE))
     }
 
     @Test
-    fun missingStatusVersionStillRefusesAnOldTransportVersionAndClosesTheSocket() = runBlocking {
+    fun missingStatusVersionStillRefusesAnOldTransportVersion() = runBlocking {
         gateway.serveStatus(version = null)
-        gateway.serverVersion = "1.0.0"
+        gateway.routes["GET /health"] = { MockResponse().setBody("""{"status":"ok","platform":"hermes-agent","version":"1.0.0"}""") }
+        gateway.routes["GET /v1/models"] = { MockResponse().setBody("""{"data":[{"id":"hermes-agent"}]}""") }
 
-        val error = refused()
+        val error = client.connect(config(TransportMode.HTTP_SSE)).exceptionOrNull()
 
-        assertEquals(Reason.TOO_OLD, error.compatibility.reason)
-        gateway.awaitSocket()
-        assertEquals(1000, gateway.closeCodes.poll(5, TimeUnit.SECONDS))
-        // Refusal after the handshake does not fall back to HTTP/SSE.
-        assertFalse(paths().contains(GatewayRoutes.HEALTH.path))
-    }
-
-    @Test
-    fun unknownProtocolInGatewayReadyIsRefusedWithoutFallback() = runBlocking {
-        gateway.serveStatus("1.0.3")
-        gateway.readyProtocol = "hermes-gateway-v2"
-
-        val error = refused()
-
-        assertEquals(Reason.UNKNOWN_PROTOCOL, error.compatibility.reason)
-        assertEquals("hermes-gateway-v2", error.protocol)
-        assertTrue(error.message!!.contains("hermes-gateway-v2"))
-        assertFalse(paths().contains(GatewayRoutes.HEALTH.path))
+        assertTrue("got $error", error is GatewayException.Unsupported)
+        assertEquals(Reason.TOO_OLD, (error as GatewayException.Unsupported).compatibility.reason)
     }
 
     @Test
@@ -176,23 +151,22 @@ class VersionGateTest {
     }
 
     @Test
-    fun failedStatusRequestFallsBackToTheTransportVersion() = runBlocking {
+    fun failedStatusRequestConnectsUnverified() = runBlocking {
         gateway.routes["GET ${FakeGateway.STATUS_PATH}"] = { MockResponse().setResponseCode(500) }
 
         val connected = client.connect(config()).getOrThrow()
 
-        assertEquals(GatewayCompatibility.Supported("1.0.3"), connected.compatibility)
+        assertTrue(connected.compatibility is GatewayCompatibility.Unverified)
         assertFalse(connected.features.has(GatewayFeature.NATIVE_PKCE))
     }
 
     @Test
-    fun malformedStatusBodyFallsBackToTheTransportVersion() = runBlocking {
+    fun malformedStatusBodyConnectsUnverified() = runBlocking {
         gateway.routes["GET ${FakeGateway.STATUS_PATH}"] = { MockResponse().setBody("<html>sign in</html>") }
-        gateway.serverVersion = "1.0.5"
 
         val connected = client.connect(config()).getOrThrow()
 
-        assertEquals(GatewayCompatibility.Newer("1.0.5"), connected.compatibility)
+        assertTrue(connected.compatibility is GatewayCompatibility.Unverified)
     }
 
     @Test

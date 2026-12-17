@@ -224,7 +224,7 @@ sealed interface TurnEvent {
     val sessionId: String?
     val turnId: String?
 
-    /** Server sequence number when the transport provides one (WebSocket `turn.event`), else null. */
+    /** Server sequence number when the transport provides one (WebSocket `event` notifications), else null. */
     val seq: Long?
     val replayEpoch: String?
 

@@ -29,18 +29,21 @@ flowchart LR
 
 `:core:protocol` defines `HermesGatewayClient` and implements two transports in `DefaultHermesGatewayClient`:
 
-1. **WebSocket JSON-RPC (`hermes-gateway-v1`).** Connects to `/api/ws` with a single-use ticket. The client POSTs the bearer token to the ticket endpoint (default `/api/auth/ws-ticket`) and passes the returned ticket as `?ticket=` on the upgrade. A gated Hermes gateway ignores `Authorization` on the upgrade, so a profile without a ticket endpoint only works on an open gateway or behind a proxy that reads the header. Ticket exchange requires a direct response and rejects HTTP redirects. A 401 or 403 from the ticket endpoint or the upgrade fails the connection with an auth error and never falls back to HTTP/SSE. After `gateway.ready`, the client sends `client.capabilities` (`server_requests: true` and client identity) and enables interactive tool approvals when the server lists `"approval"` in `server_requests`.
-   - Server-to-client `approval` requests (and legacy `approval.request` calls) display an approval prompt and reply with `{"choice": "once" | "session" | "deny"}`.
-   - `approval.cancelled` notifications dismiss stale pending cards.
+1. **WebSocket JSON-RPC (`hermes-gateway-v1`).** Connects to `/api/ws` with a single-use ticket. The client POSTs the bearer token to the ticket endpoint (default `/api/auth/ws-ticket`) and passes the returned ticket as `?ticket=` on the upgrade. A gated Hermes gateway ignores `Authorization` on the upgrade, so a profile without a ticket endpoint only works on an open gateway or behind a proxy that reads the header. Ticket exchange requires a direct response and rejects HTTP redirects. A 401 or 403 from the ticket endpoint or the upgrade fails the connection with an auth error and never falls back to HTTP/SSE. The client speaks the Hermes 1.0.x contract (`gateway.v1`, picked by `GatewayDialects` from the version `/api/status` reports). Every notification arrives as `method: "event"` with `params.type`. After `gateway.ready`, the client sends `client.capabilities` (`server_requests: true` and client identity) and enables interactive tool approvals when the server lists `"approval"` in `server_requests`.
+   - A turn is `message.start` (which carries the turn id, since the `prompt.submit` result has none), `message.interim`, `status.update`, `tool.start`, `tool.complete`, `message.delta` and `message.complete`. `message.complete` ends the turn as complete, failed or cancelled by its `status`.
+   - Cancel sends `session.interrupt`.
+   - Server-to-client `approval` requests display an approval prompt and reply with `{"choice": "once" | "session" | "deny"}`.
+   - `approval.cancelled` and `request.cancel` notifications dismiss stale pending cards.
    - After a reconnect, `session.events.since` (`session_id`, `last_seen`, `replay_epoch`) replays missed events and redelivers unanswered `open_requests`.
 2. **HTTP/SSE fallback.** If `/api/ws` is missing (for example 404 or 426 on the upgrade), the client falls back to the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`), and then to `/v1/chat/completions`. Approval requests still render, but interactive responses are disabled and the watch home screen displays `HTTP · approvals off`.
 
 ### Upstream contract compatibility
 
-- The live gateway runs Hermes 1.0.3. Upstream released 1.0.4 on 2026-12-14. The client has not been re-checked against 1.0.4 yet.
+- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../core/protocol/src/test/resources/contract/README.md)).
 - The HTTP/SSE endpoints and event names match the Hermes API server. Use the API server URL for that integration. See [Gateway hosts and credentials](setup.md#gateway-hosts-and-credentials) for which token goes to which host.
-- In WebSocket mode, `client.capabilities`, `approval` requests and `choice` results, `approval.cancelled`, and `session.events.since` match the [Upstream OpenRPC contract](https://github.com/NousResearch/hermes-agent/blob/bbcbd50992a7b14be9588c797fa9ce390ad12c71/apps/shared/src/gateway-contract.openrpc.json).
-- Current differences in WebSocket mode: the client still calls `runtime.describe` during the handshake, sends `turn.cancel` instead of `session.interrupt`, and expects streamed updates as `turn.event` notifications rather than separate `message.*` notifications.
+- In WebSocket mode, every method, notification and server request the client uses is in the [1.0.3 OpenRPC contract](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/apps/shared/src/gateway-contract.openrpc.json), and its request params validate against it.
+- 1.0.3 takes no session title in `session.create` and no per-prompt model in `prompt.submit`, so over WebSocket the server titles sessions and a model override in the app has no effect. `runtime.describe` reports no version or model list.
+- Check a gateway by hand with the [live smoke test](smoke-test.md).
 
 ## Watch and phone sync
 

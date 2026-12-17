@@ -19,12 +19,18 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * MockWebServer-backed Hermes gateway for tests. Serves `/api/ws` as a `hermes-gateway-v1`
- * WebSocket (handshake answered automatically) and any HTTP route registered in [routes].
+ * MockWebServer-backed Hermes gateway for tests. Serves `/api/ws` as a Hermes 1.0.3 `hermes-gateway-v1`
+ * WebSocket (handshake answered automatically, notifications in the `event` envelope) and any HTTP
+ * route registered in [routes].
  */
 class FakeGateway {
     companion object {
         const val STATUS_PATH = "/api/status"
+
+        /** The prompt result 1.0.3 sends: no turn id. */
+        const val PROMPT_ACCEPTED = """{"status":"streaming","user_row_id":1,"turn_isolation":true,"admission_id":"adm-1"}"""
+
+        private val TURN_NAMING_EVENTS = setOf("message.start", "message.interim", "message.delta")
     }
 
     val server = MockWebServer()
@@ -39,9 +45,7 @@ class FakeGateway {
     @Volatile var sendReady = true
     @Volatile var replayEpoch = "ep-1"
 
-    /** What `gateway.ready` and `runtime.describe` report. A null version is left out of both. */
-    @Volatile var serverVersion: String? = "1.0.3"
-    @Volatile var readyProtocol = "hermes-gateway-v1"
+    /** What `runtime.describe` lists. 1.0.3 reports no version over the socket. */
     @Volatile var describeCapabilities: List<String> = emptyList()
 
     /** When set, the upgrade response carries this `Sec-WebSocket-Protocol`. */
@@ -126,10 +130,10 @@ class FakeGateway {
             sockets += webSocket
             openSockets += webSocket
             beforeReady?.invoke(webSocket)
-            val version = serverVersion?.let { ""","server_version":"$it"""" }.orEmpty()
             if (sendReady) {
                 webSocket.send(
-                    """{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"$readyProtocol"$version,"replay_epoch":"$replayEpoch"}}""",
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":""" +
+                        """{"skin":{},"skin_etag":"etag","change_events":true,"heartbeat":true,"replay_epoch":"$replayEpoch"}}}""",
                 )
             }
         }
@@ -155,25 +159,37 @@ class FakeGateway {
     }
 
     private fun describeResult(): String {
-        val version = serverVersion?.let { """"version":"$it",""" }.orEmpty()
         val capabilities = JsonArray(describeCapabilities.map(::JsonPrimitive))
-        return """{$version"models":["hermes-agent","gpt-x"],"default_model":"hermes-agent","capabilities":$capabilities}"""
+        return """{"instance_id":"instance-1","profile_id":"default","authority_epoch":1,"capabilities":$capabilities}"""
     }
 
     fun reply(ws: WebSocket, request: JsonObject, resultJson: String) {
         ws.send("""{"jsonrpc":"2.0","id":${request["id"]},"result":$resultJson}""")
     }
 
+    /**
+     * Sends a 1.0.3 turn event. Like the gateway, only `message.start`, `message.interim` and
+     * `message.delta` name their turn: [turn] goes into their payload.
+     */
     fun turnEvent(ws: WebSocket, seq: Long, type: String, data: String = "{}", session: String = "s1", turn: String = "t1") {
-        ws.send(
-            """{"jsonrpc":"2.0","method":"turn.event","params":{"session_id":"$session","turn_id":"$turn","seq":$seq,"type":"$type","data":$data}}""",
-        )
+        val payload = json.parseToJsonElement(data).jsonObject
+        val named = if (type in TURN_NAMING_EVENTS) JsonObject(mapOf("turn_id" to JsonPrimitive(turn)) + payload) else payload
+        event(ws, type, named.toString(), session, seq)
     }
 
-    fun approvalRequest(ws: WebSocket, rpcId: String, requestId: String, turn: String = "t1") {
+    /** Sends any `event` notification; [seq] is left out when null, as `gateway.ready` does. */
+    fun event(ws: WebSocket, type: String, payload: String, session: String? = "s1", seq: Long? = null) {
+        val sessionField = session?.let { ""","session_id":"$it"""" }.orEmpty()
+        val seqField = seq?.let { ""","seq":$it""" }.orEmpty()
+        ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type"$sessionField$seqField,"payload":$payload}}""")
+    }
+
+    /** A 1.0.3 `approval` server request: no turn id, as on the wire. */
+    fun approvalRequest(ws: WebSocket, rpcId: String, requestId: String) {
         ws.send(
             """{"jsonrpc":"2.0","id":$rpcId,"method":"approval","params":{"request_id":"$requestId",""" +
-                """"session_id":"s1","turn_id":"$turn","tool_name":"terminal","command":"rm $requestId","description":"Remove $requestId"}}""",
+                """"session_id":"s1","tool_name":"terminal","command":"rm $requestId","description":"Remove $requestId",""" +
+                """"choices":["once","session","always","deny"]}}""",
         )
     }
 
