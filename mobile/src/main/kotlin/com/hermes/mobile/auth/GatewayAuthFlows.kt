@@ -64,7 +64,8 @@ class OkHttpGatewayAuthFlows(client: OkHttpClient) : GatewayAuthFlows {
     }
 }
 
-private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+/** Enqueues the call and suspends until headers arrive. Cancelling the coroutine cancels the call. */
+internal suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {

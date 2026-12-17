@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.io.IOException
 
@@ -79,6 +80,8 @@ class NativeSignInManager(
     private val onSignedIn: suspend (profileId: String) -> Unit = {},
     private val onSignedOut: suspend (profileId: String) -> Unit = {},
     private val receiverFactory: (state: String) -> LoopbackRedirectReceiver = { LoopbackRedirectReceiver(it) },
+    private val logout: GatewayLogout = GatewayLogout.NONE,
+    private val logoutTimeoutMs: Long = DEFAULT_LOGOUT_TIMEOUT_MS,
 ) : NativeAuthController {
     private val _progress = MutableStateFlow<SignInProgress>(SignInProgress.Idle)
     val progress: StateFlow<SignInProgress> = _progress.asStateFlow()
@@ -97,8 +100,24 @@ class NativeSignInManager(
     override suspend fun credentialsFor(profileId: String?, gatewayUrl: String): CredentialSource? =
         credentials.credentialsFor(profileId, gatewayUrl)
 
+    /**
+     * Clears the profile's grant on this phone first, then asks the gateway to revoke it in [scope],
+     * so leaving the screen does not cancel the request. The revoke is best effort and gives up after
+     * [logoutTimeoutMs]; the local grant is gone whatever it returns.
+     */
     override suspend fun signOut(profileId: String) {
-        credentials.forget(profileId)
+        val held = credentials.forget(profileId)
+        if (held != null) {
+            scope.launch {
+                try {
+                    withTimeoutOrNull(logoutTimeoutMs) { logout.logout(held.gatewayUrl, held.tokens) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best effort: the grant is already gone from this phone.
+                }
+            }
+        }
         onSignedOut(profileId)
     }
 
@@ -225,5 +244,10 @@ class NativeSignInManager(
         } finally {
             synchronized(lock) { if (receiver === listener) receiver = null }
         }
+    }
+
+    companion object {
+        /** How long sign-out waits for the gateway's logout before giving up. */
+        const val DEFAULT_LOGOUT_TIMEOUT_MS = 10_000L
     }
 }

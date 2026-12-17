@@ -17,6 +17,7 @@ import com.hermes.mobile.auth.NativeGrantRepository
 import com.hermes.mobile.auth.NativeSignInHost
 import com.hermes.mobile.auth.NativeSignInManager
 import com.hermes.mobile.auth.OkHttpGatewayAuthFlows
+import com.hermes.mobile.auth.OkHttpGatewayLogout
 import com.hermes.mobile.auth.OkHttpNativeAuthApi
 import com.hermes.mobile.auth.WorkManagerKeepAliveScheduler
 import com.hermes.mobile.data.DataStoreMobileConfigRepository
@@ -88,6 +89,7 @@ class MobileContainer(private val context: Context) {
             scope = appScope,
             onSignedIn = { id -> reconnectIfActive(id) },
             onSignedOut = { id -> reconnectIfActive(id) },
+            logout = OkHttpGatewayLogout(httpClient),
         )
     }
 
