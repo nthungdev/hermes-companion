@@ -1,0 +1,40 @@
+name: Gateway contract drift
+
+# Compares the pinned Hermes 1.0.3 OpenRPC contract (core/protocol/src/test/resources/contract/v1/)
+# with the latest upstream release. See scripts/contract/openrpc.py.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: "17 6 * * 1" # Mondays: upstream releases do not wait for a PR here
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: OpenRPC drift check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # warn: annotate drift and pass. Set to fail when the v1 dialect lands (versioning plan D2),
+      # so a breaking upstream change to a name the app uses fails the build.
+      CONTRACT_DRIFT_MODE: warn
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the drift check
+        run: python3 -m unittest discover -s scripts/contract -v
+
+      - name: Compare the pinned contract with the latest release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/contract/openrpc.py drift
