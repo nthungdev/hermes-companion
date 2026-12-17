@@ -1,6 +1,12 @@
 package com.hermes.mobile.data
 
+import com.hermes.mobile.auth.NativeCredentials
+import com.hermes.mobile.auth.NativeSignInStatus
 import com.hermes.mobile.testing.FakeMobileConfigStore
+import com.hermes.mobile.testing.InMemoryNativeGrantStore
+import com.hermes.mobile.testing.fakeTokens
+import com.hermes.watch.protocol.auth.NativeGrant
+import com.hermes.watch.protocol.auth.TokenRefresher
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
@@ -25,11 +31,50 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MobileGatewayManagerTest {
+    @Test
+    fun profileWithNativeGrantConnectsWithItAndAuthRequiredAsksForSignIn() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://gw.example"),
+            initialToken = "fake-api-key",
+        )
+        val profileId = MobileSettingsState.DEFAULT_PROFILE_ID
+        val grants = InMemoryNativeGrantStore()
+        grants.save(profileId, "https://gw.example", fakeTokens())
+        val credentials = NativeCredentials(grants, refresherFor = { TokenRefresher { fakeTokens("r") } })
+        val realClient = ControllableGatewayClient()
+        val managerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val manager = MobileGatewayManager(
+                store, realClient, { realClient }, ControllableGatewayClient(), managerScope, credentials,
+            )
+            advanceUntilIdle()
+
+            assertTrue(manager.ensureConnected().isSuccess)
+            val config = realClient.lastConfig!!
+            assertTrue(config.credentials is NativeGrant)
+            assertEquals("fake-api-key", config.token)
+            // A second connect reuses the same grant, so the config is unchanged and no reconnect happens.
+            assertTrue(manager.ensureConnected().isSuccess)
+            assertSame(config.credentials, realClient.lastConfig!!.credentials)
+
+            realClient._connectionState.value = ConnectionState.Failed("Signed out", authRequired = true)
+            advanceUntilIdle()
+
+            assertEquals(NativeSignInStatus.SignInRequired, grants.snapshot()[profileId])
+            assertTrue(manager.reconnectActiveProfile().isSuccess)
+            assertNull(realClient.lastConfig!!.credentials)
+        } finally {
+            managerScope.cancel()
+        }
+    }
+
     @Test
     fun turnCancellerSurvivesAutoReconnectButStopsAfterReconnectActiveProfileOrDemoModeSwitch() = runTest {
         val store = FakeMobileConfigStore(
@@ -163,8 +208,10 @@ private class ControllableGatewayClient : HermesGatewayClient {
     override val activeTurn: StateFlow<TurnSnapshot?> = MutableStateFlow<TurnSnapshot?>(null).asStateFlow()
 
     val cancelledSessions = mutableListOf<String>()
+    var lastConfig: GatewayConfig? = null
 
     override suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected> {
+        lastConfig = config
         val connected = ConnectionState.Connected(
             mode = TransportMode.WEBSOCKET_RPC,
             runtime = RuntimeInfo(),
