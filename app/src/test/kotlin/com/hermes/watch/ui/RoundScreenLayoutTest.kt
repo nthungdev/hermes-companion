@@ -22,6 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.wear.compose.material3.AppScaffold
 import com.hermes.watch.data.AppSettings
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.GatewayCompatibility
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TranscriptMessage
@@ -291,6 +292,25 @@ abstract class RoundScreenLayoutTestBase(private val expectedPx: Int) {
         checkTag(SettingsTags.LINK_PHONE)
         checkText("Link from phone")
         screenshot("settings")
+    }
+
+    @Test
+    fun settings_showsGatewayVersionWarning() {
+        val warning = GatewayCompatibility.Newer("1.0.5").warning
+        setScreen {
+            SettingsScreen(
+                state = SettingsUiState(
+                    settings = AppSettings(gatewayUrl = "https://nas.tail1234.ts.net:8642"),
+                    hasToken = true,
+                    health = HealthResult(true, TransportMode.WEBSOCKET_RPC, 42, "1.0.5", "OK", warning = warning),
+                ),
+                actions = SettingsActions(),
+            )
+        }
+        // The checker matches one wrapped line at a time, so look for words from the warning's first line.
+        assertTextInsideCircleWhileScrolling("settings-version-warning", listOf("Hermes 1.0.5"))
+        rule.onNodeWithText(warning, useUnmergedTree = true).assertExists()
+        screenshot("settings-version-warning")
     }
 
     @Test

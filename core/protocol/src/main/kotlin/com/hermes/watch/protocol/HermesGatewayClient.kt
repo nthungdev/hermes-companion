@@ -40,13 +40,18 @@ interface HermesGatewayClient {
 
     /**
      * Connects with [config]. Tries the WebSocket transport first unless [GatewayConfig.forceMode]
-     * says otherwise, and falls back to HTTP/SSE when `/api/ws` is unavailable.
+     * says otherwise, and falls back to HTTP/SSE when `/api/ws` is unavailable. Before either, it reads
+     * `/api/status` and fails with [GatewayException.Unsupported] when the gateway is outside
+     * [SupportedGateway]; that failure never falls back.
      */
     suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected>
 
     suspend fun disconnect()
 
-    /** Probes `/health` (and the WebSocket handshake when possible) without changing [connectionState]. */
+    /**
+     * Probes `/health`, the version gate and the WebSocket handshake when possible, without changing
+     * [connectionState]. An unsupported gateway gives `ok = false` with the reason in the message.
+     */
     suspend fun healthCheck(config: GatewayConfig): HealthResult
 
     suspend fun describeRuntime(): RuntimeInfo
@@ -128,10 +133,24 @@ sealed interface ConnectionState {
         val replayEpoch: String? = null,
         val replayReset: Boolean = false,
         val replayGeneration: Long = 0L,
-    ) : ConnectionState
+        /** The version gate's result, or null when the client does not run it (demo and test clients). */
+        val compatibility: GatewayCompatibility? = null,
+        val features: GatewayFeatures = GatewayFeatures.NONE,
+    ) : ConnectionState {
+        /** A note to show next to the connection, such as an untested gateway version. */
+        val warning: String? get() = compatibility?.warning
+    }
     data class Reconnecting(val attempt: Int, val lastError: String?) : ConnectionState
-    /** [authRequired] means the credentials are no longer accepted and the user must sign in again. */
-    data class Failed(val reason: String, val authRequired: Boolean = false) : ConnectionState
+    /**
+     * [authRequired] means the credentials are no longer accepted and the user must sign in again.
+     * [unsupportedGateway] means the version gate refused the gateway: [reason] says what to update,
+     * and retrying will not help until the gateway or the app changes.
+     */
+    data class Failed(
+        val reason: String,
+        val authRequired: Boolean = false,
+        val unsupportedGateway: Boolean = false,
+    ) : ConnectionState
 }
 
 data class RuntimeInfo(
@@ -139,6 +158,8 @@ data class RuntimeInfo(
     val protocol: String? = null,
     val models: List<String> = emptyList(),
     val defaultModel: String? = null,
+    /** `runtime.describe.capabilities` on WebSocket; empty when the gateway lists none. */
+    val capabilities: Set<String> = emptySet(),
 )
 
 data class HealthResult(
@@ -147,6 +168,8 @@ data class HealthResult(
     val latencyMs: Long?,
     val serverVersion: String?,
     val message: String,
+    /** Set when the check passed but the gateway version is untested or could not be read. */
+    val warning: String? = null,
 )
 
 data class SessionSummary(

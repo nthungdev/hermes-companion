@@ -105,7 +105,8 @@ private fun StatusChip(badge: ConnectionBadge, onClick: () -> Unit) {
     val (container, content) = when (badge) {
         ConnectionBadge.WebSocket -> colors.tertiaryContainer to colors.onTertiaryContainer
         ConnectionBadge.HttpApprovalsOff -> colors.secondaryContainer to colors.onSecondaryContainer
-        is ConnectionBadge.Offline, ConnectionBadge.NotConfigured -> colors.errorContainer to colors.onErrorContainer
+        is ConnectionBadge.Offline, is ConnectionBadge.Unsupported, ConnectionBadge.NotConfigured ->
+            colors.errorContainer to colors.onErrorContainer
         ConnectionBadge.Connecting -> colors.surfaceContainerHigh to colors.onSurface
     }
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {

@@ -146,7 +146,7 @@ class SecurityHardeningTest {
     @Test
     fun oversizedSseLineFailsTheTurn() = runBlocking {
         gateway.upgradeStatus = 404
-        gateway.routes["GET /health"] = { MockResponse().setBody("""{"status":"ok","version":"0.21.5"}""") }
+        gateway.routes["GET /health"] = { MockResponse().setBody("""{"status":"ok","version":"1.0.3"}""") }
         gateway.routes["GET /v1/models"] = { MockResponse().setBody("""{"data":[]}""") }
         gateway.routes["POST /api/sessions"] = { MockResponse().setResponseCode(201).setBody("{}") }
         gateway.routes["POST /api/sessions/s1/chat/stream"] = {

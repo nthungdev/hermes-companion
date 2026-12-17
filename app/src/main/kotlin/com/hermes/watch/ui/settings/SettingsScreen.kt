@@ -32,6 +32,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.data.SpeechRate
 import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.rememberSurfaceTransformation
+import com.hermes.watch.ui.common.roundSafeHorizontalPadding
 import com.hermes.watch.ui.common.roundSafeItem
 
 object SettingsTags {
@@ -171,7 +172,8 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
             item(key = "health_card", contentType = "health_card") {
                 Card(
                     onClick = actions.onHealthCheck,
-                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    // Inset like the other text items: its lines reach the edge near the bottom of the circle.
+                    modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).roundSafeHorizontalPadding(),
                     transformation = rememberSurfaceTransformation(spec),
                 ) {
                     Text(
@@ -183,6 +185,16 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                     health.latencyMs?.let { Text("Latency: $it ms", style = MaterialTheme.typography.bodySmall) }
                     health.serverVersion?.let { Text("Version: $it", style = MaterialTheme.typography.bodySmall) }
                     Text(health.message, style = MaterialTheme.typography.bodySmall)
+                    health.warning?.let {
+                        // Centered so its long lines stay inside the round screen near the bottom edge.
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }

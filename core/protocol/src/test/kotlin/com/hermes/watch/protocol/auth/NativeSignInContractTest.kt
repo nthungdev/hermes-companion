@@ -193,7 +193,7 @@ class NativeSignInContractTest {
         assertEquals(1, fake.refreshCalls.get())
         assertTrue(gateway.upgradeRequests.isEmpty())
         // No HTTP/SSE probe follows.
-        val paths = gateway.httpLog.map { it.path.substringBefore('?') }.toSet()
+        val paths = gateway.httpLog.map { it.path.substringBefore('?') }.toSet() - FakeGateway.STATUS_PATH
         assertEquals(setOf("/api/auth/ws-ticket", GatewayRoutes.NATIVE_REFRESH.path), paths)
         // A refused ticket does not clear the grant; only a refresh session_expired does.
         assertNotNull(grant.current)
@@ -229,7 +229,7 @@ class NativeSignInContractTest {
         assertEquals(3, fake.refreshCalls.get())
         assertEquals(held, grant.current)
         assertEquals(0, fake.ticketCalls.get())
-        val paths = gateway.httpLog.map { it.path.substringBefore('?') }.toSet()
+        val paths = gateway.httpLog.map { it.path.substringBefore('?') }.toSet() - FakeGateway.STATUS_PATH
         assertEquals(setOf(GatewayRoutes.NATIVE_REFRESH.path), paths)
 
         // Back online: the same refresh token still works.
@@ -258,10 +258,10 @@ class NativeSignInContractTest {
             assertTrue(error!!.message!!.contains("another gateway host"))
             assertFalse((error as GatewayException).fallbackEligible)
             assertFalse(health.ok)
-            // /health from healthCheck is the only request, and it carries no credential.
+            // Only public probes reach the API server: the version gate's /api/status and /health.
             repeat(apiServer.requestCount) {
                 val request = apiServer.takeRequest()
-                assertEquals("/health", request.path)
+                assertTrue(request.path, request.path in setOf("/health", FakeGateway.STATUS_PATH))
                 assertNull(request.getHeader("Authorization"))
             }
             assertEquals(0, fake.refreshCalls.get())
