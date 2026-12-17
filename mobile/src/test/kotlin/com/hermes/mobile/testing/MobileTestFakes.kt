@@ -224,6 +224,8 @@ class FakeMobileGateway(
     var failListSessions: Boolean = false,
     var failTranscript: Boolean = false,
     var failSubmitPrompt: Boolean = false,
+    /** Thrown by [submitPrompt] when set, for failures other than the plain IO one. */
+    var submitFailure: Throwable? = null,
 ) : MobileGateway {
     val _connectionState = MutableStateFlow<ConnectionState>(
         ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, runtime, approvalsSupported = true),
@@ -281,6 +283,7 @@ class FakeMobileGateway(
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
         if (failSubmitPrompt) throw IOException("Prompt submit failed")
+        submitFailure?.let { throw it }
         submittedPrompts += Triple(sessionId, text, model)
         val turnId = "turn-${submittedPrompts.size}"
         beforeSubmitReturns()

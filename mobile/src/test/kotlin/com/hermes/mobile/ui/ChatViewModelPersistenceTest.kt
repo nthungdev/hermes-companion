@@ -23,6 +23,7 @@ import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.Redaction
+import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TranscriptMessage
@@ -847,6 +848,29 @@ class ChatViewModelPersistenceTest {
             block(RoomChatHistoryRepository(database, settings))
         } finally {
             database.close()
+        }
+    }
+
+    /** The gateway answered the prompt with an RPC error: it was not admitted and the socket is fine. */
+    @Test
+    fun promptTheGatewayRefusedFailsWithRetryAndStaysOnline() = runTest {
+        val delegate = FakeMobileGateway(submitFailure = GatewayException.Refused(4001, "RPC error 4001: invalid_params"))
+        val gateway = ReplayGateway(canResume = true, delegate = delegate)
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("what time is it?")
+
+                val failed = vm.state.first { it.errorMessage != null }
+                assertEquals("RPC error 4001: invalid_params", failed.errorMessage)
+                assertFalse(failed.offline)
+                assertNull(failed.liveTurn)
+                assertEquals("what time is it?", failed.lastFailedPrompt)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
         }
     }
 
