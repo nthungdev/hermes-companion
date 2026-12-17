@@ -599,6 +599,71 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun replayOnAnAuthoritySubscribesAndReadsOnceMore() = runBlocking {
+        gateway.sessionAuthority = true
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[]}""")
+        }
+        client.connect(config()).getOrThrow()
+
+        client.resumeSession("s1")
+
+        val methods = gateway.log.mapNotNull { it["method"]?.jsonPrimitive?.contentOrNull }.drop(2)
+        assertEquals(listOf("session.events.since", "session.resume", "session.events.since"), methods)
+    }
+
+    /** A dialect with no subscription must not make the replay read again, let alone forever. */
+    @Test
+    fun replayWithoutASubscribeCallReadsOnce() = runBlocking {
+        gateway.sessionAuthority = true
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[]}""")
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+        val noSubscribe = object : GatewayDialect by com.hermes.watch.protocol.gateway.v1.V1Dialect {
+            override fun subscribe(sessionId: String): RpcCall? = null
+        }
+        val listener = object : com.hermes.watch.protocol.transport.TransportListener {
+            override fun onEvent(event: TurnEvent) = Unit
+            override fun onStateChanged(state: ConnectionState) = Unit
+        }
+        val transport = com.hermes.watch.protocol.transport.WebSocketRpcTransport(
+            config(), testHttpClient(), scope, listener, testTimings,
+            com.hermes.watch.protocol.transport.ClientIdentity(), com.hermes.watch.protocol.transport.TransportLimits(), noSubscribe,
+        )
+        try {
+            transport.connect()
+            transport.resumeSession("s1")
+            assertEquals(1, gateway.log.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.events.since" })
+        } finally {
+            transport.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun refusedPromptResumesTheSessionAgainNextTime() = runBlocking {
+        gateway.sessionAuthority = true
+        var prompts = 0
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            if (++prompts == 1) {
+                ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":4001,"message":"invalid_params","data":{"reason":"invalid_params","fields":{"submission_id":"required"}}}}""")
+            } else {
+                gateway.reply(ws, frame, """{"admission_id":"adm-2","status":"accepted","execution_generation":4}""")
+                gateway.turnEvent(ws, 1, "message.start")
+            }
+        }
+        client.connect(config()).getOrThrow()
+
+        val refused = runCatching { client.submitPrompt("s1", "hi") }.exceptionOrNull()
+        assertTrue(refused is GatewayException.Refused)
+        assertEquals("RPC error 4001: invalid_params (submission_id)", refused!!.message)
+        assertEquals("t1", client.submitPrompt("s1", "again"))
+
+        assertEquals(2, gateway.log.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+    }
+
+    @Test
     fun sessionCreatedOnTheSocketNeedsNoResume() = runBlocking {
         gateway.sessionAuthority = true
         gateway.rpcHandlers["session.create"] = { ws, frame ->

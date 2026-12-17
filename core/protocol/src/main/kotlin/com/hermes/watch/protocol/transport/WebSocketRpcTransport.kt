@@ -716,12 +716,16 @@ class WebSocketRpcTransport internal constructor(
         synchronized(emitLock) { executionGenerations.put(sessionId, generation) }
     }
 
-    /** On a session authority, resumes [sessionId] on [c] once, so it takes prompts and sends live events there. */
-    private suspend fun ensureSubscribed(c: Connection, sessionId: String) {
-        if (!c.sessionAuthority || sessionId in c.subscribed) return
-        val call = dialect.subscribe(sessionId) ?: return
+    /**
+     * On a session authority, resumes [sessionId] on [c] once, so it takes prompts and sends live
+     * events there. Returns true only when this call subscribed it.
+     */
+    private suspend fun ensureSubscribed(c: Connection, sessionId: String): Boolean {
+        if (!c.sessionAuthority || sessionId in c.subscribed) return false
+        val call = dialect.subscribe(sessionId) ?: return false
         recordGeneration(sessionId, rawCall(c, call, null))
         c.subscribed += sessionId
+        return true
     }
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
@@ -736,7 +740,13 @@ class WebSocketRpcTransport internal constructor(
             ensureSubscribed(c, sessionId)
             // An authority needs a fresh submission id per prompt: its idempotency key.
             val submissionId = if (c.sessionAuthority) java.util.UUID.randomUUID().toString() else null
-            val result = rawCall(c, dialect.submitPrompt(sessionId, text, model, submissionId), null)
+            val result = try {
+                rawCall(c, dialect.submitPrompt(sessionId, text, model, submissionId), null)
+            } catch (e: GatewayException.Refused) {
+                // The authority may have dropped the subscription (permission_denied): resume again next time.
+                c.subscribed -= sessionId
+                throw e
+            }
             recordGeneration(sessionId, result)
             val resultTurnId = dialect.decodeTurnId(result)
             if (resultTurnId != null) {
@@ -781,7 +791,11 @@ class WebSocketRpcTransport internal constructor(
         }
     }
 
-    private suspend fun resume(turn: InFlightTurn, checkpoint: ReplayCheckpoint? = null): Boolean {
+    private suspend fun resume(
+        turn: InFlightTurn,
+        checkpoint: ReplayCheckpoint? = null,
+        afterSubscribe: Boolean = false,
+    ): Boolean {
         val sessionId = turn.sessionId
         val c = current()
         val params = checkpoint ?: synchronized(emitLock) {
@@ -841,11 +855,10 @@ class WebSocketRpcTransport internal constructor(
                 }
             }
         }
-        if (replayed && c.sessionAuthority && sessionId !in c.subscribed) {
-            // A session authority sends live events only to a subscribed socket. Subscribe, then read
-            // once more from the new cursor, so nothing sent between the two calls is missed.
-            ensureSubscribed(c, sessionId)
-            return resume(turn)
+        // A session authority sends live events only to a subscribed socket. Subscribe, then read once
+        // more from the new cursor, so nothing sent between the two calls is missed. At most once.
+        if (replayed && !afterSubscribe && ensureSubscribed(c, sessionId)) {
+            return resume(turn, afterSubscribe = true)
         }
         return replayed
     }
@@ -966,7 +979,7 @@ class WebSocketRpcTransport internal constructor(
             is JsonObject -> fields.keys
             is JsonArray -> fields.mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: ((it as? JsonObject)?.get("field") as? JsonPrimitive)?.contentOrNull }
             else -> emptyList()
-        }.filter { it.matches(Regex("[A-Za-z0-9_.\\[\\]]{1,64}")) }.take(5)
+        }.take(MAX_REFUSED_FIELDS).filter { it.length <= MAX_FIELD_NAME_CHARS && FIELD_NAME.matches(it) }
         return if (names.isEmpty()) "" else " (${names.joinToString(", ")})"
     }
 
@@ -975,6 +988,9 @@ class WebSocketRpcTransport internal constructor(
 
     companion object {
         const val APPROVAL_EXPIRED = "Approval expired after reconnect"
+        private const val MAX_REFUSED_FIELDS = 5
+        private const val MAX_FIELD_NAME_CHARS = 64
+        private val FIELD_NAME = Regex("[A-Za-z0-9_.\\[\\]]+")
         private const val CLOSE_TOO_BIG = 1009
         private const val CLOSE_POLICY = 1008
 
