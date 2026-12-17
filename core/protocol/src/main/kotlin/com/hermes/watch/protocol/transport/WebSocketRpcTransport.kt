@@ -2,6 +2,7 @@ package com.hermes.watch.protocol.transport
 
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayException
@@ -13,6 +14,8 @@ import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.auth.CredentialSource
+import com.hermes.watch.protocol.auth.NativeAuthException
 import com.hermes.watch.protocol.dto.ApprovalCancelledParams
 import com.hermes.watch.protocol.dto.ApprovalRequestParams
 import com.hermes.watch.protocol.dto.ApprovalResultPayload
@@ -87,6 +90,10 @@ class WebSocketRpcTransport(
     private val json = JsonRpcCodec.json
     private val base = GatewayUrls.normalizeBase(config.baseUrl)
     private val ticketClient = client.newBuilder().followRedirects(false).build()
+    private val credentials: CredentialSource = config.credentialSource()
+
+    /** The last token handed out by [credentials], kept so error messages can redact it. */
+    @Volatile private var lastToken: String? = null
     private val nextId = AtomicLong(1)
     /** Last seen `seq` and optional session epoch, least recently used first. Guarded by [emitLock]. */
     private val replayCursors = BoundedLruMap<String, ReplayCursor>(limits.maxTrackedSessions)
@@ -262,7 +269,7 @@ class WebSocketRpcTransport(
      * a reason to fall back to HTTP/SSE.
      */
     private fun upgradeAuthMessage(code: Int): String =
-        if (config.ticketEndpoint.isNullOrBlank()) {
+        if (ticketEndpoint() == null) {
             "Gateway refused the WebSocket sign-in (HTTP $code). /api/ws needs a ticket: " +
                 "set the ticket endpoint to ${GatewayUrls.DEFAULT_TICKET_PATH}"
         } else {
@@ -277,23 +284,73 @@ class WebSocketRpcTransport(
     private suspend fun buildUpgradeRequest(): Request {
         val builder = Request.Builder().header("Sec-WebSocket-Protocol", RpcMethods.SUBPROTOCOL)
         var url = GatewayUrls.toWebSocketUrl(base, GatewayUrls.WEBSOCKET_PATH)
-        val ticketEndpoint = config.ticketEndpoint
-        if (!ticketEndpoint.isNullOrBlank()) {
-            val ticket = fetchTicket(GatewayUrls.ticketPath(ticketEndpoint))
+        val ticket = acquireTicket(credentials)
+        if (ticket != null) {
             url += "?ticket=" + java.net.URLEncoder.encode(ticket, Charsets.UTF_8)
-        } else if (!config.token.isNullOrEmpty()) {
-            builder.header("Authorization", "Bearer ${config.token}")
+        } else {
+            currentToken(credentials)?.let { builder.header("Authorization", "Bearer $it") }
         }
         return builder.url(url).build()
     }
 
-    private suspend fun fetchTicket(endpoint: String): String = redactingIo("Ticket exchange", config.token) {
+    /** The configured ticket endpoint. A refreshable grant only works with a ticket, so it gets the default. */
+    private fun ticketEndpoint(): String? =
+        config.ticketEndpoint?.takeIf { it.isNotBlank() }
+            ?: GatewayUrls.DEFAULT_TICKET_PATH.takeIf { credentials.refreshable }
+
+    /**
+     * Asks [credentials] for a token (a native grant refreshes here when it is about to expire). Maps
+     * an expired session to [AuthRequiredException] and an unreachable refresh to a retryable error.
+     */
+    private suspend fun currentToken(credentials: CredentialSource): String? {
+        if (!credentials.isFor(base)) {
+            throw GatewayException("This sign-in belongs to another gateway host; the token was not sent")
+        }
+        val token = try {
+            credentials.accessToken()
+        } catch (e: NativeAuthException.SessionExpired) {
+            throw AuthRequiredException("Signed out: the gateway session expired. Sign in again")
+        } catch (e: NativeAuthException) {
+            // No httpCode: a refresh failure must not read as the gateway refusing the ticket.
+            throw GatewayException("Could not refresh the sign-in: " + redact(e.message ?: "error"))
+        }
+        lastToken = token
+        return token
+    }
+
+    /**
+     * The credential step of a connect, kept apart from the RPC handshake. Returns null when no
+     * ticket endpoint applies. Otherwise it gets a token from [credentials] and exchanges it for a
+     * ticket. When the gateway refuses a refreshable token, the grant is invalidated, refreshed once
+     * and the ticket call retried once. A second refusal is [AuthRequiredException].
+     */
+    private suspend fun acquireTicket(credentials: CredentialSource): String? {
+        val endpoint = ticketEndpoint()?.let(GatewayUrls::ticketPath) ?: return null
+        val token = currentToken(credentials)
+        try {
+            return fetchTicket(endpoint, token)
+        } catch (e: GatewayException) {
+            if (!e.authFailed || !credentials.refreshable) throw e
+        }
+        credentials.invalidate(token)
+        val fresh = currentToken(credentials)
+        try {
+            return fetchTicket(endpoint, fresh)
+        } catch (e: GatewayException) {
+            if (e.authFailed) {
+                throw AuthRequiredException("Ticket exchange refused the refreshed sign-in (HTTP ${e.httpCode}). Sign in again")
+            }
+            throw e
+        }
+    }
+
+    private suspend fun fetchTicket(endpoint: String, token: String?): String = redactingIo("Ticket exchange", token, config.token) {
         // Defense in depth: the bearer token goes only to the gateway's own scheme, host and port.
         val ticketUrl = GatewayUrls.sameOriginUrl(base, endpoint)
             ?: throw GatewayException("Ticket endpoint is not on the gateway origin; the token was not sent")
         val request = Request.Builder()
             .url(ticketUrl)
-            .apply { config.token?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") } }
+            .apply { token?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") } }
             .post("{}".toRequestBody(JSON_MEDIA))
             .build()
         ticketClient.newCall(request).await().use { response ->
@@ -549,8 +606,10 @@ class WebSocketRpcTransport(
                 )
                 return
             } catch (e: GatewayException) {
-                if (e.httpCode == 401 || e.httpCode == 403) {
-                    listener.onStateChanged(ConnectionState.Failed(e.message ?: "Unauthorized"))
+                if (e is AuthRequiredException || e.httpCode == 401 || e.httpCode == 403) {
+                    listener.onStateChanged(
+                        ConnectionState.Failed(e.message ?: "Unauthorized", authRequired = e is AuthRequiredException),
+                    )
                     return
                 }
                 lastError = e.message
@@ -593,8 +652,16 @@ class WebSocketRpcTransport(
     }
 
     // The gateway exposes transcript history on its authenticated HTTP session endpoint.
-    override suspend fun getTranscript(sessionId: String): SessionTranscript =
-        readSessionTranscript(client, base, config.token, sessionId)
+    override suspend fun getTranscript(sessionId: String): SessionTranscript {
+        val token = try {
+            currentToken(credentials)
+        } catch (e: AuthRequiredException) {
+            // The open socket outlives the grant; tell the client so the UI can ask for sign-in.
+            listener.onStateChanged(ConnectionState.Failed(e.message ?: "Sign in again", authRequired = true))
+            throw e
+        }
+        return readSessionTranscript(client, base, token, sessionId)
+    }
 
     override suspend fun createSession(title: String?): String {
         val result = call(current(), RpcMethods.SESSION_CREATE, encode(SessionCreateParams.serializer(), SessionCreateParams(title)), SessionCreateResult.serializer())
@@ -824,7 +891,7 @@ class WebSocketRpcTransport(
     private fun <T> decodeOrNull(serializer: KSerializer<T>, element: JsonElement): T? =
         runCatching { json.decodeFromJsonElement(serializer, element) }.getOrNull()
 
-    private fun redact(text: String): String = Redaction.redact(text, config.token)
+    private fun redact(text: String): String = Redaction.redact(text, config.token, lastToken)
 
     private fun modelId(element: JsonElement): String? = when (element) {
         is JsonPrimitive -> element.contentOrNull

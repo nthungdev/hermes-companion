@@ -31,6 +31,23 @@ object WatchSyncContract {
         encodeDefaults = true
     }
 
+    /** [ConfigSyncPayload.version] this build writes and the only one it accepts. Absent means 1. */
+    const val CONFIG_VERSION = 1
+
+    /** [ConfigSyncPayload.authKind] for a fixed token; null in payloads from older phones means the same. */
+    const val AUTH_KIND_STATIC = "static"
+
+    /** [ConfigSyncPayload.authKind] for a native PKCE grant: [ConfigSyncPayload.token] is its access token. */
+    const val AUTH_KIND_NATIVE = "native"
+
+    /**
+     * Gateway settings the phone sends to the watch. The native grant fields are optional, so a
+     * payload from an older phone still decodes. [expiresAt] is epoch milliseconds.
+     *
+     * [decodeConfig] rejects an unknown [version] or [authKind], and a native grant without its
+     * refresh token or expiry, so the watch answers with an ack error instead of treating the payload
+     * as a fixed token. Watch builds from before [version] existed ignore it and these fields.
+     */
     @Serializable
     data class ConfigSyncPayload(
         val url: String,
@@ -38,10 +55,20 @@ object WatchSyncContract {
         val ticketEndpoint: String? = null,
         val model: String? = null,
         val profileId: String? = null,
+        val authKind: String? = null,
+        val refreshToken: String? = null,
+        val expiresAt: Long? = null,
+        val version: Int = CONFIG_VERSION,
     ) {
+        /** True for [AUTH_KIND_NATIVE]; anything else is treated as a fixed token. */
+        val isNativeGrant: Boolean get() = authKind == AUTH_KIND_NATIVE
+
         override fun toString(): String =
-            "ConfigSyncPayload(url=$url, token=${if (token == null) "none" else "<redacted>"}, " +
-                "ticketEndpoint=$ticketEndpoint, model=$model, profileId=$profileId)"
+            "ConfigSyncPayload(url=$url, token=${redacted(token)}, " +
+                "ticketEndpoint=$ticketEndpoint, model=$model, profileId=$profileId, " +
+                "authKind=$authKind, refreshToken=${redacted(refreshToken)}, expiresAt=$expiresAt, version=$version)"
+
+        private fun redacted(value: String?): String = if (value == null) "none" else "<redacted>"
     }
 
     @Serializable
@@ -83,12 +110,31 @@ object WatchSyncContract {
         return bytes
     }
 
-    fun decodeConfig(bytes: ByteArray): ConfigSyncPayload? {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return null
+    /** Outcome of [checkConfig]: the payload, or why the watch must refuse it in its ack. */
+    sealed interface ConfigDecodeResult {
+        data class Accepted(val payload: ConfigSyncPayload) : ConfigDecodeResult
+        data class Rejected(val reason: String) : ConfigDecodeResult
+    }
+
+    /** The accepted payload, or null when [checkConfig] rejects it. */
+    fun decodeConfig(bytes: ByteArray): ConfigSyncPayload? =
+        (checkConfig(bytes) as? ConfigDecodeResult.Accepted)?.payload
+
+    /** Decodes and validates a config payload. Rejection reasons never contain payload values. */
+    fun checkConfig(bytes: ByteArray): ConfigDecodeResult {
+        if (bytes.size > MAX_PAYLOAD_BYTES) return ConfigDecodeResult.Rejected("Payload too large")
         val decoded = runCatching {
             json.decodeFromString(ConfigSyncPayload.serializer(), bytes.toString(Charsets.UTF_8))
-        }.getOrNull() ?: return null
-        return decoded.copy(profileId = decoded.profileId?.takeIf(::isValidId))
+        }.getOrNull() ?: return ConfigDecodeResult.Rejected("Invalid payload")
+        if (decoded.version != CONFIG_VERSION) return ConfigDecodeResult.Rejected("Unsupported config version")
+        when (decoded.authKind) {
+            null, AUTH_KIND_STATIC -> Unit
+            AUTH_KIND_NATIVE -> if (decoded.token.isNullOrEmpty() || decoded.refreshToken.isNullOrEmpty() || decoded.expiresAt == null) {
+                return ConfigDecodeResult.Rejected("Incomplete sign-in grant")
+            }
+            else -> return ConfigDecodeResult.Rejected("Unsupported sign-in kind")
+        }
+        return ConfigDecodeResult.Accepted(decoded.copy(profileId = decoded.profileId?.takeIf(::isValidId)))
     }
 
     fun encodeAck(payload: ConfigAckPayload): ByteArray =

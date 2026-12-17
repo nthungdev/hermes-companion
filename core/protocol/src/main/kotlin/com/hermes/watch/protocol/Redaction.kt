@@ -32,7 +32,7 @@ object Redaction {
  * (for example 404 or 426 on the upgrade) and HTTP/SSE is worth trying. [authFailed] marks a 401 or
  * 403 from the gateway: the credentials were rejected, and the caller must not fall back.
  */
-class GatewayException(
+open class GatewayException(
     message: String,
     val httpCode: Int? = null,
     fallbackEligible: Boolean = false,
@@ -41,3 +41,10 @@ class GatewayException(
     /** Always false when [authFailed] is set. */
     val fallbackEligible: Boolean = fallbackEligible && !authFailed
 }
+
+/**
+ * The gateway no longer accepts this device's credentials and the user must sign in again: the
+ * native grant's refresh token expired, or the ticket endpoint refused a freshly refreshed token.
+ * Never a reason to fall back to HTTP/SSE.
+ */
+class AuthRequiredException(message: String) : GatewayException(message, httpCode = 401, authFailed = true)
