@@ -141,8 +141,16 @@ sealed interface ConnectionState {
         val warning: String? get() = compatibility?.warning
     }
     data class Reconnecting(val attempt: Int, val lastError: String?) : ConnectionState
-    /** [authRequired] means the credentials are no longer accepted and the user must sign in again. */
-    data class Failed(val reason: String, val authRequired: Boolean = false) : ConnectionState
+    /**
+     * [authRequired] means the credentials are no longer accepted and the user must sign in again.
+     * [unsupportedGateway] means the version gate refused the gateway: [reason] says what to update,
+     * and retrying will not help until the gateway or the app changes.
+     */
+    data class Failed(
+        val reason: String,
+        val authRequired: Boolean = false,
+        val unsupportedGateway: Boolean = false,
+    ) : ConnectionState
 }
 
 data class RuntimeInfo(

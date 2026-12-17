@@ -48,6 +48,7 @@ class VersionGateTest {
         val failed = client.connectionState.value as ConnectionState.Failed
         assertEquals(error!!.message, failed.reason)
         assertFalse(failed.authRequired)
+        assertTrue(failed.unsupportedGateway)
         return error as GatewayException.Unsupported
     }
 
