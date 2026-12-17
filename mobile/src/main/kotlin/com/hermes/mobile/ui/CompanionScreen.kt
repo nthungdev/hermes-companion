@@ -566,7 +566,7 @@ private fun NativeSignInSection(
                 NativeSignInStatus.SignedIn ->
                     "Signed in with Hermes" to "Chat connects with this sign-in on this phone."
                 NativeSignInStatus.SignInRequired ->
-                    "Sign in again" to "The gateway ended this session, for example after a restart. Sign in again to reconnect."
+                    "Session ended" to "The gateway ended this session, for example after a restart. Sign in again to reconnect."
             }
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(detail, style = MaterialTheme.typography.bodySmall)

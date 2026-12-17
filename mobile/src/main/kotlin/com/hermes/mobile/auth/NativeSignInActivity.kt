@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -242,7 +241,7 @@ private fun SignInContent(
                 Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Try again") }
                 OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Close") }
             } else {
-                CircularProgressIndicator()
+                // Static text, no spinner: this screen sits behind the browser almost all the time.
                 Text(
                     if (progress is SignInProgress.Exchanging) "Finishing sign-in..." else "Continue in the browser...",
                     style = MaterialTheme.typography.bodyMedium,
