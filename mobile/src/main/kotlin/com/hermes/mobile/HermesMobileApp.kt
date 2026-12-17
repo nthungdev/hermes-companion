@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.glance.appwidget.updateAll
 import androidx.room.Room
+import androidx.work.Configuration
 import com.hermes.mobile.auth.DataStoreNativeGrantStore
 import com.hermes.mobile.auth.NativeCredentials
 import com.hermes.mobile.auth.NativeGrantKeepAlive
@@ -212,12 +213,15 @@ class MobileContainer(private val context: Context) {
     fun startSurfaceSync() = surfaceSync.start()
 }
 
-class HermesMobileApp : Application(), NativeSignInHost, NativeGrantKeepAliveHost {
+class HermesMobileApp : Application(), NativeSignInHost, NativeGrantKeepAliveHost, Configuration.Provider {
     val container: MobileContainer by lazy { MobileContainer(this) }
 
     override val nativeSignInManager: NativeSignInManager get() = container.nativeSignIn
 
     override val nativeGrantKeepAlive: NativeGrantKeepAlive get() = container.nativeGrantKeepAlive
+
+    /** WorkManager initializes on first use with this configuration; the manifest drops its startup initializer. */
+    override val workManagerConfiguration: Configuration get() = Configuration.Builder().build()
 
     override fun onCreate() {
         super.onCreate()

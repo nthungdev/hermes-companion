@@ -1,5 +1,6 @@
 package com.hermes.mobile.auth
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,7 +23,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
+// A plain Application: HermesMobileApp would start the app's real container.
+@Config(sdk = [35], application = Application::class)
 class NativeGrantKeepAliveTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val now = 1_000_000_000L
@@ -73,12 +75,13 @@ class NativeGrantKeepAliveTest {
     }
 
     @Test
-    fun noGrantDoesNothing() = runTest {
+    fun noGrantCancelsTheJobWithoutCalls() = runTest {
         store.markSignInRequired("needs-sign-in")
 
         assertEquals(ListenableWorker.Result.success(), worker().doWork())
         assertTrue(refreshCalls.isEmpty())
         assertEquals(NativeSignInStatus.SignInRequired, store.snapshot()["needs-sign-in"])
+        assertEquals(listOf("cancel"), scheduler.calls)
     }
 
     @Test
@@ -97,7 +100,7 @@ class NativeGrantKeepAliveTest {
         assertEquals(NativeSignInStatus.SignInRequired, store.snapshot()["p1"])
         assertEquals(listOf("schedule", "cancel"), scheduler.calls)
 
-        // The next run finds no grant and makes no call.
+        // A run that was already due finds no grant and makes no call.
         assertEquals(ListenableWorker.Result.success(), worker().doWork())
         assertEquals(1, refreshCalls.size)
         watcher.cancel()
@@ -164,7 +167,17 @@ class NativeGrantKeepAliveTest {
         store.clear("p2")
         runCurrent()
 
-        assertEquals(listOf("cancel", "schedule", "cancel"), scheduler.calls)
+        assertEquals(listOf("schedule", "cancel"), scheduler.calls)
+    }
+
+    @Test
+    fun watchLeavesWorkManagerAloneWithoutAGrant() = runTest {
+        store.markSignInRequired("needs-sign-in")
+
+        keepAlive.watch(backgroundScope)
+        runCurrent()
+
+        assertTrue(scheduler.calls.isEmpty())
     }
 
     private class RecordingScheduler : KeepAliveScheduler {

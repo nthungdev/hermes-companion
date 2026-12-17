@@ -47,23 +47,38 @@ class NativeGrantKeepAlive(
     private val credentials: NativeCredentials,
     private val scheduler: KeepAliveScheduler,
 ) {
-    /** Follows the grant store for the life of [scope]. */
+    /**
+     * Follows the grant store for the life of [scope]. With no grant at start it leaves WorkManager
+     * alone: a job left from an earlier process finds no grant and cancels itself in [runOnce].
+     */
     fun watch(scope: CoroutineScope): Job = scope.launch {
+        var scheduled = false
         store.statuses
             .map { statuses -> statuses.values.any { it == NativeSignInStatus.SignedIn } }
             .distinctUntilChanged()
-            .collect { anyGrant -> if (anyGrant) scheduler.schedule() else scheduler.cancel() }
+            .collect { anyGrant ->
+                if (anyGrant) {
+                    scheduler.schedule()
+                    scheduled = true
+                } else if (scheduled) {
+                    scheduler.cancel()
+                    scheduled = false
+                }
+            }
     }
 
     /**
-     * Refreshes every profile's grant that needs it. A profile whose session ended is marked
+     * Refreshes every profile's grant that needs it, and cancels the job when no profile has one. A profile whose session ended is marked
      * SignInRequired by [NativeCredentials.keepAlive] and is skipped from then on. Asks for a retry
      * only when a gateway could not be reached, and never after [attempt] reaches [MAX_ATTEMPTS], so a
      * gateway that stays down waits for the next period. Logs outcome names only, never a token.
      */
     suspend fun runOnce(attempt: Int = 0): KeepAliveOutcome {
         val profiles = store.statuses.first().filterValues { it == NativeSignInStatus.SignedIn }.keys
-        if (profiles.isEmpty()) return KeepAliveOutcome.Success
+        if (profiles.isEmpty()) {
+            scheduler.cancel()
+            return KeepAliveOutcome.Success
+        }
         val results = profiles.map { credentials.keepAlive(it) }
         log("keep-alive run: " + results.groupingBy { it }.eachCount())
         val retry = KeepAliveResult.Retry in results && attempt + 1 < MAX_ATTEMPTS
