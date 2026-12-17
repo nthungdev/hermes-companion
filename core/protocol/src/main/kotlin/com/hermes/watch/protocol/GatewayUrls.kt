@@ -5,16 +5,20 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** URL helpers shared by both transports. */
 object GatewayUrls {
-    const val WEBSOCKET_PATH = "/api/ws"
+    /** [GatewayRoutes.WEBSOCKET]'s path. */
+    val WEBSOCKET_PATH: String get() = GatewayRoutes.WEBSOCKET.path
 
-    /** Where the Hermes dashboard mints single-use `/api/ws` tickets (`POST`, 30 s TTL). */
-    const val DEFAULT_TICKET_PATH = "/api/auth/ws-ticket"
-
-    /** The app's earlier default. No Hermes release serves it, so [ticketPath] maps it to [DEFAULT_TICKET_PATH]. */
-    const val LEGACY_TICKET_PATH = "/api/ws/ticket"
+    /** [GatewayRoutes.WS_TICKET]'s path: where the dashboard mints single-use `/api/ws` tickets. */
+    val DEFAULT_TICKET_PATH: String get() = GatewayRoutes.WS_TICKET.path
 
     /**
-     * The ticket endpoint to call for a stored [endpoint]. [LEGACY_TICKET_PATH] becomes
+     * The app's earlier default ticket path, still held by old profiles. No Hermes release serves it and it is not a
+     * route: [ticketPath] only rewrites it to [DEFAULT_TICKET_PATH].
+     */
+    private const val RETIRED_TICKET_PATH = "/api/ws/ticket"
+
+    /**
+     * The ticket endpoint to call for a stored [endpoint]. [RETIRED_TICKET_PATH] becomes
      * [DEFAULT_TICKET_PATH], so profiles saved with the old placeholder keep working. A relative path
      * maps to the relative default. An absolute URL keeps its scheme, host and port and only has its
      * path replaced, so the same-origin check still holds. Anything else is returned unchanged.
@@ -22,10 +26,10 @@ object GatewayUrls {
     fun ticketPath(endpoint: String): String {
         val trimmed = endpoint.trim()
         if (!isAbsolute(trimmed)) {
-            return if ("/" + trimmed.trimStart('/').trimEnd('/') == LEGACY_TICKET_PATH) DEFAULT_TICKET_PATH else endpoint
+            return if ("/" + trimmed.trimStart('/').trimEnd('/') == RETIRED_TICKET_PATH) DEFAULT_TICKET_PATH else endpoint
         }
         val url = runCatching { normalizeBase(trimmed).toHttpUrl() }.getOrNull() ?: return endpoint
-        val legacy = url.encodedPath.trimEnd('/') == LEGACY_TICKET_PATH && url.encodedQuery == null && url.encodedFragment == null
+        val legacy = url.encodedPath.trimEnd('/') == RETIRED_TICKET_PATH && url.encodedQuery == null && url.encodedFragment == null
         return if (legacy) url.newBuilder().encodedPath(DEFAULT_TICKET_PATH).build().toString() else endpoint
     }
 
@@ -46,7 +50,7 @@ object GatewayUrls {
     }
 
     /** Converts an HTTP(S) base URL to the WebSocket URL: `http` becomes `ws`, `https` becomes `wss`. */
-    fun toWebSocketUrl(base: String, path: String = WEBSOCKET_PATH): String {
+    fun toWebSocketUrl(base: String, path: String = GatewayRoutes.WEBSOCKET.path): String {
         val http = resolve(base, path)
         return when {
             http.startsWith("https://", ignoreCase = true) -> "wss://" + http.substring(8)

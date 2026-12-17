@@ -6,6 +6,7 @@ import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
@@ -271,7 +272,7 @@ class WebSocketRpcTransport(
     private fun upgradeAuthMessage(code: Int): String =
         if (ticketEndpoint() == null) {
             "Gateway refused the WebSocket sign-in (HTTP $code). /api/ws needs a ticket: " +
-                "set the ticket endpoint to ${GatewayUrls.DEFAULT_TICKET_PATH}"
+                "set the ticket endpoint to ${GatewayRoutes.WS_TICKET.path}"
         } else {
             "Gateway refused the WebSocket ticket (HTTP $code)"
         }
@@ -283,7 +284,7 @@ class WebSocketRpcTransport(
      */
     private suspend fun buildUpgradeRequest(): Request {
         val builder = Request.Builder().header("Sec-WebSocket-Protocol", RpcMethods.SUBPROTOCOL)
-        var url = GatewayUrls.toWebSocketUrl(base, GatewayUrls.WEBSOCKET_PATH)
+        var url = GatewayUrls.toWebSocketUrl(base, GatewayRoutes.WEBSOCKET.path)
         val ticket = acquireTicket(credentials)
         if (ticket != null) {
             url += "?ticket=" + java.net.URLEncoder.encode(ticket, Charsets.UTF_8)
@@ -296,7 +297,7 @@ class WebSocketRpcTransport(
     /** The configured ticket endpoint. A refreshable grant only works with a ticket, so it gets the default. */
     private fun ticketEndpoint(): String? =
         config.ticketEndpoint?.takeIf { it.isNotBlank() }
-            ?: GatewayUrls.DEFAULT_TICKET_PATH.takeIf { credentials.refreshable }
+            ?: GatewayRoutes.WS_TICKET.path.takeIf { credentials.refreshable }
 
     /**
      * Asks [credentials] for a token (a native grant refreshes here when it is about to expire). Maps
@@ -660,7 +661,7 @@ class WebSocketRpcTransport(
             listener.onStateChanged(ConnectionState.Failed(e.message ?: "Sign in again", authRequired = true))
             throw e
         }
-        return readSessionTranscript(client, base, token, sessionId)
+        return readSessionTranscript(client, base, GatewayRoutes.DASHBOARD_SESSION_MESSAGES, token, sessionId)
     }
 
     override suspend fun createSession(title: String?): String {

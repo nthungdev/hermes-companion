@@ -5,6 +5,7 @@ import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.FakeGateway
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.TestClient
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.testHttpClient
@@ -84,7 +85,7 @@ class NativeSignInContractTest {
         for (call in gateway.httpLog) {
             val path = call.path.substringBefore('?')
             if (path == "/api/ws") assertNull("Authorization on the upgrade", call.headers["Authorization"])
-            if (path != NativeAuthPaths.REFRESH) {
+            if (path != GatewayRoutes.NATIVE_REFRESH.path) {
                 for (rt in refreshTokens) {
                     assertFalse("refresh token sent to ${call.path}", call.body.contains(rt))
                     assertFalse("refresh token in headers of ${call.path}", call.headers.toString().contains(rt))
@@ -151,7 +152,7 @@ class NativeSignInContractTest {
         assertEquals(listOf("fake-refresh-2"), changes.map { it!!.refreshToken })
         val ticketCall = gateway.httpLog.single { it.path == "/api/auth/ws-ticket" }
         assertEquals("Bearer fake-access-2", ticketCall.headers["Authorization"])
-        val refreshCall = gateway.httpLog.single { it.path == NativeAuthPaths.REFRESH }
+        val refreshCall = gateway.httpLog.single { it.path == GatewayRoutes.NATIVE_REFRESH.path }
         assertEquals("fake-refresh-1", Json.parseToJsonElement(refreshCall.body).jsonObject["refresh_token"]!!.jsonPrimitive.content)
         // Rotation: the old refresh token is dead.
         try {
@@ -193,7 +194,7 @@ class NativeSignInContractTest {
         assertTrue(gateway.upgradeRequests.isEmpty())
         // No HTTP/SSE probe follows.
         val paths = gateway.httpLog.map { it.path.substringBefore('?') }.toSet()
-        assertEquals(setOf("/api/auth/ws-ticket", NativeAuthPaths.REFRESH), paths)
+        assertEquals(setOf("/api/auth/ws-ticket", GatewayRoutes.NATIVE_REFRESH.path), paths)
         // A refused ticket does not clear the grant; only a refresh session_expired does.
         assertNotNull(grant.current)
     }
@@ -229,7 +230,7 @@ class NativeSignInContractTest {
         assertEquals(held, grant.current)
         assertEquals(0, fake.ticketCalls.get())
         val paths = gateway.httpLog.map { it.path.substringBefore('?') }.toSet()
-        assertEquals(setOf(NativeAuthPaths.REFRESH), paths)
+        assertEquals(setOf(GatewayRoutes.NATIVE_REFRESH.path), paths)
 
         // Back online: the same refresh token still works.
         fake.refreshStatus = null
