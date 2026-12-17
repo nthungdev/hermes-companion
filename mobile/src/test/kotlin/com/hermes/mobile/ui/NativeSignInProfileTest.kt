@@ -107,6 +107,21 @@ class NativeSignInProfileTest {
     }
 
     @Test
+    fun failedProbeIsRetriedOnSave() {
+        val controller = FakeNativeAuthController(flows = emptySet())
+        withViewModel(controller) { vm ->
+            assertFalse(vm.state.value.nativeSignInAvailable)
+
+            controller.flows = setOf(GatewayAuthFlows.NATIVE_PKCE)
+            vm.saveProfileOnly()
+            advanceUntilIdle()
+
+            assertTrue(vm.state.value.nativeSignInAvailable)
+            assertEquals(2, controller.probed.size)
+        }
+    }
+
+    @Test
     fun followsStoreStatusAndSignsOut() {
         val controller = FakeNativeAuthController(flows = emptySet())
         withViewModel(controller) { vm ->

@@ -28,7 +28,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -85,7 +87,6 @@ class CompanionViewModel(
 
     private var nativeStatuses: Map<String, NativeSignInStatus> = emptyMap()
     private var authFlowsJob: Job? = null
-    private var probedUrl: String? = null
 
     init {
         if (nativeAuth != null) {
@@ -96,11 +97,9 @@ class CompanionViewModel(
                 }
             }
             viewModelScope.launch {
-                // Probe the edited profile's saved gateway whenever it changes.
-                state.collect { current ->
-                    val saved = current.profiles.firstOrNull { it.id == current.editingProfileId }?.gatewayUrl
-                    if (saved != probedUrl) refreshAuthFlows(saved)
-                }
+                // Probe the edited profile's saved gateway whenever it changes. Save, Test and profile
+                // selection probe again while it is not offered, so a failed probe is retried.
+                state.map { current -> savedUrl(current) }.distinctUntilChanged().collect(::refreshAuthFlows)
             }
         }
         viewModelScope.launch {
@@ -163,8 +162,16 @@ class CompanionViewModel(
         _state.update { it.copy(profileName = value, validationError = null) }
 
     /** Asks the gateway at [url] whether it offers native sign-in. */
+    private fun savedUrl(current: CompanionUiState): String? =
+        current.profiles.firstOrNull { it.id == current.editingProfileId }?.gatewayUrl
+
+    /** Probes the saved gateway again if it does not offer native sign-in yet, for example after a failed probe. */
+    private fun retryAuthFlowsIfUnavailable() {
+        val current = _state.value
+        if (!current.nativeSignInAvailable) refreshAuthFlows(savedUrl(current))
+    }
+
     private fun refreshAuthFlows(url: String?) {
-        probedUrl = url
         authFlowsJob?.cancel()
         val controller = nativeAuth ?: return
         if (url.isNullOrBlank()) {
@@ -267,6 +274,7 @@ class CompanionViewModel(
                     hasSavedToken = hasToken,
                     nativeSignIn = nativeStatuses.statusFor(profileId),
                     nativeSignInMessage = null,
+                    nativeSignInAvailable = false,
                     model = target.modelOverride.orEmpty(),
                     ticketEndpoint = target.ticketEndpoint.orEmpty(),
                     health = null,
@@ -274,6 +282,7 @@ class CompanionViewModel(
                     qrPrefilledBanner = null,
                 )
             }
+            retryAuthFlowsIfUnavailable()
             gateway?.reconnectActiveProfile()
         }
     }
@@ -663,6 +672,7 @@ class CompanionViewModel(
         ) {
             gateway?.reconnectActiveProfile()
         }
+        retryAuthFlowsIfUnavailable()
         return saved
     }
 
