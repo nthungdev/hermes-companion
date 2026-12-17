@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"skin":{"name":"default","colors":{},"branding":{}},"skin_etag":"etag-fixture","change_events":true,"heartbeat":true,"replay_epoch":"epoch-fixture","resumed_handshake":false}}}

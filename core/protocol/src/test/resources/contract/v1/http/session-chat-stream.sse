@@ -1,0 +1,35 @@
+event: run.started
+data: {"user_message": {"role": "user", "content": "What is on my calendar today?"}, "runtime": {}, "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 1, "ts": 1765500001.0}
+
+event: message.started
+data: {"message": {"id": "msg_fixture1", "role": "assistant"}, "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 2, "ts": 1765500001.1}
+
+event: assistant.commentary
+data: {"message_id": "msg_fixture1", "text": "Let me check your calendar.", "already_streamed": false, "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 3, "ts": 1765500001.2}
+
+event: tool.started
+data: {"message_id": "msg_fixture1", "tool_name": "calendar_list", "preview": "calendar_list today", "args": {"day": "today"}, "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 4, "ts": 1765500001.3}
+
+: keepalive
+
+event: tool.completed
+data: {"message_id": "msg_fixture1", "tool_name": "calendar_list", "preview": "2 events", "args": {"day": "today"}, "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 5, "ts": 1765500001.7}
+
+event: approval.request
+data: {"command": "rm -rf build/", "description": "Delete the build directory", "event": "approval.request", "run_id": "run_fixture1", "timestamp": 1765500001.8, "message_id": "msg_fixture1", "choices": ["once", "session", "deny"], "session_id": "sess-fixture-1", "seq": 6, "ts": 1765500001.8}
+
+event: assistant.delta
+data: {"message_id": "msg_fixture1", "delta": "You have two meetings: ", "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 7, "ts": 1765500002.0}
+
+event: assistant.delta
+data: {"message_id": "msg_fixture1", "delta": "standup and a review.", "session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 8, "ts": 1765500002.1}
+
+event: assistant.completed
+data: {"session_id": "sess-fixture-1", "message_id": "msg_fixture1", "content": "You have two meetings: standup and a review.", "completed": true, "runtime": {}, "run_id": "run_fixture1", "seq": 9, "ts": 1765500002.2}
+
+event: run.completed
+data: {"session_id": "sess-fixture-1", "message_id": "msg_fixture1", "completed": true, "messages": [], "usage": {"input_tokens": 120, "output_tokens": 24}, "runtime": {}, "run_id": "run_fixture1", "seq": 10, "ts": 1765500002.3}
+
+event: done
+data: {"session_id": "sess-fixture-1", "run_id": "run_fixture1", "seq": 11, "ts": 1765500002.4}
+

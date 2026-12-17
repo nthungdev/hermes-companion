@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"id1","result":{"server_requests":["approval","clarify","sudo","secret"],"declines_not_shown":true,"canonical_clarify_batch":true,"client_activity":false,"client_activity_connection":false,"project_sessions_paging":false,"device_bridge":false,"device_bridge_profiles":false,"device_bridge_connections":false}}

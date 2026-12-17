@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"srq-0a1b2c3d4e5f","method":"approval","params":{"session_id":"sess-fixture-1","request_id":"apr-fixture-1","command":"rm -rf build/","description":"Delete the build directory","choices":["once","session","always","deny"],"allow_permanent":true,"allow_session":true,"tool_name":"terminal","kind":"command"}}

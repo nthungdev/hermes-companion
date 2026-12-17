@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"sess-fixture-1","seq":30,"payload":{"turn_id":"turn-fixture-3"}}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"sess-fixture-1","seq":31,"payload":{"text":"","status":"error","error":"The model provider returned HTTP 529","recoverable":true}}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"error","session_id":"sess-fixture-1","seq":32,"payload":{"message":"Model switch failed: unknown model","code":"model_unavailable"}}}

@@ -1,0 +1,7 @@
+{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"sess-fixture-1","seq":20,"payload":{"turn_id":"turn-fixture-2"}}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"sess-fixture-1","seq":21,"payload":{"text":"Drafting the reply","turn_id":"turn-fixture-2"}}}
+{"jsonrpc":"2.0","id":"srq-1a2b3c4d5e6f","method":"approval","params":{"session_id":"sess-fixture-1","request_id":"apr-fixture-2","command":"send_email","tool_name":"gmail_send","choices":["once","deny"],"allow_session":false,"allow_permanent":false}}
+{"jsonrpc":"2.0","id":"id7","result":{"status":"interrupted","interrupted":true,"turn_isolation":true}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"approval.cancelled","session_id":"sess-fixture-1","seq":22,"payload":{"session_id":"sess-fixture-1","stored_session_id":"stored-fixture-1","reason":"interrupted","cancelled_count":1,"request_ids":["apr-fixture-2"]}}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"request.cancel","session_id":"sess-fixture-1","seq":23,"payload":{"id":"srq-1a2b3c4d5e6f","method":"approval","reason":"interrupted"}}}
+{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"sess-fixture-1","seq":24,"payload":{"text":"Drafting the reply","status":"interrupted","partial":true}}}
