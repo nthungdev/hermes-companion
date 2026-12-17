@@ -1,5 +1,6 @@
 package com.hermes.watch.protocol.auth
 
+import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.transport.await
@@ -84,7 +85,7 @@ class NativeAuthClient(
      * gateway pick its only interactive provider.
      */
     fun authorizeUrl(challenge: String, redirectUri: String, state: String, provider: String? = null): HttpUrl =
-        GatewayUrls.httpUrl(base, NativeAuthPaths.AUTHORIZE).newBuilder()
+        GatewayUrls.httpUrl(base, GatewayRoutes.NATIVE_AUTHORIZE.path).newBuilder()
             .addQueryParameter("code_challenge", challenge)
             .addQueryParameter("code_challenge_method", "S256")
             .addQueryParameter("redirect_uri", redirectUri)
@@ -95,13 +96,13 @@ class NativeAuthClient(
     /** Redeems the code from the loopback redirect. A 400 is [NativeAuthException.InvalidCode]. */
     suspend fun exchange(code: String, verifier: String): NativeTokens {
         val body = JSON.encodeToString(ExchangeRequest.serializer(), ExchangeRequest(code, verifier))
-        return post(NativeAuthPaths.TOKEN, body, isExchange = true, code, verifier)
+        return post(GatewayRoutes.NATIVE_TOKEN.path, body, isExchange = true, code, verifier)
     }
 
     /** Rotates both tokens. A 401 `session_expired` is [NativeAuthException.SessionExpired]. */
     override suspend fun refresh(refreshToken: String): NativeTokens {
         val body = JSON.encodeToString(RefreshRequest.serializer(), RefreshRequest(refreshToken))
-        return post(NativeAuthPaths.REFRESH, body, isExchange = false, refreshToken)
+        return post(GatewayRoutes.NATIVE_REFRESH.path, body, isExchange = false, refreshToken)
     }
 
     private suspend fun post(path: String, body: String, isExchange: Boolean, vararg secrets: String): NativeTokens {

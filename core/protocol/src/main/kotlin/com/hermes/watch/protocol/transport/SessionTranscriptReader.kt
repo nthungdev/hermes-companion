@@ -1,6 +1,7 @@
 package com.hermes.watch.protocol.transport
 
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayRoute
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TranscriptMessage
@@ -21,6 +22,7 @@ private const val MAX_TRANSCRIPT_BYTES = 4L * 1024 * 1024
 internal suspend fun readSessionTranscript(
     client: OkHttpClient,
     base: String,
+    route: GatewayRoute,
     token: String?,
     sessionId: String,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -28,7 +30,7 @@ internal suspend fun readSessionTranscript(
     require(sessionId.isNotBlank() && sessionId != "." && sessionId != "..") { "Invalid session id" }
     val segment = sessionPathSegment(sessionId)
     // The Hermes session API returns its latest page in chronological display order.
-    val path = "/api/sessions/$segment/messages?order=latest&limit=500&include_compacted=true&tool_preview_chars=256"
+    val path = route.expand(segment) + "?order=latest&limit=500&include_compacted=true&tool_preview_chars=256"
     redactingIo("Read session transcript", token) {
         val request = Request.Builder().url(GatewayUrls.httpUrl(base, path))
         token?.takeIf { it.isNotEmpty() }?.let { request.header("Authorization", "Bearer $it") }

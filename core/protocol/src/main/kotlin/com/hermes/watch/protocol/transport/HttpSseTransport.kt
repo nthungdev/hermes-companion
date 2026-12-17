@@ -4,6 +4,7 @@ import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
@@ -83,13 +84,13 @@ class HttpSseTransport(
     private class ActiveTurn(val turnId: String, @Volatile var call: Call, @Volatile var job: Job? = null)
 
     override suspend fun connect(): ConnectionState.Connected {
-        val health = get("/health", auth = false).use { response ->
+        val health = get(GatewayRoutes.HEALTH.path, auth = false).use { response ->
             if (!response.isSuccessful) {
                 throw GatewayException("Health check failed with HTTP ${response.code}", httpCode = response.code)
             }
             decodeOrNull(HealthResponse.serializer(), response.body.string()) ?: HealthResponse()
         }
-        val models = get("/v1/models", auth = true).use { response ->
+        val models = get(GatewayRoutes.MODELS.path, auth = true).use { response ->
             when {
                 response.code == 401 || response.code == 403 ->
                     throw GatewayException("Unauthorized (HTTP ${response.code}): check the API key", httpCode = response.code)
@@ -119,7 +120,7 @@ class HttpSseTransport(
 
     override suspend fun listSessions(limit: Int): List<SessionSummary> {
         val remote = redactingIo("List sessions", config.token) {
-            get("/api/sessions?limit=$limit", auth = true).use { response ->
+            get(GatewayRoutes.SESSIONS_LIST.path + "?limit=$limit", auth = true).use { response ->
                 when (response.code) {
                     404, 405, 501 -> null
                     in 200..299 -> parseSessionList(response.body.string())
@@ -134,7 +135,7 @@ class HttpSseTransport(
 
     override suspend fun getTranscript(sessionId: String): SessionTranscript {
         if (completionsMode) return SessionTranscript.Unavailable
-        val transcript = readSessionTranscript(client, base, config.token, sessionId, ioDispatcher)
+        val transcript = readSessionTranscript(client, base, GatewayRoutes.SESSION_MESSAGES, config.token, sessionId, ioDispatcher)
         if (transcript is SessionTranscript.Available) knownSessions += sessionId
         return transcript
     }
@@ -163,7 +164,7 @@ class HttpSseTransport(
 
     /** Returns the status code and the error code or message, if any. */
     private suspend fun postSession(body: CreateSessionBody): Pair<Int, String?> =
-        post("/api/sessions", json.encodeToString(CreateSessionBody.serializer(), body)).use { response ->
+        post(GatewayRoutes.SESSIONS_CREATE.path, json.encodeToString(CreateSessionBody.serializer(), body)).use { response ->
             val text = response.body.string()
             val error = decodeOrNull(ApiErrorEnvelope.serializer(), text)?.error
             response.code to (error?.code ?: error?.message)
@@ -285,7 +286,7 @@ class HttpSseTransport(
     }
 
     private fun sessionStreamCall(sessionId: String, text: String, model: String?): Call {
-        val path = "/api/sessions/${sessionPathSegment(sessionId)}/chat/stream"
+        val path = GatewayRoutes.SESSION_CHAT_STREAM.expand(sessionPathSegment(sessionId))
         val body = json.encodeToString(ChatStreamBody.serializer(), ChatStreamBody(message = text, model = model))
         return streamClient.newCall(postRequest(path, body, sse = true))
     }
@@ -299,7 +300,7 @@ class HttpSseTransport(
             messages = messages,
             stream = true,
         )
-        return streamClient.newCall(postRequest("/v1/chat/completions", json.encodeToString(ChatCompletionRequest.serializer(), request), sse = true))
+        return streamClient.newCall(postRequest(GatewayRoutes.CHAT_COMPLETIONS.path, json.encodeToString(ChatCompletionRequest.serializer(), request), sse = true))
     }
 
     override suspend fun resumeSession(sessionId: String) {

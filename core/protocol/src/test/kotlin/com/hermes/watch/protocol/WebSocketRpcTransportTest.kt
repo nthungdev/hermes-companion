@@ -98,7 +98,7 @@ class WebSocketRpcTransportTest {
     fun legacyTicketPathIsMappedToAuthWsTicket() = runBlocking {
         gateway.routes["POST /api/auth/ws-ticket"] = { MockResponse().setBody("""{"ticket":"tk-legacy"}""") }
 
-        client.connect(config(ticket = GatewayUrls.LEGACY_TICKET_PATH)).getOrThrow()
+        client.connect(config(ticket = "/api/ws/ticket")).getOrThrow()
 
         assertEquals("/api/auth/ws-ticket", gateway.server.takeRequest().path)
         assertEquals("/api/ws?ticket=tk-legacy", gateway.upgradeRequests.single().path)
