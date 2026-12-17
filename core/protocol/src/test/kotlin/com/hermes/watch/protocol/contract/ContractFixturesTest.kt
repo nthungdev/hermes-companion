@@ -119,6 +119,23 @@ class ContractFixturesTest {
         assertTrue(SchemaCheck.violations(result, json("""{"choice":"allow_once"}""")).single().contains("not one of"))
     }
 
+    @Test
+    fun schemaCheckNeverPassesASchemaItCannotRead() {
+        val any = json("""{"a":1}""")
+        assertEquals(emptyList<String>(), SchemaCheck.violations(json("true"), any))
+        assertEquals(listOf("$ is not allowed"), SchemaCheck.violations(json("false"), any))
+        assertEquals(
+            listOf("$ schema uses unsupported keyword \$ref"),
+            SchemaCheck.violations(json("""{"${'$'}ref":"#/components/schemas/X"}"""), any),
+        )
+        assertEquals(
+            listOf("$ schema uses unsupported type decimal", "$ is not decimal"),
+            SchemaCheck.violations(json("""{"type":"decimal"}"""), json("1")),
+        )
+        assertEquals(emptyList<String>(), SchemaCheck.violations(json("""{"type":"integer"}"""), json("1.0")))
+        assertEquals(listOf("$ is not integer"), SchemaCheck.violations(json("""{"type":"integer"}"""), json("1.5")))
+    }
+
     /**
      * Names the legacy dialect uses that 1.0.3 does not define. The `v1` dialect replaces each one;
      * when a name leaves the legacy dialect or appears upstream, this list must change with it.
@@ -178,10 +195,16 @@ class ContractFixturesTest {
             .resolve("core/protocol/src/test/resources/contract")
         val forbidden = listOf(
             Regex("https?://"), Regex("\\beyJ[A-Za-z0-9_-]{10,}"), Regex("\\bsk-[A-Za-z0-9]{8,}"),
-            Regex("(?i)bearer\\s+[A-Za-z0-9._-]{8,}"), Regex("(?i)hungnguyen|\\.app\\b|@[a-z0-9-]+\\.[a-z]{2,}"),
+            Regex("(?i)bearer\\s+[A-Za-z0-9._-]{8,}"),
+            // Email addresses and host names on public or tailnet suffixes.
+            Regex("(?i)@[a-z0-9-]+\\.[a-z]{2,}"),
+            Regex("(?i)\\b[a-z0-9-]+\\.(com|net|org|io|dev|app|cloud|ts\\.net)\\b"),
         )
-        val hits = dir.walkTopDown().filter { it.isFile && it.name != "README.md" }.flatMap { file ->
-            forbidden.filter { it.containsMatchIn(file.readText()) }.map { "${file.relativeTo(dir)}: $it" }
+        // openrpc-pinned.json is generated from upstream by openrpc.py, so only hand-written fixtures are scanned.
+        val handWritten = dir.walkTopDown().filter { it.isFile && it.name != "README.md" && it.name != "openrpc-pinned.json" }
+        val hits = handWritten.flatMap { file ->
+            val text = file.readText()
+            forbidden.filter { it.containsMatchIn(text) }.map { "${file.relativeTo(dir)}: $it" }
         }.toList()
         assertEquals(emptyList<String>(), hits)
     }
