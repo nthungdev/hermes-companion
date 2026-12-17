@@ -228,6 +228,11 @@ sealed interface TurnEvent {
     val seq: Long?
     val replayEpoch: String?
 
+    /**
+     * A numbered event of the turn that the app does not show, such as `thinking.delta` or `session.info`.
+     * It only moves the replay cursor, so a jump in [seq] still means events were lost.
+     */
+    data class Progress(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class TurnStarted(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class ToolStarted(

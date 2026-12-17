@@ -466,7 +466,14 @@ class WebSocketRpcTransport internal constructor(
             if (session != null && p.turnId != null) sessionTurns.put(session, p.turnId)
             val turnId = p.turnId ?: session?.let { sessionTurns.get(it) } ?: turn?.turnId
             val wire = if (turnId != p.turnId) p.copy(turnId = turnId) else p
-            val event = dialect.toTurnEvent(wire, c.approvalsSupported == true, epoch) ?: return
+            // The gateway numbers every event of a session, shown or not. A numbered event the app does
+            // not show still moves the turn's cursor, so the next shown event is not mistaken for a gap.
+            val event = dialect.toTurnEvent(wire, c.approvalsSupported == true, epoch)
+                ?: if (seq != null && session != null && turnId != null) {
+                    TurnEvent.Progress(session, turnId, seq, epoch)
+                } else {
+                    return
+                }
             if (session != null && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
                 sessionTurns.remove(session)
             }

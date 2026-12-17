@@ -308,7 +308,7 @@ class DemoHermesGatewayClient(
             current
         }
         return when (event) {
-            is TurnEvent.TurnStarted -> base
+            is TurnEvent.TurnStarted, is TurnEvent.Progress -> base
             is TurnEvent.Commentary -> base.copy(statusLine = event.text)
             is TurnEvent.ToolStarted -> base.copy(
                 phase = TurnPhase.RUNNING_TOOL,

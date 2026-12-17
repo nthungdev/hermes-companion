@@ -435,6 +435,7 @@ class ConversationViewModel(
         if (turnId != null && event.turnId != turnId) return
 
         when (event) {
+            is TurnEvent.Progress -> Unit
             is TurnEvent.TurnStarted -> _state.update {
                 if (it.phase == ConversationPhase.SUBMITTING) it.copy(phase = ConversationPhase.THINKING) else it
             }

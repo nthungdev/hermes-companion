@@ -35,7 +35,7 @@ object TurnAssembler {
     }
 
     private fun apply(s: TurnSnapshot, e: TurnEvent): TurnSnapshot = when (e) {
-        is TurnEvent.TurnStarted -> s
+        is TurnEvent.TurnStarted, is TurnEvent.Progress -> s
         is TurnEvent.Commentary -> s.copy(statusLine = e.text)
         is TurnEvent.ToolStarted -> {
             val tool = ToolStatus(e.callId, e.toolName, e.summary, ToolStatus.State.RUNNING)
@@ -100,7 +100,7 @@ object TurnAssembler {
      */
     private fun clearInformationalApproval(s: TurnSnapshot, e: TurnEvent): TurnSnapshot {
         val pending = s.pendingApproval ?: return s
-        if (pending.actionable || e is TurnEvent.ApprovalRequested || e is TurnEvent.Commentary) return s
+        if (pending.actionable || e is TurnEvent.ApprovalRequested || e is TurnEvent.Commentary || e is TurnEvent.Progress) return s
         val cleared = s.copy(pendingApproval = null)
         return cleared.copy(phase = idlePhase(cleared))
     }

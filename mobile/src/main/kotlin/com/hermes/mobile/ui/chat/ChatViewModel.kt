@@ -1390,7 +1390,7 @@ class ChatViewModel internal constructor(
         val previousApproval = live.pendingApproval
         if (previousApproval?.actionable == false &&
             event !is TurnEvent.ApprovalRequested && event !is TurnEvent.ApprovalResolved &&
-            event !is TurnEvent.Commentary
+            event !is TurnEvent.Commentary && event !is TurnEvent.Progress
         ) {
             live = live.copy(phase = TurnPhase.THINKING, pendingApproval = null)
         }
@@ -1413,6 +1413,8 @@ class ChatViewModel internal constructor(
         var completedReplyMessage: ChatMessage? = null
         _state.update { state ->
             when (event) {
+                // Only the cursor moves, below.
+                is TurnEvent.Progress -> state.copy(liveTurn = live)
                 is TurnEvent.TurnStarted -> state.copy(
                     submitting = false,
                     liveTurn = live.copy(phase = TurnPhase.THINKING, statusLine = "Thinking..."),
