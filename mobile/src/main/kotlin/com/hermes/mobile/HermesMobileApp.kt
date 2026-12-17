@@ -98,9 +98,9 @@ class MobileContainer(private val context: Context) {
         NativeGrantKeepAlive(nativeGrantStore, nativeCredentials, WorkManagerKeepAliveScheduler(context))
     }
 
-    /** Schedules the grant keep-alive job while any profile is signed in. */
+    /** Schedules the grant keep-alive job while any profile is signed in. Needs no main thread. */
     fun startNativeGrantKeepAlive() {
-        nativeGrantKeepAlive.watch(appScope)
+        nativeGrantKeepAlive.watch(CoroutineScope(appScope.coroutineContext + Dispatchers.Default))
     }
 
     private suspend fun reconnectIfActive(profileId: String) {
@@ -126,7 +126,8 @@ class MobileContainer(private val context: Context) {
             .build()
         RoomChatHistoryRepository(database, configStore).also { history ->
             // Reconcile deletions on startup, including a process stopped between DataStore and Room writes.
-            appScope.launch { history.purgeDeletedProfiles() }
+            // Off the main thread: Room parks one of its shared IO threads until the caller resumes.
+            appScope.launch(Dispatchers.IO) { history.purgeDeletedProfiles() }
         }
     }
 
