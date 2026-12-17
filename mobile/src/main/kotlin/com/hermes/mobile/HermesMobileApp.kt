@@ -9,13 +9,18 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.glance.appwidget.updateAll
 import androidx.room.Room
+import androidx.work.Configuration
 import com.hermes.mobile.auth.DataStoreNativeGrantStore
 import com.hermes.mobile.auth.NativeCredentials
+import com.hermes.mobile.auth.NativeGrantKeepAlive
+import com.hermes.mobile.auth.NativeGrantKeepAliveHost
 import com.hermes.mobile.auth.NativeGrantRepository
 import com.hermes.mobile.auth.NativeSignInHost
 import com.hermes.mobile.auth.NativeSignInManager
 import com.hermes.mobile.auth.OkHttpGatewayAuthFlows
+import com.hermes.mobile.auth.OkHttpGatewayLogout
 import com.hermes.mobile.auth.OkHttpNativeAuthApi
+import com.hermes.mobile.auth.WorkManagerKeepAliveScheduler
 import com.hermes.mobile.data.DataStoreMobileConfigRepository
 import com.hermes.mobile.data.DemoHermesGatewayClient
 import com.hermes.mobile.data.MobileConfigRepository
@@ -85,7 +90,17 @@ class MobileContainer(private val context: Context) {
             scope = appScope,
             onSignedIn = { id -> reconnectIfActive(id) },
             onSignedOut = { id -> reconnectIfActive(id) },
+            logout = OkHttpGatewayLogout(httpClient),
         )
+    }
+
+    val nativeGrantKeepAlive: NativeGrantKeepAlive by lazy {
+        NativeGrantKeepAlive(nativeGrantStore, nativeCredentials, WorkManagerKeepAliveScheduler(context))
+    }
+
+    /** Schedules the grant keep-alive job while any profile is signed in. Needs no main thread. */
+    fun startNativeGrantKeepAlive() {
+        nativeGrantKeepAlive.watch(CoroutineScope(appScope.coroutineContext + Dispatchers.Default))
     }
 
     private suspend fun reconnectIfActive(profileId: String) {
@@ -111,7 +126,8 @@ class MobileContainer(private val context: Context) {
             .build()
         RoomChatHistoryRepository(database, configStore).also { history ->
             // Reconcile deletions on startup, including a process stopped between DataStore and Room writes.
-            appScope.launch { history.purgeDeletedProfiles() }
+            // Off the main thread: Room parks one of its shared IO threads until the caller resumes.
+            appScope.launch(Dispatchers.IO) { history.purgeDeletedProfiles() }
         }
     }
 
@@ -198,13 +214,19 @@ class MobileContainer(private val context: Context) {
     fun startSurfaceSync() = surfaceSync.start()
 }
 
-class HermesMobileApp : Application(), NativeSignInHost {
+class HermesMobileApp : Application(), NativeSignInHost, NativeGrantKeepAliveHost, Configuration.Provider {
     val container: MobileContainer by lazy { MobileContainer(this) }
 
     override val nativeSignInManager: NativeSignInManager get() = container.nativeSignIn
 
+    override val nativeGrantKeepAlive: NativeGrantKeepAlive get() = container.nativeGrantKeepAlive
+
+    /** WorkManager initializes on first use with this configuration; the manifest drops its startup initializer. */
+    override val workManagerConfiguration: Configuration get() = Configuration.Builder().build()
+
     override fun onCreate() {
         super.onCreate()
         container.startSurfaceSync()
+        container.startNativeGrantKeepAlive()
     }
 }
