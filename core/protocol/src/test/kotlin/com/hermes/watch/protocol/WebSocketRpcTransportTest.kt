@@ -54,7 +54,7 @@ class WebSocketRpcTransportTest {
         val connected = result.getOrThrow()
         assertEquals(TransportMode.WEBSOCKET_RPC, connected.mode)
         assertTrue(connected.approvalsSupported)
-        assertEquals("0.21.5", connected.runtime.serverVersion)
+        assertEquals("1.0.3", connected.runtime.serverVersion)
         assertEquals("hermes-gateway-v1", connected.runtime.protocol)
         assertEquals(listOf("hermes-agent", "gpt-x"), connected.runtime.models)
         assertEquals(connected, client.connectionState.value)
@@ -100,7 +100,7 @@ class WebSocketRpcTransportTest {
 
         client.connect(config(ticket = "/api/ws/ticket")).getOrThrow()
 
-        assertEquals("/api/auth/ws-ticket", gateway.server.takeRequest().path)
+        assertEquals("/api/auth/ws-ticket", gateway.takeRequestExcludingStatus().path)
         assertEquals("/api/ws?ticket=tk-legacy", gateway.upgradeRequests.single().path)
     }
 
@@ -115,7 +115,7 @@ class WebSocketRpcTransportTest {
         assertEquals(401, error.httpCode)
         assertTrue(error.message!!.contains("refused the token"))
         assertTrue(gateway.upgradeRequests.isEmpty())
-        assertEquals(1, gateway.server.requestCount)
+        assertEquals(1, gateway.requestCountExcludingStatus)
     }
 
     @Test
@@ -130,7 +130,7 @@ class WebSocketRpcTransportTest {
         assertEquals(403, error.httpCode)
         assertTrue(error.message!!.contains("refused the WebSocket ticket"))
         // Ticket POST plus the upgrade; no HTTP/SSE health probe follows.
-        assertEquals(2, gateway.server.requestCount)
+        assertEquals(2, gateway.requestCountExcludingStatus)
     }
 
     @Test
@@ -145,7 +145,7 @@ class WebSocketRpcTransportTest {
         val result = client.connect(config(ticket = "/api/auth/ws-ticket"))
 
         assertEquals(307, (result.exceptionOrNull() as? GatewayException)?.httpCode)
-        assertEquals(1, gateway.server.requestCount)
+        assertEquals(1, gateway.requestCountExcludingStatus)
         assertTrue(gateway.upgradeRequests.isEmpty())
     }
 
@@ -561,8 +561,8 @@ class WebSocketRpcTransportTest {
         assertTrue(!state.reason.contains("secret-token-123"))
         assertTrue((result.exceptionOrNull() as GatewayException).authFailed)
         // Only the upgrade reached the server: no HTTP/SSE health probe or session call followed.
-        assertEquals(1, gateway.server.requestCount)
-        assertEquals("/api/ws", gateway.server.takeRequest().path)
+        assertEquals(1, gateway.requestCountExcludingStatus)
+        assertEquals("/api/ws", gateway.takeRequestExcludingStatus().path)
     }
 
     @Test

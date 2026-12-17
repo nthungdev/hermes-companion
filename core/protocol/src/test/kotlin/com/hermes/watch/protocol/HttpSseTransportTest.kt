@@ -33,7 +33,7 @@ class HttpSseTransportTest {
         gateway = FakeGateway()
         gateway.upgradeStatus = 404
         gateway.routes["GET /health"] = {
-            MockResponse().setBody("""{"status":"ok","platform":"hermes-agent","version":"0.21.5"}""")
+            MockResponse().setBody("""{"status":"ok","platform":"hermes-agent","version":"1.0.3"}""")
         }
         gateway.routes["GET /v1/models"] = { request ->
             requests += request
@@ -95,7 +95,7 @@ class HttpSseTransportTest {
         assertEquals("Bearer secret-token-123", request.getHeader("Authorization"))
         assertEquals("latest", request.requestUrl?.queryParameter("order"))
         assertEquals("true", request.requestUrl?.queryParameter("include_compacted"))
-        assertEquals(4, gateway.server.requestCount)
+        assertEquals(4, gateway.requestCountExcludingStatus)
 
         gateway.routes["POST /api/sessions/existing%20%2F%20inbox/chat/stream"] = { request ->
             requests += request
@@ -103,7 +103,7 @@ class HttpSseTransportTest {
         }
         client.submitPrompt(id, "Read it now.")
         assertEquals(TurnPhase.COMPLETED, client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }?.phase)
-        assertEquals(5, gateway.server.requestCount)
+        assertEquals(5, gateway.requestCountExcludingStatus)
         assertTrue(requests.last().path.orEmpty().endsWith("/chat/stream"))
     }
 
@@ -147,7 +147,7 @@ class HttpSseTransportTest {
         val connected = client.connect(config()).getOrThrow()
         assertEquals(TransportMode.HTTP_SSE, connected.mode)
         assertFalse(connected.approvalsSupported)
-        assertEquals("0.21.5", connected.runtime.serverVersion)
+        assertEquals("1.0.3", connected.runtime.serverVersion)
         assertEquals(listOf("hermes-agent"), connected.runtime.models)
         assertEquals(1, gateway.upgradeRequests.size)
 
@@ -255,7 +255,7 @@ class HttpSseTransportTest {
         val health = client.healthCheck(config())
         assertTrue(health.ok)
         assertEquals(TransportMode.HTTP_SSE, health.mode)
-        assertEquals("0.21.5", health.serverVersion)
+        assertEquals("1.0.3", health.serverVersion)
         assertEquals(0L, health.latencyMs)
         assertEquals(ConnectionState.Disconnected, client.connectionState.value)
     }
