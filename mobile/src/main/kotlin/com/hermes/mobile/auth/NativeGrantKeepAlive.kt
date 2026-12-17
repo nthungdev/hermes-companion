@@ -131,8 +131,9 @@ class WorkManagerKeepAliveScheduler(private val context: Context) : KeepAliveSch
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
             .build()
-        // KEEP: an app restart must not push the next run out by another full period.
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        // UPDATE keeps the job's schedule, so a new sign-in or an app restart does not push the next
+        // run out by another full period, and still applies a changed spec from a newer app version.
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     override fun cancel() {
