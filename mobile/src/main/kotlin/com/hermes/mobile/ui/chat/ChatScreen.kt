@@ -936,7 +936,7 @@ private fun ApprovalCard(
     }
 }
 
-private fun buildConnectionSubtitle(connectionState: ConnectionState, demoMode: Boolean): String {
+internal fun buildConnectionSubtitle(connectionState: ConnectionState, demoMode: Boolean): String {
     val prefix = if (demoMode) "Demo · " else ""
     return prefix + when (connectionState) {
         ConnectionState.Disconnected -> "Not connected"
@@ -944,7 +944,8 @@ private fun buildConnectionSubtitle(connectionState: ConnectionState, demoMode: 
         is ConnectionState.Connected -> {
             val modeName = if (connectionState.mode == TransportMode.WEBSOCKET_RPC) "WebSocket RPC" else "HTTP/SSE"
             val approvalNote = if (connectionState.approvalsSupported) "approvals on" else "approvals read-only"
-            "$modeName ($approvalNote)"
+            val versionNote = if (connectionState.warning != null) " · untested gateway version" else ""
+            "$modeName ($approvalNote)$versionNote"
         }
         is ConnectionState.Reconnecting -> "Reconnecting (attempt ${connectionState.attempt})..."
         is ConnectionState.Failed -> "Connection failed: ${connectionState.reason}"

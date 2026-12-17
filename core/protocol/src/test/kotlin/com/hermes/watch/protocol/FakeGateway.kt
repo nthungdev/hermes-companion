@@ -23,6 +23,10 @@ import java.util.concurrent.TimeUnit
  * WebSocket (handshake answered automatically) and any HTTP route registered in [routes].
  */
 class FakeGateway {
+    companion object {
+        const val STATUS_PATH = "/api/status"
+    }
+
     val server = MockWebServer()
     val json = Json { ignoreUnknownKeys = true }
 
@@ -34,6 +38,14 @@ class FakeGateway {
     @Volatile var beforeReady: ((WebSocket) -> Unit)? = null
     @Volatile var sendReady = true
     @Volatile var replayEpoch = "ep-1"
+
+    /** What `gateway.ready` and `runtime.describe` report. A null version is left out of both. */
+    @Volatile var serverVersion: String? = "1.0.3"
+    @Volatile var readyProtocol = "hermes-gateway-v1"
+    @Volatile var describeCapabilities: List<String> = emptyList()
+
+    /** When set, the upgrade response carries this `Sec-WebSocket-Protocol`. */
+    @Volatile var acceptedSubprotocol: String? = null
 
     /** Handlers for client requests by method, after the handshake methods. */
     val rpcHandlers = mutableMapOf<String, (WebSocket, JsonObject) -> Unit>()
@@ -62,7 +74,9 @@ class FakeGateway {
                 if (path == "/api/ws") {
                     upgradeRequests += request
                     upgradeStatus?.let { return MockResponse().setResponseCode(it) }
-                    return MockResponse().withWebSocketUpgrade(serverListener)
+                    val upgrade = MockResponse()
+                    acceptedSubprotocol?.let { upgrade.setHeader("Sec-WebSocket-Protocol", it) }
+                    return upgrade.withWebSocketUpgrade(serverListener)
                 }
                 val route = routes["${request.method} $path"]
                 return route?.invoke(request) ?: MockResponse().setResponseCode(404)
@@ -72,6 +86,26 @@ class FakeGateway {
     }
 
     val baseUrl: String get() = server.url("/").toString()
+
+    /** Requests other than the version gate's public `GET /api/status` probe. */
+    val requestCountExcludingStatus: Int get() = httpLog.count { it.path.substringBefore('?') != STATUS_PATH }
+
+    /** The next request that is not the `/api/status` probe. */
+    fun takeRequestExcludingStatus(): RecordedRequest {
+        while (true) {
+            val request = server.takeRequest(5, TimeUnit.SECONDS) ?: error("No request")
+            if (request.path.orEmpty().substringBefore('?') != STATUS_PATH) return request
+        }
+    }
+
+    /** Serves `/api/status` as a 1.0.3 gateway would, with [version] (omitted when null). */
+    fun serveStatus(version: String? = "1.0.3", authFlows: List<String> = listOf("cookie", "native_pkce")) {
+        val versionField = version?.let { "\"version\":\"$it\"," }.orEmpty()
+        val flows = authFlows.joinToString(",") { "\"$it\"" }
+        routes["GET $STATUS_PATH"] = {
+            MockResponse().setBody("{$versionField\"auth_required\":true,\"auth_flows\":[$flows]}")
+        }
+    }
 
     private val openSockets = CopyOnWriteArrayList<WebSocket>()
 
@@ -92,7 +126,12 @@ class FakeGateway {
             sockets += webSocket
             openSockets += webSocket
             beforeReady?.invoke(webSocket)
-            if (sendReady) webSocket.send("""{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"hermes-gateway-v1","server_version":"0.21.5","replay_epoch":"$replayEpoch"}}""")
+            val version = serverVersion?.let { ""","server_version":"$it"""" }.orEmpty()
+            if (sendReady) {
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"gateway.ready","params":{"protocol":"$readyProtocol"$version,"replay_epoch":"$replayEpoch"}}""",
+                )
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -108,11 +147,17 @@ class FakeGateway {
                 )
                 "runtime.describe" -> reply(
                     webSocket, frame,
-                    """{"version":"0.21.5","models":["hermes-agent","gpt-x"],"default_model":"hermes-agent"}""",
+                    describeResult(),
                 )
                 else -> rpcHandlers[method]?.invoke(webSocket, frame)
             }
         }
+    }
+
+    private fun describeResult(): String {
+        val version = serverVersion?.let { """"version":"$it",""" }.orEmpty()
+        val capabilities = JsonArray(describeCapabilities.map(::JsonPrimitive))
+        return """{$version"models":["hermes-agent","gpt-x"],"default_model":"hermes-agent","capabilities":$capabilities}"""
     }
 
     fun reply(ws: WebSocket, request: JsonObject, resultJson: String) {

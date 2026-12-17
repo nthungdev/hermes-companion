@@ -89,6 +89,8 @@ internal data class RuntimeDescription(
     val version: String?,
     val models: List<String>,
     val defaultModel: String?,
+    /** `capabilities` names; empty when the result lists none. */
+    val capabilities: Set<String> = emptySet(),
 )
 
 /** A turn event as the wire carries it, before de-duplication and mapping. */

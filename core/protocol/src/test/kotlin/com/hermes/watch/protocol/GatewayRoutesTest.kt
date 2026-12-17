@@ -92,6 +92,7 @@ class GatewayRoutesTest {
         val expected = setOf(
             "GET" to "/api/ws",
             "POST" to "/api/auth/ws-ticket",
+            "GET" to "/api/status",
             "GET" to "/auth/native/authorize",
             "POST" to "/auth/native/token",
             "POST" to "/auth/native/refresh",

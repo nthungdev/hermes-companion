@@ -108,6 +108,8 @@ class TicketOriginTest {
         assertTrue(failure is GatewayException)
         assertTrue(failure!!.message!!.contains("not on the gateway origin"))
         assertEquals(0, evil.requestCount)
-        assertEquals(0, gateway.server.requestCount)
+        // Only the public version probe reached the gateway, without a credential.
+        assertEquals(0, gateway.requestCountExcludingStatus)
+        gateway.httpLog.forEach { assertNull(it.headers["Authorization"]) }
     }
 }

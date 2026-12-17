@@ -36,6 +36,11 @@ import java.util.concurrent.TimeUnit
  * Default [HermesGatewayClient]. Tries the WebSocket transport first and falls back to HTTP/SSE when
  * the upgrade looks unsupported (HTTP 400, 404, 405, 426 or 501, or no `gateway.ready`).
  *
+ * A version gate runs around every connect. Before it, the client reads the public `/api/status` and
+ * refuses a version outside [SupportedGateway]. After it, the client refuses a WebSocket protocol other
+ * than [SupportedGateway.PROTOCOL], and checks the version the transport reported when `/api/status`
+ * gave none. A refusal is a [GatewayException.Unsupported] and never falls back to HTTP/SSE.
+ *
  * Every dependency that affects timing is injectable so tests are deterministic.
  */
 class DefaultHermesGatewayClient(
@@ -90,12 +95,19 @@ class DefaultHermesGatewayClient(
     @Volatile private var transport: GatewayTransport? = null
     @Volatile private var config: GatewayConfig? = null
 
+    private val statusProbe = GatewayStatusProbe(httpClient, timings.handshakeTimeoutMs)
+
+    /** The current connection's gate result, applied again to the Connected states of reconnects. */
+    @Volatile private var gate: Gate? = null
+
+    private class Gate(val compatibility: GatewayCompatibility, val authFlows: Set<String>)
+
     override suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected> = connectMutex.withLock {
         closeTransport()
         this.config = config
         _state.value = ConnectionState.Connecting
         try {
-            val connected = openTransport(config) { transport -> this.transport = transport }
+            val connected = gatedOpen(config) { transport -> this.transport = transport }
             _state.value = connected
             Result.success(connected)
         } catch (e: CancellationException) {
@@ -104,9 +116,64 @@ class DefaultHermesGatewayClient(
         } catch (e: Exception) {
             transport = null
             val reason = Redaction.redact(e.message ?: e.javaClass.simpleName, config.token)
-            _state.value = ConnectionState.Failed(reason, authRequired = e is AuthRequiredException)
+            _state.value = ConnectionState.Failed(
+                reason,
+                authRequired = e is AuthRequiredException,
+                unsupportedGateway = e is GatewayException.Unsupported,
+            )
             Result.failure(if (e is GatewayException) e else GatewayException(reason))
         }
+    }
+
+    /**
+     * Runs the version gate around [openTransport] and returns the Connected state with the gate's
+     * result and the gateway's features. Throws [GatewayException.Unsupported] before opening a
+     * transport, or after closing the one it opened.
+     */
+    private suspend fun gatedOpen(
+        config: GatewayConfig,
+        listener: TransportListener? = null,
+        install: (GatewayTransport) -> Unit,
+    ): ConnectionState.Connected {
+        val status = statusProbe.fetch(config.baseUrl)
+        status?.version?.let { version ->
+            (SupportedGateway.checkVersion(version) as? GatewayCompatibility.Unsupported)?.let { throw it.toException() }
+        }
+        var opened: GatewayTransport? = null
+        val connected = openTransport(config, listener) { transport ->
+            opened = transport
+            install(transport)
+        }
+        val compatibility = try {
+            verify(connected, status)
+        } catch (e: GatewayException.Unsupported) {
+            opened?.close()
+            throw e
+        }
+        val gate = Gate(compatibility, status?.authFlows.orEmpty())
+        if (listener == null) this.gate = gate
+        return withGate(connected, gate)
+    }
+
+    /** The post-connect half of the gate. Throws [GatewayException.Unsupported]. */
+    private fun verify(connected: ConnectionState.Connected, status: GatewayStatus?): GatewayCompatibility {
+        val reportedVersion = status?.version ?: connected.runtime.serverVersion
+        if (connected.mode == TransportMode.WEBSOCKET_RPC) {
+            SupportedGateway.checkProtocol(connected.runtime.protocol, reportedVersion)?.let { throw it.toException() }
+        }
+        val compatibility = SupportedGateway.checkVersion(reportedVersion)
+        if (compatibility is GatewayCompatibility.Unsupported) throw compatibility.toException()
+        return compatibility
+    }
+
+    private fun withGate(connected: ConnectionState.Connected, gate: Gate?): ConnectionState.Connected {
+        if (gate == null) return connected
+        val features = GatewayFeatures(
+            authFlows = gate.authFlows,
+            capabilities = connected.runtime.capabilities,
+            approvals = connected.approvalsSupported,
+        )
+        return connected.copy(compatibility = gate.compatibility, features = features)
     }
 
     /** Opens WebSocket first, then HTTP/SSE when allowed. [install] runs before the transport connects. */
@@ -154,7 +221,9 @@ class DefaultHermesGatewayClient(
         }
 
         override fun onStateChanged(state: ConnectionState) {
-            if (bound != null && transport === bound) _state.value = state
+            if (bound != null && transport === bound) {
+                _state.value = if (state is ConnectionState.Connected) withGate(state, gate) else state
+            }
         }
     }
 
@@ -184,6 +253,7 @@ class DefaultHermesGatewayClient(
     private suspend fun closeTransport() {
         val t = transport
         transport = null
+        gate = null
         t?.close()
     }
 
@@ -210,10 +280,19 @@ class DefaultHermesGatewayClient(
         }
         var probe: GatewayTransport? = null
         return try {
-            val connected = openTransport(config, noop) { probe = it }
-            HealthResult(true, connected.mode, latency, connected.runtime.serverVersion ?: health.version, "OK")
+            val connected = gatedOpen(config, noop) { probe = it }
+            HealthResult(
+                ok = true,
+                mode = connected.mode,
+                latencyMs = latency,
+                serverVersion = connected.compatibility?.serverVersion ?: connected.runtime.serverVersion ?: health.version,
+                message = "OK",
+                warning = connected.warning,
+            )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GatewayException.Unsupported) {
+            HealthResult(false, null, latency, e.serverVersion ?: health.version, e.message ?: "Unsupported gateway")
         } catch (e: Exception) {
             HealthResult(
                 ok = false,

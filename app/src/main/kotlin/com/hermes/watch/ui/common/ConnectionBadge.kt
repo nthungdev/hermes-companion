@@ -28,12 +28,21 @@ sealed interface ConnectionBadge {
         override val label = "Offline"
     }
 
+    /** The version gate refused the gateway: [reason] says whether to update the gateway or the app. */
+    data class Unsupported(val reason: String) : ConnectionBadge {
+        override val label = "Update needed"
+    }
+
     companion object {
         fun from(state: ConnectionState, configured: Boolean): ConnectionBadge = when (state) {
             is ConnectionState.Connected ->
                 if (state.mode == TransportMode.WEBSOCKET_RPC && state.approvalsSupported) WebSocket else HttpApprovalsOff
             ConnectionState.Connecting, is ConnectionState.Reconnecting -> Connecting
-            is ConnectionState.Failed -> if (configured) Offline(state.reason) else NotConfigured
+            is ConnectionState.Failed -> when {
+                !configured -> NotConfigured
+                state.unsupportedGateway -> Unsupported(state.reason)
+                else -> Offline(state.reason)
+            }
             ConnectionState.Disconnected -> if (configured) Offline(null) else NotConfigured
         }
     }
