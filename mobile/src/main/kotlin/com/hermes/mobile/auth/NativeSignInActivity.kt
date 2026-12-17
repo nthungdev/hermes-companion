@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.hermes.mobile.ui.HermesMobileTheme
@@ -180,7 +180,7 @@ class NativeSignInActivity : ComponentActivity() {
     }
 
     private fun openBrowser(url: String): Boolean {
-        val uri = Uri.parse(url)
+        val uri = url.toUri()
         if (CustomTabsClient.getPackageName(this, null) != null) {
             try {
                 CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this, uri)

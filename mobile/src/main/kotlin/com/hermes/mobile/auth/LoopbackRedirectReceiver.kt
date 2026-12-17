@@ -49,7 +49,8 @@ class LoopbackRedirectReceiver(
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : Closeable {
-    private val server: ServerSocket = ServerSocket(0, 1, LOOPBACK).apply { reuseAddress = false }
+    // A small backlog so a browser preconnect cannot crowd out the real request while it is read.
+    private val server: ServerSocket = ServerSocket(0, BACKLOG, LOOPBACK)
 
     @Volatile private var closed = false
 
@@ -107,7 +108,7 @@ class LoopbackRedirectReceiver(
     private fun handle(socket: Socket): LoopbackResult? {
         socket.soTimeout = readTimeoutMs
         val head = try {
-            readHead(socket.getInputStream())
+            readHead(socket.getInputStream().buffered())
         } catch (_: SocketTimeoutException) {
             null
         } catch (_: IOException) {
@@ -205,6 +206,7 @@ class LoopbackRedirectReceiver(
         const val DEFAULT_TIMEOUT_MS = 600_000L
         const val DEFAULT_MAX_HEADER_BYTES = 64 * 1024
         const val DEFAULT_READ_TIMEOUT_MS = 10_000
+        private const val BACKLOG = 4
         private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
         /** Decodes `a=b&c=d`. A repeated key or a bad escape makes the whole query invalid. */
