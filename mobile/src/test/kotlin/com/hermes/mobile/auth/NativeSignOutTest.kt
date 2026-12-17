@@ -7,7 +7,9 @@ import com.hermes.mobile.testing.InMemoryNativeGrantStore
 import com.hermes.mobile.testing.fakeTokens
 import com.hermes.watch.protocol.auth.NativeTokens
 import com.hermes.watch.protocol.auth.TokenRefresher
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -111,6 +113,40 @@ class NativeSignOutTest {
 
         assertEquals("fake-refresh-rotated", logoutCalls.single().second.refreshToken)
         assertNull(store.read("p1"))
+    }
+
+    @Test
+    fun signOutDuringAKeepAliveRefreshDoesNotResurrectTheGrant() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val slowCredentials = NativeCredentials(
+            store,
+            refresherFor = { TokenRefresher { release.await(); fakeTokens("rotated", now + 3_600_000) } },
+            clock = { now },
+        )
+        val manager = NativeSignInManager(
+            configStore = FakeMobileConfigStore(initialProfiles = listOf(GatewayProfile("p1", "Home", "https://gw.example"))),
+            store = store,
+            credentials = slowCredentials,
+            authFlowsProbe = { emptySet() },
+            apiFor = { FakeNativeAuthApi(it) },
+            scope = backgroundScope,
+            logout = { url, tokens -> logoutCalls += url to tokens; true },
+            logoutTimeoutMs = TIMEOUT_MS,
+        )
+        store.save("p1", "https://gw.example", fakeTokens("1", now - 1))
+        val keepAlive = async { slowCredentials.keepAlive("p1") }
+        runCurrent() // the refresh is now waiting inside the grant's lock
+
+        manager.signOut("p1")
+        release.complete(Unit)
+        val result = keepAlive.await()
+        runCurrent()
+
+        assertEquals(KeepAliveResult.Refreshed, result)
+        assertNull(store.read("p1"))
+        assertEquals(NativeSignInStatus.SignedOut, store.snapshot().statusFor("p1"))
+        // The pre-rotation pair is revoked; it shares the login's sid with the rotated one.
+        assertEquals("fake-refresh-1", logoutCalls.single().second.refreshToken)
     }
 
     private companion object {

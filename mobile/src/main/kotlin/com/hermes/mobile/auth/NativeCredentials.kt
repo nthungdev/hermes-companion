@@ -90,6 +90,11 @@ class NativeCredentials(
      * Forgets the profile's grant locally: sign-out, or the profile was deleted. Returns the grant it
      * held, the in-memory tokens first because they may be newer than [store], so the caller can ask
      * the gateway to revoke it. Null when the profile had no grant.
+     *
+     * A refresh in flight (a connect or the keep-alive job) may rotate the pair after this returns.
+     * The rotated pair is never stored: the grant's write-back checks that it is still the cached
+     * grant. The caller may then revoke the pre-rotation pair, which is enough: the gateway's
+     * renewed tokens share their login's `sid`, and logout revokes the whole chain.
      */
     suspend fun forget(profileId: String): StoredGrant? = mutex.withLock {
         val cached = cache.remove(profileId)
