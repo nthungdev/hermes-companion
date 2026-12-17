@@ -692,15 +692,25 @@ class WebSocketRpcTransport internal constructor(
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
         val turn = InFlightTurn(sessionId)
-        synchronized(emitLock) { inFlight = turn }
-        val resultTurnId = call(current(), dialect.submitPrompt(sessionId, text, model), dialect::decodeTurnId)
-        if (resultTurnId != null) {
-            synchronized(emitLock) { turn.turnId = resultTurnId }
-            return resultTurnId
+        synchronized(emitLock) {
+            inFlight = turn
+            // A new turn starts here: events before its message.start must not inherit the last one.
+            sessionTurns.remove(sessionId)
         }
-        // The id comes with the turn's first event, which may have arrived before the result.
-        return withTimeoutOrNull(timings.requestTimeoutMs) { turn.started.await() }
-            ?: throw GatewayException("The gateway accepted the prompt but started no turn")
+        try {
+            val resultTurnId = call(current(), dialect.submitPrompt(sessionId, text, model), dialect::decodeTurnId)
+            if (resultTurnId != null) {
+                synchronized(emitLock) { turn.turnId = resultTurnId }
+                return resultTurnId
+            }
+            // The id comes with the turn's first event, which may have arrived before the result.
+            return withTimeoutOrNull(timings.requestTimeoutMs) { turn.started.await() }
+                ?: throw GatewayException("The gateway accepted the prompt but started no turn")
+        } catch (e: Throwable) {
+            // A prompt that started no turn must not keep catching the session's later events.
+            synchronized(emitLock) { if (inFlight === turn && turn.turnId == null) inFlight = null }
+            throw e
+        }
     }
 
     override suspend fun resumeSession(sessionId: String) {
@@ -759,6 +769,7 @@ class WebSocketRpcTransport internal constructor(
                             adoptSessionReplayEpoch(sessionId, resultEpoch, forceReset = true)
                         } else {
                             replayCursors.remove(sessionId)
+                            sessionTurns.remove(sessionId)
                             replayGeneration++
                             listener.onReplayCursorReset(sessionId)
                         }
@@ -805,6 +816,7 @@ class WebSocketRpcTransport internal constructor(
         gatewayReplayEpoch = epoch
         if (changed) {
             replayCursors.clear()
+            sessionTurns.clear()
             replayGeneration++
             listener.onReplayCursorReset(null)
         }
@@ -816,6 +828,7 @@ class WebSocketRpcTransport internal constructor(
         val knownEpoch = cursor?.epoch ?: gatewayReplayEpoch
         val changed = forceReset || (knownEpoch != null && knownEpoch != epoch)
         replayCursors.put(sessionId, ReplayCursor(if (changed) null else cursor?.seq, epoch))
+        if (changed) sessionTurns.remove(sessionId)
         if (changed && (cursor != null || forceReset)) {
             replayGeneration++
             listener.onReplayCursorReset(sessionId)

@@ -588,6 +588,34 @@ class WebSocketRpcTransportTest {
 
         val failure = runCatching { client.submitPrompt("s1", "hi") }.exceptionOrNull()
         assertEquals("The gateway accepted the prompt but started no turn", failure?.message)
+
+        // The failed prompt leaves no turn in flight, so a session error is not taken as its failure.
+        val failures = Collections.synchronizedList(mutableListOf<TurnEvent.TurnFailed>())
+        val collector = launch(Dispatchers.Unconfined) { client.events.filterIsInstance<TurnEvent.TurnFailed>().collect { failures += it } }
+        gateway.turnEvent(gateway.awaitSocket(), 1, "error", """{"message":"Model switch failed"}""")
+        client.describeRuntime()
+        collector.cancel()
+        assertEquals(emptyList<TurnEvent.TurnFailed>(), failures.toList())
+    }
+
+    @Test
+    fun aNewPromptDoesNotInheritTheLastNamedTurn() = runBlocking {
+        var prompts = 0
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            prompts++
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            if (prompts == 1) {
+                // The first turn never completes.
+                gateway.turnEvent(ws, 1, "message.start", turn = "t1")
+            } else {
+                gateway.turnEvent(ws, 2, "status.update", """{"kind":"status","text":"Thinking"}""")
+                gateway.turnEvent(ws, 3, "message.start", turn = "t2")
+            }
+        }
+        client.connect(config()).getOrThrow()
+        assertEquals("t1", client.submitPrompt("s1", "first"))
+
+        assertEquals("t2", client.submitPrompt("s1", "second"))
     }
 
     @Test
