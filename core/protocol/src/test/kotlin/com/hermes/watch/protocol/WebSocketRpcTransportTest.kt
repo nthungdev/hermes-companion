@@ -274,7 +274,7 @@ class WebSocketRpcTransportTest {
         }
         gateway.routes["GET /api/sessions/s1/messages"] = { request ->
             assertEquals("Bearer secret-token-123", request.getHeader("Authorization"))
-            MockResponse().setBody("""{"data":[{"role":"assistant","content":"Recovered reply"}]}""")
+            MockResponse().setBody("""{"messages":[{"role":"assistant","content":"Recovered reply"}]}""")
         }
         assertTrue(client.connect(config()).isSuccess)
 
@@ -283,6 +283,29 @@ class WebSocketRpcTransportTest {
             SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Recovered reply"))),
             client.getTranscript("s1"),
         )
+    }
+
+    @Test
+    fun readsTheDashboardTranscriptShapeAndRefusesTheApiServerOne() = runBlocking {
+        gateway.routes["GET /api/sessions/sess-fixture-1/messages"] = {
+            MockResponse().setBody(com.hermes.watch.protocol.contract.ContractFixtures("v1").text("http/dashboard-session-messages.json"))
+        }
+        gateway.routes["GET /api/sessions/api-shape/messages"] = {
+            MockResponse().setBody("""{"object":"list","data":[{"role":"assistant","content":"Wrong host"}]}""")
+        }
+        assertTrue(client.connect(config()).isSuccess)
+
+        assertEquals(
+            SessionTranscript.Available(
+                listOf(
+                    TranscriptMessage(TranscriptMessage.Speaker.USER, "What is on my calendar today?"),
+                    TranscriptMessage(TranscriptMessage.Speaker.HERMES, "You have two meetings."),
+                ),
+            ),
+            client.getTranscript("sess-fixture-1"),
+        )
+        val refused = runCatching { client.getTranscript("api-shape") }.exceptionOrNull()
+        assertEquals("Invalid session transcript", refused?.message)
     }
 
     @Test

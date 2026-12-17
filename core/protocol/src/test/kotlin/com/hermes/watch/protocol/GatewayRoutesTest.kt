@@ -35,7 +35,7 @@ class GatewayRoutesTest {
         // WebSocket mode: ticket exchange, upgrade and the dashboard transcript.
         val ws = gateway()
         ws.routes["POST /api/auth/ws-ticket"] = { MockResponse().setBody("""{"ticket":"tk"}""") }
-        ws.routes["GET /api/sessions/s1/messages"] = { MockResponse().setBody("""{"data":[]}""") }
+        ws.routes["GET /api/sessions/s1/messages"] = { MockResponse().setBody("""{"messages":[]}""") }
         val wsClient = client().client
         wsClient.connect(GatewayConfig(ws.baseUrl, token = "t", ticketEndpoint = "/api/auth/ws-ticket")).getOrThrow()
         wsClient.getTranscript("s1")

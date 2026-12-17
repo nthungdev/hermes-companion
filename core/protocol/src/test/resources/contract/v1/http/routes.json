@@ -1,5 +1,5 @@
 {
- "note": "The 9 HTTP and WebSocket routes the app calls on Hermes 1.0.3, with the upstream handler that serves each. Bodies were written from that source, not recorded from a live gateway.",
+ "note": "The 10 HTTP and WebSocket routes the app calls on Hermes 1.0.3, with the upstream handler that serves each. Bodies were written from that source, not recorded from a live gateway.",
  "routes": [
   {"route": "WS_TICKET", "method": "POST", "path": "/api/auth/ws-ticket", "host": "DASHBOARD", "auth": "SESSION_BEARER", "source": "hermes_cli/dashboard_auth/routes.py:686", "fixtures": ["ws-ticket.json"]},
   {"route": "WEBSOCKET", "method": "GET", "path": "/api/ws", "host": "DASHBOARD", "auth": "TICKET", "source": "hermes_cli/web_routers/chat_ws.py:669", "fixtures": ["../rpc/gateway.ready.json"]},
@@ -7,6 +7,7 @@
   {"route": "MODELS", "method": "GET", "path": "/v1/models", "host": "API_SERVER", "auth": "API_SERVER_KEY", "source": "gateway/platforms/api_server.py:2314", "fixtures": ["models.json"]},
   {"route": "SESSIONS_LIST", "method": "GET", "path": "/api/sessions", "host": "API_SERVER", "auth": "API_SERVER_KEY", "source": "gateway/platforms/api_server.py:2514", "fixtures": ["sessions-list.json"]},
   {"route": "SESSIONS_CREATE", "method": "POST", "path": "/api/sessions", "host": "API_SERVER", "auth": "API_SERVER_KEY", "source": "gateway/platforms/api_server.py:2568", "fixtures": ["sessions-create-201.json", "sessions-create-409.json"]},
+  {"route": "DASHBOARD_SESSION_MESSAGES", "method": "GET", "path": "/api/sessions/{session_id}/messages", "host": "DASHBOARD", "auth": "SESSION_BEARER", "source": "hermes_cli/web_routers/sessions.py:975", "fixtures": ["dashboard-session-messages.json"]},
   {"route": "SESSION_MESSAGES", "method": "GET", "path": "/api/sessions/{session_id}/messages", "host": "API_SERVER", "auth": "API_SERVER_KEY", "source": "gateway/platforms/api_server.py:2710", "fixtures": ["session-messages.json"]},
   {"route": "SESSION_CHAT_STREAM", "method": "POST", "path": "/api/sessions/{session_id}/chat/stream", "host": "API_SERVER", "auth": "API_SERVER_KEY", "source": "gateway/platforms/api_server.py:3046", "fixtures": ["session-chat-stream.sse"]},
   {"route": "CHAT_COMPLETIONS", "method": "POST", "path": "/v1/chat/completions", "host": "API_SERVER", "auth": "API_SERVER_KEY", "source": "gateway/platforms/api_server_openai_routes.py:867", "fixtures": ["chat-completions.sse"]}

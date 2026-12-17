@@ -152,7 +152,7 @@ class ContractFixturesTest {
     @Test
     fun everyRouteTheAppCallsHasAnUpstreamSourceAndFixture() {
         val manifest = contract.json("http/routes.json").jsonObject["routes"]!!.jsonArray.map { it.jsonObject }
-        assertEquals(9, manifest.size)
+        assertEquals(10, manifest.size)
         val table = mapOf(
             "WS_TICKET" to GatewayRoutes.WS_TICKET,
             "WEBSOCKET" to GatewayRoutes.WEBSOCKET,
@@ -160,6 +160,7 @@ class ContractFixturesTest {
             "MODELS" to GatewayRoutes.MODELS,
             "SESSIONS_LIST" to GatewayRoutes.SESSIONS_LIST,
             "SESSIONS_CREATE" to GatewayRoutes.SESSIONS_CREATE,
+            "DASHBOARD_SESSION_MESSAGES" to GatewayRoutes.DASHBOARD_SESSION_MESSAGES,
             "SESSION_MESSAGES" to GatewayRoutes.SESSION_MESSAGES,
             "SESSION_CHAT_STREAM" to GatewayRoutes.SESSION_CHAT_STREAM,
             "CHAT_COMPLETIONS" to GatewayRoutes.CHAT_COMPLETIONS,

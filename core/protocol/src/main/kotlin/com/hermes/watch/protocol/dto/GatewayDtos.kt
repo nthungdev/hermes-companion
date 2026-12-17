@@ -78,7 +78,10 @@ data class ApiError(val code: String? = null, val message: String? = null)
 
 @Serializable
 data class SessionMessagesResponse(
-    val data: List<SessionMessage>,
+    /** The API server's list field. */
+    val data: List<SessionMessage>? = null,
+    /** The dashboard's list field: `GET /api/sessions/{id}/messages` on the dashboard answers `{session_id, profile, messages, pagination}`. */
+    val messages: List<SessionMessage>? = null,
     val pagination: MessagePagination? = null,
 )
 
