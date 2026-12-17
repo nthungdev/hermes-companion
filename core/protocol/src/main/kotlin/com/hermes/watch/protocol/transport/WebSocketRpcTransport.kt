@@ -93,6 +93,9 @@ class WebSocketRpcTransport internal constructor(
     private val ticketClient = client.newBuilder().followRedirects(false).build()
     private val credentials: CredentialSource = config.credentialSource()
 
+    /** No native grant and no token: a 401 or 403 then means "not signed in", not a wrong setting. */
+    private val noCredential = config.credentials == null && config.token.isNullOrEmpty()
+
     /** The last token handed out by [credentials], kept so error messages can redact it. */
     @Volatile private var lastToken: String? = null
     private val nextId = AtomicLong(1)
@@ -284,7 +287,9 @@ class WebSocketRpcTransport internal constructor(
      * a reason to fall back to HTTP/SSE.
      */
     private fun upgradeAuthMessage(code: Int): String =
-        if (ticketEndpoint() == null) {
+        if (noCredential) {
+            noSignInMessage(code)
+        } else if (ticketEndpoint() == null) {
             "Gateway refused the WebSocket sign-in (HTTP $code). /api/ws needs a ticket: " +
                 "set the ticket endpoint to ${GatewayRoutes.WS_TICKET.path}"
         } else {
@@ -372,7 +377,9 @@ class WebSocketRpcTransport internal constructor(
             if (!response.isSuccessful) {
                 val auth = response.code in AUTH_CODES
                 throw GatewayException(
-                    if (auth) {
+                    if (auth && token.isNullOrEmpty()) {
+                        noSignInMessage(response.code)
+                    } else if (auth) {
                         "Ticket exchange refused the token (HTTP ${response.code})"
                     } else {
                         "Ticket exchange failed with HTTP ${response.code}"
@@ -914,6 +921,11 @@ class WebSocketRpcTransport internal constructor(
 
     companion object {
         const val APPROVAL_EXPIRED = "Approval expired after reconnect"
+
+        /** What a refusal means when the app sent no credential at all. */
+        internal fun noSignInMessage(code: Int): String =
+            "Gateway refused the connection (HTTP $code) because this profile is not signed in. " +
+                "Tap Sign in with Hermes first, or enter an API key."
         private const val CLOSE_TOO_BIG = 1009
         private const val CLOSE_POLICY = 1008
 
