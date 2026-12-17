@@ -43,9 +43,15 @@ object SupportedGateway {
     /** The supported range in words, for error messages. */
     val RANGE: String = "$MINIMUM up to ${FIRST_UNSUPPORTED.major}.${FIRST_UNSUPPORTED.minor}"
 
-    /** Checks a server version as `/api/status`, `/health` or `gateway.ready` reports it. */
+    /** Longest version string kept for messages; the gateway controls it. */
+    private const val MAX_VERSION_CHARS = 40
+
+    /**
+     * Checks a server version as `/api/status`, `/health` or `gateway.ready` reports it. The string
+     * kept for messages loses control characters and is cut to [MAX_VERSION_CHARS].
+     */
     fun checkVersion(serverVersion: String?): GatewayCompatibility {
-        val raw = serverVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val raw = serverVersion?.filterNot { it.isISOControl() }?.trim()?.take(MAX_VERSION_CHARS)?.takeIf { it.isNotEmpty() }
             ?: return GatewayCompatibility.Unverified(null, "the gateway did not report its version")
         val version = ServerVersion.parse(raw)
             ?: return GatewayCompatibility.Unverified(raw, "the gateway reported an unreadable version")

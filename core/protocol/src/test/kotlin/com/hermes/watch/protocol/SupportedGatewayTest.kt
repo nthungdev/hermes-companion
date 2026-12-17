@@ -67,6 +67,12 @@ class SupportedGatewayTest {
         }
         val unreadable = SupportedGateway.checkVersion("nightly") as GatewayCompatibility.Unverified
         assertEquals("nightly", unreadable.serverVersion)
+        // The gateway controls the string, so messages get a short single line.
+        val hostile = SupportedGateway.checkVersion("1.0.5-" + "a".repeat(10_000))
+        assertEquals(40, hostile.serverVersion!!.length)
+        assertTrue(hostile is GatewayCompatibility.Newer)
+        val multiline = SupportedGateway.checkVersion("bad\nversion") as GatewayCompatibility.Unverified
+        assertEquals("badversion", multiline.serverVersion)
     }
 
     @Test
