@@ -2,6 +2,7 @@ package com.hermes.mobile.auth
 
 import com.hermes.mobile.testing.fakeTokens
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -36,12 +37,33 @@ class GatewayLogoutTest {
         assertEquals("POST", request.method)
         assertEquals("/auth/logout", request.path)
         assertNull(request.getHeader("Authorization"))
-        val cookies = request.getHeader("Cookie")!!.split("; ").toSet()
+        // MockWebServer is plain HTTP: only the bare names, which are the only ones read there.
+        assertEquals(
+            setOf("hermes_session_at=fake-access-1", "hermes_session_rt=fake-refresh-1"),
+            request.getHeader("Cookie")!!.split("; ").toSet(),
+        )
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun httpsSendsEveryNameTheGatewayMayRead() {
+        val cookies = OkHttpGatewayLogout.cookieHeader(fakeTokens("1"), secure = true)!!.split("; ").toSet()
+
         for (prefix in listOf("__Host-", "__Secure-", "")) {
             assertTrue(cookies.contains("${prefix}hermes_session_at=fake-access-1"))
             assertTrue(cookies.contains("${prefix}hermes_session_rt=fake-refresh-1"))
         }
-        assertEquals(1, server.requestCount)
+        assertEquals(6, cookies.size)
+    }
+
+    @Test
+    fun anyClientFailureIsReportedAsFailure() = runBlocking {
+        val failing = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { throw IllegalStateException("fake client failure") })
+            .build()
+
+        assertFalse(OkHttpGatewayLogout(failing).logout(base, fakeTokens()))
+        assertFalse(logout.logout("not a url", fakeTokens()))
     }
 
     @Test
