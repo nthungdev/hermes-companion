@@ -25,9 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      # warn: annotate drift and pass. Set to fail when the v1 dialect lands (versioning plan D2),
-      # so a breaking upstream change to a name the app uses fails the build.
-      CONTRACT_DRIFT_MODE: warn
+      # fail: a breaking upstream change to a name the app or the v1 dialect reads fails the build.
+      # Set to warn to annotate drift and pass instead.
+      CONTRACT_DRIFT_MODE: fail
     steps:
       - uses: actions/checkout@v4
 
