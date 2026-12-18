@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.mobile.ui.CachedHistoryNotice
+import com.hermes.mobile.ui.ProfileStatus
+import com.hermes.mobile.ui.ProfileTitle
 import com.hermes.mobile.ui.chat.MessageSystemActions
 import com.hermes.mobile.ui.chat.RichMessageBubble
 import com.hermes.mobile.ui.chat.SelectMessageTextDialog
@@ -64,6 +66,9 @@ fun SessionsScreen(
     onContinueInChat: (SessionSummary) -> Unit,
     canContinueInChat: Boolean = true,
     onOpenSetup: () -> Unit,
+    profileStatus: ProfileStatus? = null,
+    onSelectProfile: (String) -> Unit = {},
+    onManageProfiles: () -> Unit = {},
 ) {
     val selected = state.selectedSession
     if (selected != null) {
@@ -81,7 +86,18 @@ fun SessionsScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
             windowInsets = WindowInsets(0),
-            title = { Text("Recent sessions") },
+            title = {
+                if (profileStatus != null) {
+                    ProfileTitle(
+                        title = "Recent sessions",
+                        status = profileStatus,
+                        onSelectProfile = onSelectProfile,
+                        onManageProfiles = onManageProfiles,
+                    )
+                } else {
+                    Text("Recent sessions")
+                }
+            },
             actions = {
                 IconButton(onClick = onRefresh, enabled = !state.loading) {
                     Icon(Icons.Filled.Refresh, contentDescription = "Refresh sessions")
@@ -123,7 +139,7 @@ fun SessionsScreen(
                                 Text("Retry")
                             }
                             OutlinedButton(onClick = onOpenSetup) {
-                                Text("Watch & Setup")
+                                Text("Settings")
                             }
                         }
                     }
@@ -142,7 +158,7 @@ fun SessionsScreen(
                     ) {
                         Text("No sessions yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Start a conversation in Chat or switch on Demo mode in Watch & Setup.",
+                            "Start a conversation in Chat or switch on Demo mode in Settings.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

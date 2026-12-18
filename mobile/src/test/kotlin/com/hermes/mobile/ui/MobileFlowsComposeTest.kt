@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -132,8 +133,8 @@ class MobileFlowsComposeTest {
     fun setupScreen_validatesUrlsAndTicketOrigin_andSavesValidHttpsConfig() {
         val configStore = launchApp(initialDemoMode = false)
 
-        rule.onNodeWithText("Watch").performClick()
-        rule.onNodeWithText("Watch & Setup").assertIsDisplayed()
+        rule.onNodeWithTag("nav-settings").performClick()
+        rule.onNodeWithTag("settings-screen").assertIsDisplayed()
 
         // Empty URL fails validation.
         rule.onNodeWithText("Save").performScrollTo().performClick()
@@ -170,8 +171,8 @@ class MobileFlowsComposeTest {
     fun setupScreen_rejectsMalformedInputsAndSavesPrivateLanHttp() {
         val configStore = launchApp(initialDemoMode = false)
 
-        rule.onNodeWithText("Watch").performClick()
-        rule.onNodeWithText("Watch & Setup").assertIsDisplayed()
+        rule.onNodeWithTag("nav-settings").performClick()
+        rule.onNodeWithTag("settings-screen").assertIsDisplayed()
 
         // Missing scheme is rejected.
         rule.onNodeWithText("Gateway URL").performScrollTo().performTextInput("hermes.example.com")
@@ -219,7 +220,7 @@ class MobileFlowsComposeTest {
     fun qrImportScreen_validatesLinksAndPrefillsSetupForm() {
         val configStore = launchApp(initialDemoMode = false)
 
-        rule.onNodeWithText("Watch").performClick()
+        rule.onNodeWithTag("nav-settings").performClick()
         rule.onNodeWithText("Scan QR").performClick()
         rule.onNodeWithText("Scan setup QR").assertIsDisplayed()
 
@@ -245,14 +246,14 @@ class MobileFlowsComposeTest {
         rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
         rule.onNodeWithText("Ticket endpoint must stay on the gateway origin").performScrollTo().assertIsDisplayed()
 
-        // Valid QR link navigates back to Watch & Setup, prefills fields, and saves cleanly.
+        // Valid QR link navigates back to Settings, prefills fields, and saves cleanly.
         rule.onNodeWithText("Configure link").performScrollTo()
             .performTextReplacement(
                 "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr-secret&model=gpt-5-mini&ticket_endpoint=%2Fapi%2Fauth%2Fws-ticket",
             )
         rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
 
-        rule.onNodeWithText("Watch & Setup").assertIsDisplayed()
+        rule.onNodeWithTag("settings-screen").assertIsDisplayed()
         rule.onNodeWithText("Imported qr.example.com. Tap Sync to Watch to push without typing.")
             .performScrollTo()
             .assertIsDisplayed()
@@ -274,7 +275,7 @@ class MobileFlowsComposeTest {
             onIncomingConfigureHandled = { handled = true },
         )
 
-        rule.onNodeWithText("Watch & Setup").assertIsDisplayed()
+        rule.onNodeWithTag("settings-screen").assertIsDisplayed()
         rule.onNodeWithText("Imported deeplink.example.com. Tap Sync to Watch to push without typing.")
             .performScrollTo()
             .assertIsDisplayed()
@@ -285,10 +286,10 @@ class MobileFlowsComposeTest {
     fun chatSendAndApproveInDemoMode_streamsCompletion() {
         launchApp(initialDemoMode = false)
 
-        // Demo mode is the first switch in Watch setup, before Auto-read replies.
-        rule.onNodeWithText("Watch").performClick()
+        // Demo mode is the first switch in Settings, before Auto-read replies.
+        rule.onNodeWithTag("nav-settings").performClick()
         rule.onAllNodes(isToggleable())[0].performClick()
-        rule.onNodeWithText("Chat").performClick()
+        rule.onNodeWithTag("nav-chat").performClick()
 
         waitForText("Demo mode is active", substring = true)
 
@@ -347,7 +348,7 @@ class MobileFlowsComposeTest {
     fun sessionsListInDemoMode_opensTranscriptAndContinuesInChat() {
         launchApp(initialDemoMode = true)
 
-        rule.onNodeWithText("Sessions").performClick()
+        rule.onNodeWithTag("nav-sessions").performClick()
 
         waitForText("Homelab check")
         rule.onNodeWithText("Homelab check").assertIsDisplayed()

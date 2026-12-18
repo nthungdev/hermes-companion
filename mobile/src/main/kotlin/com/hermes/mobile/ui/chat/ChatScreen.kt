@@ -89,6 +89,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hermes.mobile.ui.CachedHistoryNotice
+import com.hermes.mobile.ui.ProfileStatus
+import com.hermes.mobile.ui.ProfileTitle
 import com.hermes.mobile.ui.markdown.HermesMarkdownText
 import com.hermes.mobile.voice.AndroidMobileSpeechInput
 import com.hermes.watch.protocol.ApprovalDecision
@@ -135,6 +137,9 @@ fun ChatScreen(
     onComposerFocusHandled: () -> Unit = {},
     voiceStartRequest: Int = 0,
     onVoiceStartHandled: () -> Unit = {},
+    profileStatus: ProfileStatus? = null,
+    onSelectProfile: (String) -> Unit = {},
+    onManageProfiles: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -263,18 +268,25 @@ fun ChatScreen(
         TopAppBar(
             windowInsets = WindowInsets(0),
             title = {
-                Column {
-                    Text(
-                        text = state.sessionTitle ?: "Hermes Chat",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                val title = state.sessionTitle ?: "Hermes Chat"
+                val subtitle = buildConnectionSubtitle(state.connectionState, state.isDemoMode)
+                if (profileStatus != null) {
+                    ProfileTitle(
+                        title = title,
+                        status = profileStatus,
+                        onSelectProfile = onSelectProfile,
+                        onManageProfiles = onManageProfiles,
+                        detail = subtitle,
                     )
-                    val subtitle = buildConnectionSubtitle(state.connectionState, state.isDemoMode)
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                } else {
+                    Column {
+                        Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             actions = {

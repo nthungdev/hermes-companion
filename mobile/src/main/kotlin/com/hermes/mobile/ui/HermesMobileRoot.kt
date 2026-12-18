@@ -5,15 +5,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Watch
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,7 +38,10 @@ import com.hermes.mobile.notifications.NotificationChat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.hermes.mobile.data.AppearanceRepository
+import com.hermes.mobile.ui.adaptive.navigationTypeFor
+import com.hermes.mobile.ui.adaptive.tag
 import com.hermes.mobile.ui.settings.AppearanceScreen
+import com.hermes.mobile.ui.settings.SettingsScreen
 import com.hermes.mobile.ui.theme.LocalAppearanceSettings
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
@@ -43,11 +49,8 @@ import com.hermes.mobile.ui.qr.QrScannerScreen
 import com.hermes.mobile.ui.sessions.SessionsScreen
 import com.hermes.mobile.ui.sessions.SessionsViewModel
 
-enum class MobileTab(val label: String) {
-    CHAT("Chat"),
-    SESSIONS("Sessions"),
-    WATCH("Watch"),
-}
+/** Pages inside the Settings destination. The navigation stays visible on each. */
+private enum class SettingsPage { ROOT, APPEARANCE, QR_SCANNER }
 
 @Composable
 internal fun HermesMobileRoot(
@@ -68,11 +71,11 @@ internal fun HermesMobileRoot(
     launch: PendingLaunch? = null,
     onLaunchHandled: () -> Unit = {},
     onFirstSend: () -> Unit,
+    windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2(),
 ) {
     val context = LocalContext.current
-    var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
-    var showQrScanner by rememberSaveable { mutableStateOf(false) }
-    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(MobileDestination.CHAT) }
+    var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.ROOT) }
     val scope = rememberCoroutineScope()
     var chatOpenCount by remember { mutableIntStateOf(0) }
     // One-shot requests for the chat screen. It resets each to 0 after acting, so a tab switch does not repeat them.
@@ -86,24 +89,24 @@ internal fun HermesMobileRoot(
     LaunchedEffect(incomingConfigureUri) {
         if (!incomingConfigureUri.isNullOrBlank()) {
             companionViewModel.importQrLink(incomingConfigureUri)
-            showQrScanner = false
-            selectedTab = MobileTab.WATCH
+            settingsPage = SettingsPage.ROOT
+            selectedTab = MobileDestination.SETTINGS
             onIncomingConfigureHandled()
         }
     }
 
     LaunchedEffect(incomingHandoffRequested) {
         if (incomingHandoffRequested) {
-            showQrScanner = false
-            selectedTab = MobileTab.CHAT
+            settingsPage = SettingsPage.ROOT
+            selectedTab = MobileDestination.CHAT
             onIncomingHandoffRequestedHandled()
         }
     }
 
     LaunchedEffect(pendingHandoff) {
         val handoff = pendingHandoff ?: return@LaunchedEffect
-        showQrScanner = false
-        selectedTab = MobileTab.CHAT
+        settingsPage = SettingsPage.ROOT
+        selectedTab = MobileDestination.CHAT
         chatViewModel.handleIncomingHandoff(handoff.sessionId, handoff.profileId)
         onPendingHandoffHandled(handoff.id)
     }
@@ -111,8 +114,8 @@ internal fun HermesMobileRoot(
     LaunchedEffect(incomingSharedDraft) {
         val draft = incomingSharedDraft ?: return@LaunchedEffect
         chatViewModel.applySharedDraft(draft)
-        showQrScanner = false
-        selectedTab = MobileTab.CHAT
+        settingsPage = SettingsPage.ROOT
+        selectedTab = MobileDestination.CHAT
         chatOpenCount++
         onIncomingSharedDraftHandled()
     }
@@ -121,8 +124,8 @@ internal fun HermesMobileRoot(
         val target = notificationChat ?: return@LaunchedEffect
         val opened = chatViewModel.openNotification(target.destination)
         if (!opened && (chatState.isTurnActive || chatState.loadingSession)) return@LaunchedEffect
-        showQrScanner = false
-        selectedTab = MobileTab.CHAT
+        settingsPage = SettingsPage.ROOT
+        selectedTab = MobileDestination.CHAT
         chatOpenCount++
         onNotificationChatHandled()
     }
@@ -138,8 +141,8 @@ internal fun HermesMobileRoot(
     LaunchedEffect(launch, chatState.loadingSession) {
         val request = launch?.request ?: return@LaunchedEffect
         val outcome = chatViewModel.applyLaunchRequest(request) ?: return@LaunchedEffect
-        showQrScanner = false
-        selectedTab = MobileTab.CHAT
+        settingsPage = SettingsPage.ROOT
+        selectedTab = MobileDestination.CHAT
         chatOpenCount++
         if (outcome.focusComposer) composerFocusRequest++
         if (outcome.startVoice) voiceStartRequest++
@@ -154,92 +157,69 @@ internal fun HermesMobileRoot(
         }
     }
 
-    if (showQrScanner) {
-        Scaffold { padding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            ) {
-                QrScannerScreen(
-                    errorMessage = companionState.qrError,
-                    onImportRawLink = { raw ->
-                        val ok = companionViewModel.importQrLink(raw)
-                        if (ok) {
-                            showQrScanner = false
-                            selectedTab = MobileTab.WATCH
-                        }
-                        ok
-                    },
-                    onBack = {
-                        companionViewModel.clearQrError()
-                        showQrScanner = false
-                    },
-                )
-            }
-        }
-        return
+    fun select(destination: MobileDestination) {
+        if (destination == MobileDestination.SESSIONS) sessionsViewModel.refresh()
+        // Selecting Settings again goes back to its first page.
+        if (destination == MobileDestination.SETTINGS && selectedTab == destination) settingsPage = SettingsPage.ROOT
+        selectedTab = destination
     }
 
-    if (showAppearance && appearance != null) {
-        // Start from the settings the theme already uses, so the controls never flash the defaults.
-        val settings by appearance.settings.collectAsStateWithLifecycle(initialValue = LocalAppearanceSettings.current)
-        BackHandler { showAppearance = false }
-        Scaffold { padding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            ) {
-                AppearanceScreen(
-                    settings = settings,
-                    onModeChange = { scope.launch { appearance.setMode(it) } },
-                    onColorsChange = { scope.launch { appearance.setColors(it) } },
-                    onPureBlackChange = { scope.launch { appearance.setPureBlack(it) } },
-                    onChatTextSizeChange = { scope.launch { appearance.setChatTextSize(it) } },
-                    onBack = { showAppearance = false },
-                )
-            }
-        }
-        return
+    fun openSettings() {
+        settingsPage = SettingsPage.ROOT
+        selectedTab = MobileDestination.SETTINGS
     }
 
-    Scaffold(
+    val profileStatus = ProfileStatus(
+        profiles = companionState.profiles,
+        activeProfileId = companionState.activeProfileId,
+        connectionState = chatState.connectionState,
+        demoMode = chatState.isDemoMode,
+        switchingBlocked = chatState.isTurnActive,
+    )
+    val selectProfile: (String) -> Unit = { profileId ->
+        if (companionState.demoMode) companionViewModel.setDemoMode(false)
+        companionViewModel.selectProfile(profileId)
+    }
+
+    BackHandler(enabled = selectedTab == MobileDestination.SETTINGS && settingsPage != SettingsPage.ROOT) {
+        if (settingsPage == SettingsPage.QR_SCANNER) companionViewModel.clearQrError()
+        settingsPage = SettingsPage.ROOT
+    }
+
+    val navigationType = navigationTypeFor(windowAdaptiveInfo)
+    // The bar takes the bottom inset itself; the rail and drawer leave it to the content.
+    val contentInsets = if (navigationType == NavigationSuiteType.NavigationBar) {
+        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    } else {
+        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom)
+    }
+
+    NavigationSuiteScaffold(
         // Targeting API 36 ignores adjustResize, so lift the composer above the keyboard it just focused.
-        modifier = Modifier.imePadding(),
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == MobileTab.CHAT,
-                    onClick = { selectedTab = MobileTab.CHAT },
-                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
-                    label = { Text(MobileTab.CHAT.label) },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == MobileTab.SESSIONS,
-                    onClick = {
-                        selectedTab = MobileTab.SESSIONS
-                        sessionsViewModel.refresh()
+        modifier = Modifier.imePadding().testTag(navigationType.tag),
+        layoutType = navigationType,
+        navigationSuiteItems = {
+            MobileDestination.entries.forEach { destination ->
+                val selected = selectedTab == destination
+                item(
+                    selected = selected,
+                    onClick = { select(destination) },
+                    icon = {
+                        Icon(if (selected) destination.selectedIcon else destination.icon, contentDescription = null)
                     },
-                    icon = { Icon(Icons.Filled.History, contentDescription = null) },
-                    label = { Text(MobileTab.SESSIONS.label) },
-                )
-                NavigationBarItem(
-                    selected = selectedTab == MobileTab.WATCH,
-                    onClick = { selectedTab = MobileTab.WATCH },
-                    icon = { Icon(Icons.Filled.Watch, contentDescription = null) },
-                    label = { Text(MobileTab.WATCH.label) },
+                    label = { Text(destination.label) },
+                    modifier = Modifier.testTag("nav-${destination.name.lowercase()}"),
                 )
             }
         },
-    ) { padding ->
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .windowInsetsPadding(contentInsets),
         ) {
             when (selectedTab) {
-                MobileTab.CHAT -> ChatScreen(
+                MobileDestination.CHAT -> ChatScreen(
                     state = chatState,
                     chatOpenCount = chatOpenCount,
                     onDraftChange = chatViewModel::onDraftChange,
@@ -251,7 +231,7 @@ internal fun HermesMobileRoot(
                     onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
                     onNewChat = chatViewModel::newChat,
                     onRetrySync = chatViewModel::retrySync,
-                    onOpenSetup = { selectedTab = MobileTab.WATCH },
+                    onOpenSetup = ::openSettings,
                     onContinueOnWatch = chatViewModel::continueOnWatch,
                     onDismissHandoffMessage = chatViewModel::clearHandoffMessage,
                     onConfirmProfileSwitch = chatViewModel::confirmProfileSwitchAndOpen,
@@ -271,8 +251,11 @@ internal fun HermesMobileRoot(
                     onComposerFocusHandled = { composerFocusRequest = 0 },
                     voiceStartRequest = voiceStartRequest,
                     onVoiceStartHandled = { voiceStartRequest = 0 },
+                    profileStatus = profileStatus,
+                    onSelectProfile = selectProfile,
+                    onManageProfiles = ::openSettings,
                 )
-                MobileTab.SESSIONS -> SessionsScreen(
+                MobileDestination.SESSIONS -> SessionsScreen(
                     state = sessionsState,
                     onRefresh = sessionsViewModel::refresh,
                     onSelectSession = { session -> sessionsViewModel.openTranscript(session, sessionsState.profile) },
@@ -282,44 +265,77 @@ internal fun HermesMobileRoot(
                     onContinueInChat = { session ->
                         sessionsViewModel.closeTranscript()
                         chatViewModel.openSession(session, sessionsState.profile)
-                        selectedTab = MobileTab.CHAT
+                        selectedTab = MobileDestination.CHAT
                     },
-                    onOpenSetup = { selectedTab = MobileTab.WATCH },
+                    onOpenSetup = ::openSettings,
+                    profileStatus = profileStatus,
+                    onSelectProfile = selectProfile,
+                    onManageProfiles = ::openSettings,
                 )
-                MobileTab.WATCH -> CompanionScreen(
-                    state = companionState,
-                    onProfileNameChange = companionViewModel::onProfileNameChange,
-                    onUrlChange = companionViewModel::onUrlChange,
-                    onTokenChange = companionViewModel::onTokenChange,
-                    onModelChange = companionViewModel::onModelChange,
-                    onTicketEndpointChange = companionViewModel::onTicketEndpointChange,
-                    onSelectProfile = companionViewModel::selectProfile,
-                    onNewProfile = companionViewModel::startNewProfile,
-                    onSaveProfile = companionViewModel::saveProfileOnly,
-                    onDeleteProfile = companionViewModel::deleteProfile,
-                    onDemoModeChange = companionViewModel::setDemoMode,
-                    onAutoReadRepliesChange = companionViewModel::setAutoReadReplies,
-                    onLoadModels = companionViewModel::loadRuntimeModels,
-                    onNewQuickPromptChange = companionViewModel::onNewQuickPromptChange,
-                    onAddQuickPrompt = companionViewModel::addQuickPrompt,
-                    onRemoveQuickPrompt = companionViewModel::removeQuickPrompt,
-                    onResetQuickPrompts = companionViewModel::resetQuickPrompts,
-                    onSyncQuickPrompts = { companionViewModel.syncQuickPromptsToWatch() },
-                    onOpenQrScanner = {
-                        companionViewModel.clearQrError()
-                        showQrScanner = true
-                    },
-                    onTestConnection = companionViewModel::testConnection,
-                    onRefreshWatches = companionViewModel::refreshWatches,
-                    onSyncToWatch = { companionViewModel.syncToWatch() },
-                    onSignInWithHermes = {
-                        companionViewModel.signInWithHermes { profileId ->
-                            context.startActivity(NativeSignInActivity.intent(context, profileId))
-                        }
-                    },
-                    onSignOutOfHermes = companionViewModel::signOutOfHermes,
-                    onOpenAppearance = { showAppearance = true },
-                )
+                MobileDestination.SETTINGS -> when (settingsPage) {
+                    SettingsPage.QR_SCANNER -> QrScannerScreen(
+                        errorMessage = companionState.qrError,
+                        onImportRawLink = { raw ->
+                            val ok = companionViewModel.importQrLink(raw)
+                            if (ok) settingsPage = SettingsPage.ROOT
+                            ok
+                        },
+                        onBack = {
+                            companionViewModel.clearQrError()
+                            settingsPage = SettingsPage.ROOT
+                        },
+                    )
+                    SettingsPage.APPEARANCE -> if (appearance != null) {
+                        // Start from the settings the theme already uses, so the controls never flash the defaults.
+                        val settings by appearance.settings.collectAsStateWithLifecycle(
+                            initialValue = LocalAppearanceSettings.current,
+                        )
+                        AppearanceScreen(
+                            settings = settings,
+                            onModeChange = { scope.launch { appearance.setMode(it) } },
+                            onColorsChange = { scope.launch { appearance.setColors(it) } },
+                            onPureBlackChange = { scope.launch { appearance.setPureBlack(it) } },
+                            onChatTextSizeChange = { scope.launch { appearance.setChatTextSize(it) } },
+                            onBack = { settingsPage = SettingsPage.ROOT },
+                        )
+                    } else {
+                        LaunchedEffect(Unit) { settingsPage = SettingsPage.ROOT }
+                    }
+                    SettingsPage.ROOT -> SettingsScreen(
+                        state = companionState,
+                        onProfileNameChange = companionViewModel::onProfileNameChange,
+                        onUrlChange = companionViewModel::onUrlChange,
+                        onTokenChange = companionViewModel::onTokenChange,
+                        onModelChange = companionViewModel::onModelChange,
+                        onTicketEndpointChange = companionViewModel::onTicketEndpointChange,
+                        onSelectProfile = companionViewModel::selectProfile,
+                        onNewProfile = companionViewModel::startNewProfile,
+                        onSaveProfile = companionViewModel::saveProfileOnly,
+                        onDeleteProfile = companionViewModel::deleteProfile,
+                        onDemoModeChange = companionViewModel::setDemoMode,
+                        onAutoReadRepliesChange = companionViewModel::setAutoReadReplies,
+                        onLoadModels = companionViewModel::loadRuntimeModels,
+                        onNewQuickPromptChange = companionViewModel::onNewQuickPromptChange,
+                        onAddQuickPrompt = companionViewModel::addQuickPrompt,
+                        onRemoveQuickPrompt = companionViewModel::removeQuickPrompt,
+                        onResetQuickPrompts = companionViewModel::resetQuickPrompts,
+                        onSyncQuickPrompts = { companionViewModel.syncQuickPromptsToWatch() },
+                        onOpenQrScanner = {
+                            companionViewModel.clearQrError()
+                            settingsPage = SettingsPage.QR_SCANNER
+                        },
+                        onTestConnection = companionViewModel::testConnection,
+                        onRefreshWatches = companionViewModel::refreshWatches,
+                        onSyncToWatch = { companionViewModel.syncToWatch() },
+                        onSignInWithHermes = {
+                            companionViewModel.signInWithHermes { profileId ->
+                                context.startActivity(NativeSignInActivity.intent(context, profileId))
+                            }
+                        },
+                        onSignOutOfHermes = companionViewModel::signOutOfHermes,
+                        onOpenAppearance = { settingsPage = SettingsPage.APPEARANCE },
+                    )
+                }
             }
         }
     }
