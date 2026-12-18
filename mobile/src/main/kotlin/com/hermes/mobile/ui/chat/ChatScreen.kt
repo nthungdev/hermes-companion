@@ -29,6 +29,7 @@ import com.hermes.mobile.ui.adaptive.ReadableWidth
 import com.hermes.mobile.ui.adaptive.readableWidth
 import com.hermes.mobile.ui.appendDroppedText
 import com.hermes.mobile.ui.droppedText
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -94,9 +96,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
@@ -104,6 +109,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hermes.mobile.ui.theme.HermesTheme
@@ -314,85 +321,119 @@ fun ChatScreen(
         )
     }
 
+    // The composer keeps its own text and cursor and saves both, so a rotation does not move the cursor. The draft
+    // text itself lives in the view model: when it changes from outside (send, voice, a shared draft), the field
+    // takes the new text with the cursor at its end.
+    var draftField by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(state.draftPrompt, TextRange(state.draftPrompt.length)))
+    }
+    val shownDraft = if (draftField.text == state.draftPrompt) {
+        draftField
+    } else {
+        TextFieldValue(state.draftPrompt, TextRange(state.draftPrompt.length))
+    }
+
+    // The chat column's height, so the title and the composer padding can give way to the transcript while
+    // the keyboard leaves only a short strip, as on a landscape phone.
+    var chatHeightPx by remember { mutableIntStateOf(0) }
+    val shortWhileTyping = WindowInsets.isImeVisible &&
+        chatHeightPx > 0 &&
+        with(LocalDensity.current) { chatHeightPx.toDp() } < ShortChatHeight
+
+    // That strip should show where the conversation ends, not the top of the last reply.
+    // Runs again while the keyboard slides in, because the list keeps its top in place as it shrinks.
+    LaunchedEffect(shortWhileTyping, chatHeightPx) {
+        if (!shortWhileTyping) return@LaunchedEffect
+        withFrameNanos { } // Let the shorter layout land first.
+        val last = listState.layoutInfo.totalItemsCount - 1
+        if (last >= 0) {
+            listState.scrollToItem(last)
+            listState.scrollBy(100_000f) // Stops at the end of the last item.
+        }
+    }
+
     val upperPart: @Composable ColumnScope.() -> Unit = {
-        TopAppBar(
-            windowInsets = WindowInsets(0),
-            title = {
-                val title = state.sessionTitle ?: "Hermes Chat"
-                val subtitle = buildConnectionSubtitle(state.connectionState, state.isDemoMode)
-                if (profileStatus != null) {
-                    ProfileTitle(
-                        title = title,
-                        status = profileStatus,
-                        onSelectProfile = onSelectProfile,
-                        onManageProfiles = onManageProfiles,
-                        detail = subtitle,
-                    )
-                } else {
-                    Column {
-                        Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // A landscape phone with the keyboard open has little height left: the title goes first.
+        if (!shortWhileTyping) {
+            TopAppBar(
+                windowInsets = WindowInsets(0),
+                title = {
+                    val title = state.sessionTitle ?: "Hermes Chat"
+                    val subtitle = buildConnectionSubtitle(state.connectionState, state.isDemoMode)
+                    if (profileStatus != null) {
+                        ProfileTitle(
+                            title = title,
+                            status = profileStatus,
+                            onSelectProfile = onSelectProfile,
+                            onManageProfiles = onManageProfiles,
+                            detail = subtitle,
                         )
-                    }
-                }
-            },
-            actions = {
-                if (state.sessionId != null) {
-                    IconButton(
-                        onClick = onContinueOnWatch,
-                        enabled = !state.sendingToWatch && !state.loadingSession,
-                    ) {
-                        Icon(Icons.Filled.Watch, contentDescription = "Continue on watch")
-                    }
-                }
-                IconButton(
-                    onClick = onNewChat,
-                    enabled = !state.isTurnActive,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "New chat")
-                }
-                Box {
-                    IconButton(
-                        onClick = { topMenuExpanded = true },
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
-                    }
-                    DropdownMenu(
-                        expanded = topMenuExpanded,
-                        onDismissRequest = { topMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Auto-read replies") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (state.autoReadReplies) Icons.Filled.Check else Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
-                                topMenuExpanded = false
-                                onSetAutoReadReplies(!state.autoReadReplies)
-                            },
-                        )
-                        if (state.speakingMessageId != null) {
-                            DropdownMenuItem(
-                                text = { Text("Stop reading aloud") },
-                                leadingIcon = { Icon(Icons.Filled.Stop, contentDescription = null) },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onStopSpeaking()
-                                },
+                    } else {
+                        Column {
+                            Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-            },
-        )
+                },
+                actions = {
+                    if (state.sessionId != null) {
+                        IconButton(
+                            onClick = onContinueOnWatch,
+                            enabled = !state.sendingToWatch && !state.loadingSession,
+                        ) {
+                            Icon(Icons.Filled.Watch, contentDescription = "Continue on watch")
+                        }
+                    }
+                    IconButton(
+                        onClick = onNewChat,
+                        enabled = !state.isTurnActive,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "New chat")
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { topMenuExpanded = true },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
+                        }
+                        DropdownMenu(
+                            expanded = topMenuExpanded,
+                            onDismissRequest = { topMenuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Auto-read replies") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (state.autoReadReplies) Icons.Filled.Check else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onSetAutoReadReplies(!state.autoReadReplies)
+                                },
+                            )
+                            if (state.speakingMessageId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Stop reading aloud") },
+                                    leadingIcon = { Icon(Icons.Filled.Stop, contentDescription = null) },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onStopSpeaking()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        }
 
         state.handoffMessage?.let { notice ->
             Card(
@@ -696,7 +737,7 @@ fun ChatScreen(
                     if (dropHovering) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
                     MaterialTheme.shapes.medium,
                 )
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = if (shortWhileTyping) 4.dp else 10.dp)
                 .testTag("composer"),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -723,8 +764,11 @@ fun ChatScreen(
                 )
             }
             OutlinedTextField(
-                value = state.draftPrompt,
-                onValueChange = onDraftChange,
+                value = shownDraft,
+                onValueChange = { value ->
+                    draftField = value
+                    if (value.text != state.draftPrompt) onDraftChange(value.text)
+                },
                 placeholder = { Text("Message Hermes...") },
                 maxLines = 4,
                 enabled = !state.isTurnActive,
@@ -765,7 +809,10 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { chatBoundsInWindow = it.boundsInWindow() },
+            .onGloballyPositioned {
+                chatBoundsInWindow = it.boundsInWindow()
+                chatHeightPx = it.size.height
+            },
     ) {
         val bounds = chatBoundsInWindow
         val hinge = tabletopHinge
@@ -1075,3 +1122,6 @@ internal fun buildConnectionSubtitle(connectionState: ConnectionState, demoMode:
         is ConnectionState.Failed -> "Connection failed: ${connectionState.reason}"
     }
 }
+
+/** Below this chat height with the keyboard open, the title is hidden and the composer padding shrinks. */
+private val ShortChatHeight = 320.dp
