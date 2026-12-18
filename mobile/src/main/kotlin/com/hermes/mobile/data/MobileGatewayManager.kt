@@ -202,7 +202,7 @@ class MobileGatewayManager(
                 GatewayConfig(baseUrl = "https://demo.hermes.local")
             } else {
                 val url = profile.gatewayUrl?.takeIf { it.isNotBlank() }
-                    ?: error("Configure a gateway URL in the Watch tab first")
+                    ?: error("Configure a gateway URL in Settings first")
                 GatewayConfig(
                     baseUrl = url,
                     // Kept with a grant too: the HTTP/SSE API server only takes a static API key.
@@ -323,7 +323,7 @@ class MobileGatewayManager(
 
     companion object {
         /** What chat shows when the gateway refuses a profile whose sign-in it ended. */
-        val SESSION_ENDED = ConnectionState.Failed("Session ended. Sign in again on the Watch tab.", authRequired = true)
+        val SESSION_ENDED = ConnectionState.Failed("Session ended. Sign in again in Settings.", authRequired = true)
     }
 }
 
