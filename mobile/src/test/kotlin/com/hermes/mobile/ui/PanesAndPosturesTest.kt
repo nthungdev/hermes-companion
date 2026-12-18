@@ -1,0 +1,263 @@
+package com.hermes.mobile.ui
+
+import android.os.Looper
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.printToString
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hermes.mobile.testing.RootHarness
+import com.hermes.mobile.testing.adaptiveInfo
+import com.hermes.mobile.testing.book
+import com.hermes.mobile.testing.saveScreenshot
+import com.hermes.mobile.testing.tabletop
+import com.hermes.mobile.ui.theme.HermesTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
+
+/**
+ * Sessions plus Chat as list and detail panes, the foldable postures, and state through resize and rotation.
+ * The window info is passed in, as `currentWindowAdaptiveInfoV2` would report it, so a resize or a fold is a
+ * state change plus a saved-state restore, the way an activity recreation sees it.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PanesAndPosturesTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @After
+    fun tearDown() = scope.cancel()
+
+    private var window by mutableStateOf(adaptiveInfo(411, 915))
+
+    private fun launch(info: WindowAdaptiveInfo, restoration: StateRestorationTester? = null): RootHarness {
+        window = info
+        val harness = RootHarness(scope, initialDemoMode = true)
+        val content: @androidx.compose.runtime.Composable () -> Unit = {
+            HermesTheme {
+                HermesMobileRoot(
+                    companionViewModel = harness.companion,
+                    chatViewModel = harness.chat,
+                    sessionsViewModel = harness.sessions,
+                    appearance = harness.appearance,
+                    incomingConfigureUri = null,
+                    onIncomingConfigureHandled = {},
+                    notificationChat = null,
+                    onNotificationChatHandled = {},
+                    onFirstSend = {},
+                    windowAdaptiveInfo = window,
+                )
+            }
+        }
+        if (restoration != null) restoration.setContent(content) else rule.setContent(content)
+        settle()
+        return harness
+    }
+
+    /**
+     * A resize or rotation: the new window info, then the recreated activity restoring its saved state. The test
+     * device is large enough for every size used, so the layout is not clipped.
+     */
+    private fun resizeTo(restoration: StateRestorationTester, widthDp: Int, heightDp: Int) {
+        window = adaptiveInfo(widthDp, heightDp)
+        restoration.emulateSavedInstanceStateRestore()
+        settle()
+    }
+
+    private fun settle() {
+        repeat(6) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            rule.waitForIdle()
+        }
+    }
+
+    private fun waitForText(text: String) {
+        try {
+            rule.waitUntil(5_000) {
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+                rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (t: Throwable) {
+            throw AssertionError("Timed out waiting for '$text'. Tree:\n${rule.onRoot().printToString()}", t)
+        }
+    }
+
+    private fun boundsInWindow(tag: String): Rect = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.let { local ->
+        val origin = rule.onNodeWithTag(tag).fetchSemanticsNode().positionInWindow
+        Rect(origin.x, origin.y, origin.x + local.width, origin.y + local.height)
+    }
+
+    private fun shot(name: String) =
+        saveScreenshot("adaptive-screenshots", name, rule.onRoot().captureToImage().asAndroidBitmap())
+
+    private val composerField = hasSetTextAction()
+    private val selected = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w1280dp-h800dp-xhdpi")
+    fun expandedShowsSessionsAndChatSideBySide_andOpensASessionInTheChatPane() {
+        launch(adaptiveInfo(1280, 800))
+        rule.onNodeWithTag("pane-list").assertIsDisplayed()
+        rule.onNodeWithTag("pane-detail").assertIsDisplayed()
+        assertTrue(boundsInWindow("pane-list").right <= boundsInWindow("pane-detail").left)
+
+        waitForText("Homelab check")
+        rule.onNodeWithTag("session-demo-homelab").performClick()
+        waitForText("Are the homelab containers running?")
+        // The session opens live in the right pane, and the list marks it.
+        rule.onNodeWithTag("session-demo-homelab").assert(selected)
+        rule.onNode(composerField).assertIsDisplayed()
+        settle()
+        shot("expanded-1280dp-list-detail")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
+    fun unfoldedFoldShowsBothPanes() {
+        launch(adaptiveInfo(851, 882))
+        rule.onNodeWithTag("pane-list").assertIsDisplayed()
+        rule.onNodeWithTag("pane-detail").assertIsDisplayed()
+        waitForText("Homelab check")
+        rule.onNodeWithTag("session-demo-homelab").performClick()
+        waitForText("Are the homelab containers running?")
+        settle()
+        shot("fold-unfolded-851dp-list-detail")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w411dp-h915dp-xhdpi")
+    fun compactKeepsOnePaneAndTheTranscriptFlow() {
+        launch(adaptiveInfo(411, 915))
+        rule.onAllNodesWithTag("pane-list").assertCountEquals(0)
+        rule.onNodeWithTag("nav-sessions").performClick()
+        waitForText("Homelab check")
+        rule.onNodeWithTag("session-demo-homelab").performClick()
+        // As before F2: the read-only transcript first, then Continue in Chat.
+        waitForText("Continue")
+        rule.onNodeWithText("Continue").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w1280dp-h915dp-xhdpi")
+    fun selectedSessionAndDraftSurviveAResize() {
+        val restoration = StateRestorationTester(rule)
+        val harness = launch(adaptiveInfo(1280, 800), restoration)
+        waitForText("Homelab check")
+        rule.onNodeWithTag("session-demo-homelab").performClick()
+        waitForText("Are the homelab containers running?")
+        rule.onNode(composerField).performTextInput("Half-typed follow up")
+        settle()
+
+        // Shrink to a phone window: the activity is recreated with the new size.
+        resizeTo(restoration, 411, 915)
+        rule.onAllNodesWithTag("pane-list").assertCountEquals(0)
+        rule.onNodeWithTag("navigation-bar").assertExists()
+        rule.onNode(composerField and hasText("Half-typed follow up")).assertIsDisplayed()
+        rule.onAllNodesWithText("Homelab check").fetchSemanticsNodes().isNotEmpty().let(::assertTrue)
+        assertEquals("demo-homelab", harness.chat.state.value.sessionId)
+
+        // And back to the wide window: the same session is still marked in the list.
+        resizeTo(restoration, 1280, 800)
+        rule.onNodeWithTag("session-demo-homelab").assert(selected)
+        rule.onNode(composerField and hasText("Half-typed follow up")).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w1280dp-h915dp-xhdpi")
+    fun selectedSessionAndDraftSurviveARotation() {
+        val restoration = StateRestorationTester(rule)
+        val harness = launch(adaptiveInfo(411, 915), restoration)
+        rule.onNodeWithTag("nav-sessions").performClick()
+        waitForText("Homelab check")
+        rule.onNodeWithTag("session-demo-homelab").performClick()
+        waitForText("Continue")
+        rule.onNodeWithText("Continue").performClick()
+        waitForText("Are the homelab containers running?")
+        rule.onNode(composerField).performTextInput("Draft before rotating")
+        settle()
+
+        // Landscape phone: 915 by 411dp.
+        resizeTo(restoration, 915, 411)
+        assertEquals("demo-homelab", harness.chat.state.value.sessionId)
+        rule.onNode(composerField and hasText("Draft before rotating")).assertIsDisplayed()
+        rule.onNodeWithTag("navigation-rail").assertExists()
+
+        resizeTo(restoration, 411, 915)
+        rule.onNodeWithTag("navigation-bar").assertExists()
+        rule.onNode(composerField and hasText("Draft before rotating")).assertIsDisplayed()
+        assertEquals("demo-homelab", harness.chat.state.value.sessionId)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w882dp-h851dp-xhdpi")
+    fun tabletopPutsTheComposerBelowTheHinge() {
+        // A Fold half opened on a table: 882 by 851dp, hinge across the middle. xhdpi, so 2px per dp.
+        val hinge = Rect(0f, 840f, 1764f, 862f)
+        launch(adaptiveInfo(882, 851, tabletop(hinge)))
+        rule.onNodeWithTag("navigation-rail").assertExists()
+        val above = boundsInWindow("chat-above-hinge")
+        val below = boundsInWindow("chat-below-hinge")
+        val composer = boundsInWindow("composer")
+        assertTrue("messages end above the hinge: $above", above.bottom <= hinge.top + 0.5f)
+        assertTrue("lower half starts below the hinge: $below", below.top >= hinge.bottom - 0.5f)
+        assertTrue("composer is below the hinge: $composer", composer.top >= hinge.bottom - 0.5f)
+        shot("fold-tabletop")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
+    fun bookPutsThePanesOnEitherSideOfTheHinge() {
+        // A Fold half opened like a book: a vertical hinge down the middle of the 1702px wide window.
+        val hinge = Rect(845f, 0f, 857f, 1764f)
+        launch(adaptiveInfo(851, 882, book(hinge)))
+        val list = boundsInWindow("pane-list")
+        val detail = boundsInWindow("pane-detail")
+        assertTrue("list pane ends at the hinge: $list", list.right <= hinge.left + 0.5f)
+        assertTrue("chat pane starts after the hinge: $detail", detail.left >= hinge.right - 0.5f)
+        shot("fold-book")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
+    fun flatFoldIgnoresTheNonSeparatingHinge() {
+        // Fully open, the Fold reports a flat hinge that does not separate; the panes keep their own widths.
+        launch(adaptiveInfo(851, 882))
+        assertTrue(boundsInWindow("pane-list").width < 851f)
+        assertEquals(0, rule.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
+    }
+}
