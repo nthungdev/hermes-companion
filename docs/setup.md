@@ -31,12 +31,10 @@ CI runs `testDebugUnitTest`, `assembleDebug assembleRelease -PallowDebugSigning=
 
 A Hermes deployment exposes two services. Each takes a different credential, and the app needs the right pair of URL and token.
 
-| Service | Owner's host | Port | What it serves | Credential |
+| Service | Example host | Port | What it serves | Credential |
 | :--- | :--- | :--- | :--- | :--- |
-| Dashboard gateway | `https://hermes.hungnguyen.app` | 8642 | `/api/ws` (WebSocket JSON-RPC, approvals) and `/api/auth/ws-ticket` | A token that `/api/auth/ws-ticket` accepts, exchanged for a ticket |
-| API server | `https://hermes-api.hungnguyen.app` | 8643 | HTTP/SSE session and chat endpoints. No `/api/ws`. | `API_SERVER_KEY` as a bearer header |
-
-The live gateway runs Hermes 1.0.3. Upstream released 1.0.4 on 2026-12-14.
+| Dashboard gateway | `https://hermes.example.com` | 8642 | `/api/ws` (WebSocket JSON-RPC, approvals) and `/api/auth/ws-ticket` | A token that `/api/auth/ws-ticket` accepts, exchanged for a ticket |
+| API server | `https://hermes-api.example.com` | 8643 | HTTP/SSE session and chat endpoints. No `/api/ws`. | `API_SERVER_KEY` as a bearer header |
 
 **Dashboard gateway.** With auth enabled, `/api/ws` reads only `?ticket=`, `?token=`, a ticket subprotocol, or native grant headers. It ignores the `Authorization` header on the upgrade. Set the ticket endpoint to `/api/auth/ws-ticket`. The app POSTs the token there, receives a single-use ticket that expires after 30 seconds, and opens `/api/ws?ticket=...`. `API_SERVER_KEY` does not work here. The ticket endpoint accepts a bearer only when a gateway auth provider verifies it. With only the `basic` provider registered, no long-lived token exists yet, so the WebSocket path cannot sign in until the gateway enables a machine credential or the app gains native sign-in. A 401 or 403 from either endpoint shows as an auth error and does not fall back to HTTP/SSE.
 
