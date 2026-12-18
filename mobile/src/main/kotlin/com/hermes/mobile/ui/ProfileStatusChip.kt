@@ -106,6 +106,13 @@ fun ProfileTitle(
                 detail?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (status.demoMode && status.profiles.isNotEmpty()) {
+                    Text(
+                        "Picking a profile turns off Demo mode.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (status.switchingBlocked && status.profiles.size > 1) {
                     Text(
                         "Stop or finish the reply to switch profiles.",
