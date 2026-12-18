@@ -48,6 +48,7 @@ import com.hermes.watch.protocol.SessionSummary
 import com.hermes.mobile.ui.CachedHistoryNotice
 import com.hermes.mobile.ui.ProfileStatus
 import com.hermes.mobile.ui.ProfileTitle
+import com.hermes.mobile.ui.theme.HermesTheme
 import com.hermes.mobile.ui.chat.MessageSystemActions
 import com.hermes.mobile.ui.chat.RichMessageBubble
 import com.hermes.mobile.ui.chat.SelectMessageTextDialog
@@ -211,9 +212,11 @@ private fun SessionCard(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val selectedColors = HermesTheme.selectedItem
+    val supporting = if (selected) selectedColors.supporting else MaterialTheme.colorScheme.onSurfaceVariant
     Card(
         colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            CardDefaults.cardColors(containerColor = selectedColors.container, contentColor = selectedColors.label)
         } else {
             CardDefaults.cardColors()
         },
@@ -239,7 +242,7 @@ private fun SessionCard(
                     Text(
                         text = formatEpoch(ts),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = supporting,
                     )
                 }
             }
@@ -247,7 +250,7 @@ private fun SessionCard(
                 Text(
                     text = preview,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = supporting,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -84,6 +84,19 @@ class HermesContrastTest {
     }
 
     @Test
+    fun selectedListRowTextPassesOnItsFill() {
+        // The session open next to the chat: title, preview and date all sit on the selected fill.
+        val failures = variants.flatMap { variant ->
+            val row = variant.scheme.selectedItemColors()
+            listOf("title" to row.label, "preview" to row.supporting, "date" to row.supporting).mapNotNull { (part, fg) ->
+                val ratio = contrast(fg, row.container)
+                if (ratio < 4.5) "${variant.name}: selected row $part is ${"%.2f".format(ratio)}:1" else null
+            }
+        }
+        assertTrue("Selected row text below 4.5:1:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
     fun selectedSegmentStandsThreeToOneFromTheGround() {
         // Segmented buttons, filter chips and the navigation indicator fill the selected item with
         // secondaryContainer and leave the others on the ground.
