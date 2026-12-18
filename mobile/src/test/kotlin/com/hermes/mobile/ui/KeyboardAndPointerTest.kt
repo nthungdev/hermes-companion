@@ -159,7 +159,7 @@ class KeyboardAndPointerTest {
         val harness = launch()
         rule.onNodeWithText("Check homelab").performClick()
         waitUntil("the approval") { rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().isNotEmpty() }
-        // MainActivity.dispatchKeyEvent hands unhandled shortcuts to the registry.
+        // MainActivity.onKeyDown hands shortcuts that no view handled to the registry.
         val handled = rule.runOnIdle { shortcuts.handler!!.invoke(MobileShortcut.CANCEL_TURN) }
         assertTrue(handled)
         waitUntil("the turn to end") { !harness.chat.state.value.isTurnActive }

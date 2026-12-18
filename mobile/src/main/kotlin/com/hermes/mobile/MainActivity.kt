@@ -107,12 +107,13 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Ctrl+N and Esc work even when nothing in the window has focus, for example while the composer is
-     * disabled during a reply. A focused composable sees the key first through the normal dispatch.
+     * disabled during a reply. Android calls this only for keys no view handled, so a focused composable
+     * still sees the key first.
      */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val shortcut = MobileShortcuts.match(androidx.compose.ui.input.key.KeyEvent(event))
-        if (shortcut == null || event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
-        return super.dispatchKeyEvent(event) || shortcuts.handler?.invoke(shortcut) == true
+        if (shortcut != null && shortcuts.handler?.invoke(shortcut) == true) return true
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onProvideKeyboardShortcuts(
