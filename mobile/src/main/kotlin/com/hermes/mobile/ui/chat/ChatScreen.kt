@@ -769,27 +769,30 @@ fun ChatScreen(
     ) {
         val bounds = chatBoundsInWindow
         val hinge = tabletopHinge
-        if (hinge != null && bounds != null && hinge.top > bounds.top && hinge.bottom < bounds.bottom) {
-            // Tabletop: the conversation stays on the upright half, the composer on the half lying flat.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(with(density) { (hinge.top - bounds.top).toDp() })
-                    .testTag("chat-above-hinge"),
-                content = upperPart,
-            )
-            Spacer(Modifier.height(with(density) { hinge.height.toDp() }))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .testTag("chat-below-hinge"),
-                content = lowerPart,
-            )
-        } else {
-            upperPart()
-            lowerPart()
-        }
+        val tabletop = hinge != null && bounds != null && hinge.top > bounds.top && hinge.bottom < bounds.bottom
+        // One tree for both layouts, so a fold or unfold keeps the composer's focus and the list's state.
+        // Tabletop: the conversation stays on the upright half, the composer on the half lying flat.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (tabletop) {
+                        Modifier
+                            .height(with(density) { (hinge!!.top - bounds!!.top).toDp() })
+                            .testTag("chat-above-hinge")
+                    } else {
+                        Modifier.weight(1f)
+                    },
+                ),
+            content = upperPart,
+        )
+        Spacer(Modifier.height(if (tabletop) with(density) { hinge!!.height.toDp() } else 0.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (tabletop) Modifier.weight(1f).testTag("chat-below-hinge") else Modifier),
+            content = lowerPart,
+        )
     }
 
     state.handoffProfilePrompt?.let { prompt ->

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -221,6 +222,27 @@ class PanesAndPosturesTest {
         rule.onNodeWithTag("navigation-bar").assertExists()
         rule.onNode(composerField and hasText("Draft before rotating")).assertIsDisplayed()
         assertEquals("demo-homelab", harness.chat.state.value.sessionId)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w882dp-h851dp-xhdpi")
+    fun foldingIntoTabletopAndBackKeepsTheComposerFocused() {
+        val hinge = Rect(0f, 840f, 1764f, 862f)
+        launch(adaptiveInfo(882, 851))
+        rule.onNode(composerField).performClick()
+        rule.onNode(composerField).performTextInput("Typed while folding")
+        settle()
+        rule.onNode(composerField).assertIsFocused()
+
+        window = adaptiveInfo(882, 851, tabletop(hinge))
+        settle()
+        assertEquals(1, rule.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
+        rule.onNode(composerField and hasText("Typed while folding")).assertIsFocused()
+
+        window = adaptiveInfo(882, 851)
+        settle()
+        assertEquals(0, rule.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
+        rule.onNode(composerField and hasText("Typed while folding")).assertIsFocused()
     }
 
     @Test
