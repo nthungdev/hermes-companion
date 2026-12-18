@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.hermes.mobile.ui.theme.AccentPreset
 import com.hermes.mobile.ui.theme.AppearanceSettings
@@ -12,9 +13,11 @@ import com.hermes.mobile.ui.theme.ColorSource
 import com.hermes.mobile.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import java.io.IOException
 
 /** Appearance settings: mode, colors, pure black and chat text size. Changes apply live wherever collected. */
 interface AppearanceRepository {
@@ -26,7 +29,11 @@ interface AppearanceRepository {
 }
 
 class DataStoreAppearanceRepository(private val store: DataStore<Preferences>) : AppearanceRepository {
-    override val settings: Flow<AppearanceSettings> = store.data.map(::parse).distinctUntilChanged()
+    // A read error (for example a corrupt file) falls back to the defaults instead of failing the app scope.
+    override val settings: Flow<AppearanceSettings> = store.data
+        .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
+        .map(::parse)
+        .distinctUntilChanged()
 
     override suspend fun setMode(mode: ThemeMode) {
         store.edit { it[MODE] = mode.name }
