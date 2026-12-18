@@ -51,6 +51,7 @@ fun HermesTheme(
         LocalHermesSpacing provides HermesSpacing(),
         LocalChatTextScale provides settings.chatTextSize.scale,
         LocalHermesDarkTheme provides dark,
+        LocalAppearanceSettings provides settings,
     ) {
         MaterialTheme(
             colorScheme = scheme,
@@ -60,6 +61,9 @@ fun HermesTheme(
         )
     }
 }
+
+/** The Appearance settings the current theme was built from. */
+val LocalAppearanceSettings = staticCompositionLocalOf { AppearanceSettings() }
 
 /** Whether the resolved theme is dark. System bars and previews read it. */
 val LocalHermesDarkTheme = staticCompositionLocalOf { false }

@@ -130,6 +130,15 @@ class ThemeModesComposeTest {
     }
 
     @Test
+    fun themeExposesTheSettingsItWasBuiltFrom() {
+        val settings = AppearanceSettings(mode = ThemeMode.DARK, colors = ColorSource.Preset(AccentPreset.ROSE), chatTextSize = ChatTextSize.LARGE)
+        var seen: AppearanceSettings? = null
+        rule.setContent { HermesTheme(settings = settings) { seen = LocalAppearanceSettings.current } }
+        rule.waitForIdle()
+        assertEquals(settings, seen)
+    }
+
+    @Test
     fun chatTextSizeChangesTheTranscriptImmediately() {
         val repository = InMemoryAppearanceRepository()
         rule.setContent {

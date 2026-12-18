@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.hermes.mobile.data.AppearanceRepository
 import com.hermes.mobile.ui.settings.AppearanceScreen
-import com.hermes.mobile.ui.theme.AppearanceSettings
+import com.hermes.mobile.ui.theme.LocalAppearanceSettings
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -182,7 +182,8 @@ internal fun HermesMobileRoot(
     }
 
     if (showAppearance && appearance != null) {
-        val settings by appearance.settings.collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+        // Start from the settings the theme already uses, so the controls never flash the defaults.
+        val settings by appearance.settings.collectAsStateWithLifecycle(initialValue = LocalAppearanceSettings.current)
         BackHandler { showAppearance = false }
         Scaffold { padding ->
             Box(
