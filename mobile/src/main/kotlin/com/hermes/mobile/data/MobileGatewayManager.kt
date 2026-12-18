@@ -140,8 +140,11 @@ class MobileGatewayManager(
         scope.launch {
             // A refused grant (AuthRequired) means the profile must sign in again.
             activeClient.flatMapLatest { bound ->
-                bound?.client?.connectionState?.map { bound.profile to it } ?: emptyFlow()
-            }.collect { (profile, state) ->
+                bound?.client?.connectionState?.map { bound to it } ?: emptyFlow()
+            }.collect { (bound, state) ->
+                // Once the refused client connects again, its later failures are its own.
+                if (state is ConnectionState.Connected) sessionEndedGeneration.compareAndSet(bound.generation, null)
+                val profile = bound.profile
                 val profileId = profile.profileId
                 if (!profile.demo && profileId != null && state is ConnectionState.Failed && state.authRequired) {
                     credentials.onAuthRequired(profileId)
@@ -224,7 +227,9 @@ class MobileGatewayManager(
                 val updated = bound.copy(generation = ++connectionGeneration)
                 activeClient.value = updated
                 if (reconnect) updated.client.disconnect()
-                val connected = updated.client.connect(config).getOrElse { throw sessionEndedOr(updated, it) }
+                // Asked before the connect, so a refusal is relabelled as soon as connect returns.
+                val signInEnded = !profile.demo && profile.profileId?.let { credentials.signInRequired(it) } == true
+                val connected = updated.client.connect(config).getOrElse { throw sessionEndedOr(updated, it, signInEnded) }
                 connectedConfig = config
                 connectedToken = config.token
                 return updated.client to connected
@@ -245,10 +250,8 @@ class MobileGatewayManager(
      * has one, and the gateway refuses that key on `/api/ws`. The refusal then says the session ended,
      * not how to configure a ticket endpoint.
      */
-    private suspend fun sessionEndedOr(bound: ProfileClient, error: Throwable): Throwable {
-        val profileId = bound.profile.profileId
-        if (error !is GatewayException || !error.authFailed || bound.profile.demo || profileId == null) return error
-        if (!credentials.signInRequired(profileId)) return error
+    private fun sessionEndedOr(bound: ProfileClient, error: Throwable, signInEnded: Boolean): Throwable {
+        if (!signInEnded || error !is GatewayException || !error.authFailed) return error
         sessionEndedGeneration.value = bound.generation
         return AuthRequiredException(SESSION_ENDED.reason)
     }

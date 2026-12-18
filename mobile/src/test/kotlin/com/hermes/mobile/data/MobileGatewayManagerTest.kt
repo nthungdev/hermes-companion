@@ -109,6 +109,17 @@ class MobileGatewayManagerTest {
             assertEquals(MobileGatewayManager.SESSION_ENDED.reason, error!!.message)
             assertEquals(MobileGatewayManager.SESSION_ENDED, manager.connectionState.value)
 
+            // The same client reconnects on its own and then fails for another reason: that failure shows.
+            realClient._connectionState.value = ConnectionState.Connected(
+                mode = TransportMode.WEBSOCKET_RPC,
+                runtime = RuntimeInfo(),
+                approvalsSupported = true,
+            )
+            advanceUntilIdle()
+            realClient._connectionState.value = ConnectionState.Failed("Network unreachable")
+            advanceUntilIdle()
+            assertEquals(ConnectionState.Failed("Network unreachable"), manager.connectionState.value)
+
             // A later connect that works is not relabelled.
             realClient.connectFailure = null
             assertTrue(manager.reconnectActiveProfile().isSuccess)
