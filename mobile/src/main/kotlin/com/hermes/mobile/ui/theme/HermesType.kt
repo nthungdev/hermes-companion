@@ -70,6 +70,10 @@ object HermesTheme {
     val statusColors: HermesStatusColors
         @Composable @ReadOnlyComposable get() = LocalHermesStatusColors.current
 
+    /** A selected list row: its fill and the colors of its text. */
+    val selectedItem: SelectedItemColors
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.selectedItemColors()
+
     /** Monospace style for code blocks, commands and tool names. Never below [MinTextSize]. */
     val code: TextStyle
         @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodySmall.copy(fontFamily = HermesFonts.Mono)

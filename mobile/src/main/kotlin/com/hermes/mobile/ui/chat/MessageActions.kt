@@ -5,6 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +99,8 @@ internal fun RichMessageBubble(
 ) {
     val haptics = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -100,9 +113,16 @@ internal fun RichMessageBubble(
                 MaterialTheme.colorScheme.surfaceContainerHigh
             },
             shape = RoundedCornerShape(16.dp),
+            // A mouse pointer outlines the message it is over, so the right-click target is clear.
+            border = if (hovered) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
             modifier = Modifier
                 .widthIn(max = 360.dp)
+                .testTag("message-bubble")
+                .hoverable(interaction)
+                .onSecondaryClick { menuExpanded = true }
                 .combinedClickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
                     onClick = {},
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -282,4 +302,15 @@ internal fun SelectMessageTextDialog(
             }
         },
     )
+}
+
+/** Opens a context menu on a mouse right-click (secondary button), like a long press does on touch. */
+internal fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = pointerInput(onClick) {
+    awaitEachGesture {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+            event.changes.forEach { it.consume() }
+            onClick()
+        }
+    }
 }

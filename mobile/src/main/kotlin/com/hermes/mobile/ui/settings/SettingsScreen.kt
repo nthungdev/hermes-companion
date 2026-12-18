@@ -216,58 +216,63 @@ fun SettingsScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().testTag("settings-screen")) {
-        TopAppBar(
-            windowInsets = WindowInsets(0),
-            title = { Text("Settings") },
-            actions = {
-                TextButton(onClick = onOpenQrScanner) {
-                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Scan QR")
-                }
-            },
-        )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("settings-screen")) {
+        val twoColumns = maxWidth >= TwoColumnMinWidth
+        val columnWidth = if (twoColumns) TwoColumnMaxWidth else ReadableWidth.Form
+        Column(modifier = Modifier.fillMaxSize()) {
+            TopAppBar(
+                windowInsets = WindowInsets(0),
+                // The title lines up with the section column under it.
+                modifier = Modifier.readableWidth(columnWidth).testTag("settings-title-bar"),
+                title = { Text("Settings") },
+                actions = {
+                    TextButton(onClick = onOpenQrScanner) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Scan QR")
+                    }
+                },
+            )
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val twoColumns = maxWidth >= TwoColumnMinWidth
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .readableWidth(if (twoColumns) TwoColumnMaxWidth else ReadableWidth.Form)
-                    .padding(horizontal = spacing.lg),
-                verticalArrangement = Arrangement.spacedBy(spacing.xl),
-            ) {
-                state.qrPrefilledBanner?.let { banner ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                        modifier = Modifier.readableWidth(ReadableWidth.Form),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(banner, style = MaterialTheme.typography.bodyMedium)
-                            Button(
-                                onClick = onSyncToWatch,
-                                enabled = !state.syncing,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                                Spacer(Modifier.size(6.dp))
-                                Text(if (state.syncing) "Sending..." else "Sync to Watch")
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .readableWidth(columnWidth)
+                        .padding(horizontal = spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(spacing.xl),
+                ) {
+                    state.qrPrefilledBanner?.let { banner ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                            modifier = Modifier.readableWidth(ReadableWidth.Form),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(banner, style = MaterialTheme.typography.bodyMedium)
+                                Button(
+                                    onClick = onSyncToWatch,
+                                    enabled = !state.syncing,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(if (state.syncing) "Sending..." else "Sync to Watch")
+                                }
                             }
                         }
                     }
-                }
-                if (twoColumns) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing.xl)) {
-                        Box(modifier = Modifier.weight(1f).widthIn(max = ReadableWidth.Form)) { profiles() }
-                        Box(modifier = Modifier.weight(1f).widthIn(max = ReadableWidth.Form)) { others() }
+                    if (twoColumns) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing.xl)) {
+                            Box(modifier = Modifier.weight(1f).widthIn(max = ReadableWidth.Form)) { profiles() }
+                            Box(modifier = Modifier.weight(1f).widthIn(max = ReadableWidth.Form)) { others() }
+                        }
+                    } else {
+                        profiles()
+                        others()
                     }
-                } else {
-                    profiles()
-                    others()
+                    Spacer(Modifier.height(spacing.lg))
                 }
-                Spacer(Modifier.height(spacing.lg))
             }
         }
     }

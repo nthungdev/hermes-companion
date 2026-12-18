@@ -12,6 +12,24 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldDefaults
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldDestinationItem
+import androidx.compose.material3.adaptive.layout.calculateThreePaneScaffoldValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import com.hermes.mobile.ui.adaptive.Postures
+import com.hermes.mobile.ui.adaptive.chatPanesDirective
+import com.hermes.mobile.ui.adaptive.chatPanesFit
+import com.hermes.mobile.ui.sessions.TranscriptViewerScreen
+import com.hermes.mobile.ui.sessions.TranscriptViewerState
+import com.hermes.watch.protocol.SessionSummary
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -52,6 +70,10 @@ import com.hermes.mobile.ui.sessions.SessionsViewModel
 /** Pages inside the Settings destination. The navigation stays visible on each. */
 private enum class SettingsPage { ROOT, APPEARANCE, QR_SCANNER }
 
+/** The sessions list next to the chat. */
+private val SessionsPaneWidth = 360.dp
+
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 internal fun HermesMobileRoot(
     companionViewModel: CompanionViewModel,
@@ -72,6 +94,7 @@ internal fun HermesMobileRoot(
     onLaunchHandled: () -> Unit = {},
     onFirstSend: () -> Unit,
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2(),
+    shortcuts: ShortcutRegistry? = null,
 ) {
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(MobileDestination.CHAT) }
@@ -181,6 +204,121 @@ internal fun HermesMobileRoot(
         companionViewModel.selectProfile(profileId)
     }
 
+    val paneDirective = chatPanesDirective(windowAdaptiveInfo)
+    // Two panes on screen now. In tabletop the scaffold stays but shows one pane.
+    val twoPanes = paneDirective.maxHorizontalPartitions > 1
+    val paneScaffold = chatPanesFit(windowAdaptiveInfo)
+
+    // The list sits next to the chat, so a new or finished chat shows up in it without a manual refresh.
+    LaunchedEffect(twoPanes, chatState.sessionId, chatState.isTurnActive) {
+        if (twoPanes && !chatState.isTurnActive) sessionsViewModel.refresh()
+    }
+
+    fun continueInChat(session: SessionSummary) {
+        sessionsViewModel.closeTranscript()
+        chatViewModel.openSession(session, sessionsState.profile)
+        selectedTab = MobileDestination.CHAT
+    }
+
+    // Next to the chat, a tap opens the session in the chat pane. While a reply runs the chat cannot switch,
+    // so the read-only transcript opens there instead, with Continue enabled once the reply ends.
+    fun openFromList(session: SessionSummary) {
+        if (chatState.isTurnActive) {
+            sessionsViewModel.openTranscript(session, sessionsState.profile)
+        } else {
+            continueInChat(session)
+        }
+    }
+
+    fun handleShortcut(shortcut: MobileShortcut): Boolean = when (shortcut) {
+        // Each shortcut reports handled only when it acted, so an unused key keeps its normal meaning.
+        MobileShortcut.NEW_CHAT -> if (chatState.isTurnActive) {
+            false
+        } else {
+            sessionsViewModel.closeTranscript()
+            chatViewModel.newChat()
+            selectedTab = MobileDestination.CHAT
+            composerFocusRequest++
+            true
+        }
+        MobileShortcut.CANCEL_TURN -> if (chatState.isTurnActive) {
+            chatViewModel.cancelTurn()
+            true
+        } else {
+            false
+        }
+    }
+
+    DisposableEffect(shortcuts) {
+        shortcuts?.handler = ::handleShortcut
+        onDispose { shortcuts?.handler = null }
+    }
+
+    val chatPane: @Composable () -> Unit = {
+        ChatScreen(
+                state = chatState,
+                chatOpenCount = chatOpenCount,
+                onDraftChange = chatViewModel::onDraftChange,
+                onSendPrompt = { send() },
+                onSelectQuickPrompt = { send(it) },
+                onCancelTurn = chatViewModel::cancelTurn,
+                onRetryLast = { chatState.lastFailedPrompt?.let { send(it) } },
+                onRespondApproval = chatViewModel::respondToApproval,
+                onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
+                onNewChat = chatViewModel::newChat,
+                onRetrySync = chatViewModel::retrySync,
+                onOpenSetup = ::openSettings,
+                onContinueOnWatch = chatViewModel::continueOnWatch,
+                onDismissHandoffMessage = chatViewModel::clearHandoffMessage,
+                onConfirmProfileSwitch = chatViewModel::confirmProfileSwitchAndOpen,
+                onOpenHandoffOnCurrentProfile = chatViewModel::openHandoffOnCurrentProfile,
+                onDismissHandoffPrompt = chatViewModel::dismissHandoffPrompt,
+                onToggleReadAloud = chatViewModel::toggleReadAloud,
+                onStopSpeaking = chatViewModel::stopSpeaking,
+                onSetAutoReadReplies = chatViewModel::setAutoReadReplies,
+                onStartVoiceInput = chatViewModel::startVoiceInput,
+                onStopVoiceInput = { chatViewModel.stopVoiceInput(cancel = false) },
+                onVoicePermissionDenied = chatViewModel::onVoicePermissionDenied,
+                onSystemVoiceResult = chatViewModel::onSystemVoiceResult,
+                onDismissVoiceError = chatViewModel::dismissVoiceError,
+                onDismissSharedDraftNotice = chatViewModel::dismissSharedDraftNotice,
+                onChatActiveChange = chatViewModel::setChatActive,
+                composerFocusRequest = composerFocusRequest,
+                onComposerFocusHandled = { composerFocusRequest = 0 },
+                voiceStartRequest = voiceStartRequest,
+                onVoiceStartHandled = { voiceStartRequest = 0 },
+                profileStatus = profileStatus,
+                onSelectProfile = selectProfile,
+                onManageProfiles = ::openSettings,
+                tabletopHinge = Postures.tabletopHinge(windowAdaptiveInfo),
+            )
+    }
+    val sessionsPane: @Composable () -> Unit = {
+        SessionsScreen(
+                state = sessionsState,
+                onRefresh = sessionsViewModel::refresh,
+                onSelectSession = if (twoPanes) ::openFromList else { session ->
+                    sessionsViewModel.openTranscript(session, sessionsState.profile)
+                },
+                onCloseTranscript = sessionsViewModel::closeTranscript,
+                onReloadTranscript = sessionsViewModel::reloadSelectedTranscript,
+                canContinueInChat = !chatState.isTurnActive,
+                onContinueInChat = ::continueInChat,
+                onOpenSetup = ::openSettings,
+                // Next to the chat, the chat pane already shows the profile chip.
+            profileStatus = if (twoPanes) null else profileStatus,
+                onSelectProfile = selectProfile,
+                onManageProfiles = ::openSettings,
+                showTranscript = !twoPanes,
+                selectedSessionId = if (twoPanes) chatState.sessionId else null,
+            )
+    }
+
+    // Next to the list, Back closes a read-only transcript and shows the chat again.
+    BackHandler(
+        enabled = twoPanes && selectedTab != MobileDestination.SETTINGS && sessionsState.selectedSession != null,
+    ) { sessionsViewModel.closeTranscript() }
+
     BackHandler(enabled = selectedTab == MobileDestination.SETTINGS && settingsPage != SettingsPage.ROOT) {
         if (settingsPage == SettingsPage.QR_SCANNER) companionViewModel.clearQrError()
         settingsPage = SettingsPage.ROOT
@@ -196,7 +334,12 @@ internal fun HermesMobileRoot(
 
     NavigationSuiteScaffold(
         // Targeting API 36 ignores adjustResize, so lift the composer above the keyboard it just focused.
-        modifier = Modifier.imePadding().testTag(navigationType.tag),
+        modifier = Modifier
+            .imePadding()
+            .testTag(navigationType.tag)
+            .onPreviewKeyEvent { event ->
+                event.type == KeyEventType.KeyDown && MobileShortcuts.match(event)?.let(::handleShortcut) == true
+            },
         layoutType = navigationType,
         navigationSuiteItems = {
             MobileDestination.entries.forEach { destination ->
@@ -219,59 +362,49 @@ internal fun HermesMobileRoot(
                 .windowInsetsPadding(contentInsets),
         ) {
             when (selectedTab) {
-                MobileDestination.CHAT -> ChatScreen(
-                    state = chatState,
-                    chatOpenCount = chatOpenCount,
-                    onDraftChange = chatViewModel::onDraftChange,
-                    onSendPrompt = { send() },
-                    onSelectQuickPrompt = { send(it) },
-                    onCancelTurn = chatViewModel::cancelTurn,
-                    onRetryLast = { chatState.lastFailedPrompt?.let { send(it) } },
-                    onRespondApproval = chatViewModel::respondToApproval,
-                    onToggleApprovalDetails = chatViewModel::toggleApprovalDetails,
-                    onNewChat = chatViewModel::newChat,
-                    onRetrySync = chatViewModel::retrySync,
-                    onOpenSetup = ::openSettings,
-                    onContinueOnWatch = chatViewModel::continueOnWatch,
-                    onDismissHandoffMessage = chatViewModel::clearHandoffMessage,
-                    onConfirmProfileSwitch = chatViewModel::confirmProfileSwitchAndOpen,
-                    onOpenHandoffOnCurrentProfile = chatViewModel::openHandoffOnCurrentProfile,
-                    onDismissHandoffPrompt = chatViewModel::dismissHandoffPrompt,
-                    onToggleReadAloud = chatViewModel::toggleReadAloud,
-                    onStopSpeaking = chatViewModel::stopSpeaking,
-                    onSetAutoReadReplies = chatViewModel::setAutoReadReplies,
-                    onStartVoiceInput = chatViewModel::startVoiceInput,
-                    onStopVoiceInput = { chatViewModel.stopVoiceInput(cancel = false) },
-                    onVoicePermissionDenied = chatViewModel::onVoicePermissionDenied,
-                    onSystemVoiceResult = chatViewModel::onSystemVoiceResult,
-                    onDismissVoiceError = chatViewModel::dismissVoiceError,
-                    onDismissSharedDraftNotice = chatViewModel::dismissSharedDraftNotice,
-                    onChatActiveChange = chatViewModel::setChatActive,
-                    composerFocusRequest = composerFocusRequest,
-                    onComposerFocusHandled = { composerFocusRequest = 0 },
-                    voiceStartRequest = voiceStartRequest,
-                    onVoiceStartHandled = { voiceStartRequest = 0 },
-                    profileStatus = profileStatus,
-                    onSelectProfile = selectProfile,
-                    onManageProfiles = ::openSettings,
-                )
-                MobileDestination.SESSIONS -> SessionsScreen(
-                    state = sessionsState,
-                    onRefresh = sessionsViewModel::refresh,
-                    onSelectSession = { session -> sessionsViewModel.openTranscript(session, sessionsState.profile) },
-                    onCloseTranscript = sessionsViewModel::closeTranscript,
-                    onReloadTranscript = sessionsViewModel::reloadSelectedTranscript,
-                    canContinueInChat = !chatState.isTurnActive,
-                    onContinueInChat = { session ->
-                        sessionsViewModel.closeTranscript()
-                        chatViewModel.openSession(session, sessionsState.profile)
-                        selectedTab = MobileDestination.CHAT
-                    },
-                    onOpenSetup = ::openSettings,
-                    profileStatus = profileStatus,
-                    onSelectProfile = selectProfile,
-                    onManageProfiles = ::openSettings,
-                )
+                MobileDestination.CHAT, MobileDestination.SESSIONS -> if (paneScaffold) {
+                    // Sessions and Chat side by side. The destination only decides which pane a phone shows.
+                    val role = if (selectedTab == MobileDestination.SESSIONS) {
+                        ListDetailPaneScaffoldRole.List
+                    } else {
+                        ListDetailPaneScaffoldRole.Detail
+                    }
+                    ListDetailPaneScaffold(
+                        directive = paneDirective,
+                        value = calculateThreePaneScaffoldValue(
+                            maxHorizontalPartitions = paneDirective.maxHorizontalPartitions,
+                            adaptStrategies = ListDetailPaneScaffoldDefaults.adaptStrategies(),
+                            currentDestination = ThreePaneScaffoldDestinationItem<Nothing>(role),
+                        ),
+                        listPane = {
+                            AnimatedPane(modifier = Modifier.preferredWidth(SessionsPaneWidth).testTag("pane-list")) {
+                                sessionsPane()
+                            }
+                        },
+                        detailPane = {
+                            AnimatedPane(modifier = Modifier.testTag("pane-detail")) {
+                                // With one pane, as in tabletop, the transcript stays in the Sessions list pane.
+                                val transcriptSession = sessionsState.selectedSession?.takeIf { twoPanes }
+                                if (transcriptSession != null) {
+                                    TranscriptViewerScreen(
+                                        session = transcriptSession,
+                                        transcriptState = sessionsState.transcriptState ?: TranscriptViewerState.Loading,
+                                        onBack = sessionsViewModel::closeTranscript,
+                                        onRetry = sessionsViewModel::reloadSelectedTranscript,
+                                        onContinueInChat = { continueInChat(transcriptSession) },
+                                        canContinueInChat = !chatState.isTurnActive,
+                                    )
+                                } else {
+                                    chatPane()
+                                }
+                            }
+                        },
+                    )
+                } else if (selectedTab == MobileDestination.CHAT) {
+                    chatPane()
+                } else {
+                    sessionsPane()
+                }
                 MobileDestination.SETTINGS -> when (settingsPage) {
                     SettingsPage.QR_SCANNER -> QrScannerScreen(
                         errorMessage = companionState.qrError,

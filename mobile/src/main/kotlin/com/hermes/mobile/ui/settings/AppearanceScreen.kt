@@ -78,6 +78,8 @@ fun AppearanceScreen(
     Column(modifier = Modifier.fillMaxSize().testTag("appearance-screen")) {
         TopAppBar(
             windowInsets = WindowInsets(0),
+            // Lines up with the settings column under it, as on the Settings page.
+            modifier = Modifier.readableWidth(),
             title = { Text("Appearance") },
             navigationIcon = {
                 IconButton(onClick = onBack) {
