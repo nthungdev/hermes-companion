@@ -16,6 +16,7 @@ import com.hermes.mobile.ui.CompanionUiState
 import com.hermes.mobile.ui.adaptive.ReadableWidth
 import com.hermes.mobile.ui.adaptive.readableWidth
 import com.hermes.mobile.ui.theme.HermesTheme
+import com.hermes.mobile.ui.theme.outlinedButtonColorsOn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -746,7 +747,11 @@ private fun NativeSignInSection(
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(detail, style = MaterialTheme.typography.bodySmall)
             when (status) {
-                NativeSignInStatus.SignedIn -> OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
+                NativeSignInStatus.SignedIn -> OutlinedButton(
+                    onClick = onSignOut,
+                    colors = outlinedButtonColorsOn(container),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Sign out")
