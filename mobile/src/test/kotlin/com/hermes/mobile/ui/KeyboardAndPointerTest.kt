@@ -159,6 +159,8 @@ class KeyboardAndPointerTest {
         val harness = launch()
         rule.onNodeWithText("Check homelab").performClick()
         waitUntil("the approval") { rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().isNotEmpty() }
+        // Ctrl+N does nothing during a reply, so it reports the key as not handled.
+        assertFalse(rule.runOnIdle { shortcuts.handler!!.invoke(MobileShortcut.NEW_CHAT) })
         // MainActivity.onKeyDown hands shortcuts that no view handled to the registry.
         val handled = rule.runOnIdle { shortcuts.handler!!.invoke(MobileShortcut.CANCEL_TURN) }
         assertTrue(handled)

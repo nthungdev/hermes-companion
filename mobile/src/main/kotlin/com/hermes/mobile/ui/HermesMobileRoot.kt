@@ -228,13 +228,14 @@ internal fun HermesMobileRoot(
     }
 
     fun handleShortcut(shortcut: MobileShortcut): Boolean = when (shortcut) {
-        MobileShortcut.NEW_CHAT -> {
-            if (!chatState.isTurnActive) {
-                sessionsViewModel.closeTranscript()
-                chatViewModel.newChat()
-                selectedTab = MobileDestination.CHAT
-                composerFocusRequest++
-            }
+        // Each shortcut reports handled only when it acted, so an unused key keeps its normal meaning.
+        MobileShortcut.NEW_CHAT -> if (chatState.isTurnActive) {
+            false
+        } else {
+            sessionsViewModel.closeTranscript()
+            chatViewModel.newChat()
+            selectedTab = MobileDestination.CHAT
+            composerFocusRequest++
             true
         }
         MobileShortcut.CANCEL_TURN -> if (chatState.isTurnActive) {
