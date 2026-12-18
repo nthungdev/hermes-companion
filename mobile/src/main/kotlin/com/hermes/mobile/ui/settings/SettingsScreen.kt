@@ -183,7 +183,7 @@ fun SettingsScreen(
                         detail = "Read completed Hermes replies aloud in Chat using text-to-speech.",
                         checked = state.autoReadReplies,
                         onCheckedChange = onAutoReadRepliesChange,
-                        modifier = Modifier.padding(horizontal = 14.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -330,7 +330,7 @@ private fun ProfilesSection(
                 detail = "Use an in-app scripted gateway for offline testing and demos.",
                 checked = state.demoMode,
                 onCheckedChange = onDemoModeChange,
-                modifier = Modifier.padding(horizontal = 14.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
         Card(modifier = Modifier.fillMaxWidth()) {
