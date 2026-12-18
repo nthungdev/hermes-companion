@@ -107,6 +107,16 @@ class PanesAndPosturesTest {
         }
     }
 
+    /** Waits for a session to finish loading in the chat. The list may scroll its first message out of view. */
+    private fun waitForSession(harness: RootHarness, id: String) {
+        rule.waitUntil(5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+            val state = harness.chat.state.value
+            state.sessionId == id && state.messages.isNotEmpty() && !state.loadingSession
+        }
+        settle()
+    }
+
     private fun waitForText(text: String) {
         try {
             rule.waitUntil(5_000) {
@@ -143,14 +153,14 @@ class PanesAndPosturesTest {
     @Test
     @Config(sdk = [35], qualifiers = "w1280dp-h800dp-xhdpi")
     fun expandedShowsSessionsAndChatSideBySide_andOpensASessionInTheChatPane() {
-        launch(adaptiveInfo(1280, 800))
+        val harness = launch(adaptiveInfo(1280, 800))
         rule.onNodeWithTag("pane-list").assertIsDisplayed()
         rule.onNodeWithTag("pane-detail").assertIsDisplayed()
         assertTrue(boundsInWindow("pane-list").right <= boundsInWindow("pane-detail").left)
 
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
-        waitForText("Are the homelab containers running?")
+        waitForSession(harness, "demo-homelab")
         // The session opens live in the right pane, and the list marks it.
         rule.onNodeWithTag("session-demo-homelab").assert(selected)
         rule.onNode(composerField).assertIsDisplayed()
@@ -161,12 +171,12 @@ class PanesAndPosturesTest {
     @Test
     @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
     fun unfoldedFoldShowsBothPanes() {
-        launch(adaptiveInfo(851, 882))
+        val harness = launch(adaptiveInfo(851, 882))
         rule.onNodeWithTag("pane-list").assertIsDisplayed()
         rule.onNodeWithTag("pane-detail").assertIsDisplayed()
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
-        waitForText("Are the homelab containers running?")
+        waitForSession(harness, "demo-homelab")
         settle()
         shot("fold-unfolded-851dp-list-detail")
     }
@@ -191,7 +201,7 @@ class PanesAndPosturesTest {
         val harness = launch(adaptiveInfo(1280, 800), restoration)
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
-        waitForText("Are the homelab containers running?")
+        waitForSession(harness, "demo-homelab")
         rule.onNode(composerField).performTextInput("Half-typed follow up")
         settle()
 
@@ -219,7 +229,7 @@ class PanesAndPosturesTest {
         rule.onNodeWithTag("session-demo-homelab").performClick()
         waitForText("Continue")
         rule.onNodeWithText("Continue").performClick()
-        waitForText("Are the homelab containers running?")
+        waitForSession(harness, "demo-homelab")
         rule.onNode(composerField).performTextInput("Draft before rotating")
         settle()
 
