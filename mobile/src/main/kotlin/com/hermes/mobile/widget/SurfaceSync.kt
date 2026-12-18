@@ -11,7 +11,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,18 +31,25 @@ internal class SurfaceSync(
     fun start() {
         scope.launch {
             // A failed read keeps the last widget content and subscribes again after a pause, so one
-            // error does not stop every later update.
-            WidgetStateMapper.states(settings, history, readToken).retryWhen { cause, attempt ->
-                if (cause is CancellationException) return@retryWhen false
-                delay(retryDelayMs(attempt))
-                true
-            }.collect {
+            // error does not stop every later update. A state that arrives resets the pause.
+            var failures = 0L
+            while (true) {
                 try {
-                    withContext(dispatcher) { refreshWidget() }
+                    WidgetStateMapper.states(settings, history, readToken).collect {
+                        failures = 0
+                        try {
+                            withContext(dispatcher) { refreshWidget() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // A failed refresh must not stop later updates. The widget shows its last content.
+                        }
+                    }
+                    return@launch
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // A failed refresh must not stop later updates. The widget shows its last content.
+                    delay(retryDelayMs(failures++))
                 }
             }
         }
