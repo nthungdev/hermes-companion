@@ -40,13 +40,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -254,6 +254,11 @@ private fun ColorSwatches(
         if (dynamicColorAvailable) add(Swatch(ColorSource.Dynamic, "Wallpaper"))
         AccentPreset.entries.filter { it != AccentPreset.HERMES }.forEach { add(Swatch(ColorSource.Preset(it), it.label)) }
     }
+    val swatchColors = remember(context, dark, pureBlack, dynamicColorAvailable) {
+        swatches.associate { swatch ->
+            swatch.source to resolveColorScheme(context, AppearanceSettings(colors = swatch.source, pureBlack = pureBlack), dark).primary
+        }
+    }
     FlowRow(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(HermesTheme.spacing.xs),
@@ -261,10 +266,9 @@ private fun ColorSwatches(
     ) {
         swatches.forEach { swatch ->
             val isSelected = swatch.source == selected
-            val color = resolveColorScheme(context, AppearanceSettings(colors = swatch.source, pureBlack = pureBlack), dark).primary
             SwatchItem(
                 label = swatch.label,
-                color = color,
+                color = swatchColors.getValue(swatch.source),
                 selected = isSelected,
                 isDynamic = swatch.source == ColorSource.Dynamic,
                 onClick = { onSelect(swatch.source) },
@@ -280,8 +284,7 @@ private fun SwatchItem(label: String, color: Color, selected: Boolean, isDynamic
         modifier = Modifier
             .widthIn(min = 64.dp)
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(vertical = HermesTheme.spacing.xs)
-            .semantics { contentDescription = "$label colors" },
+            .padding(vertical = HermesTheme.spacing.xs),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(HermesTheme.spacing.xs),
     ) {
