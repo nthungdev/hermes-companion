@@ -6,6 +6,29 @@ import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import com.hermes.mobile.ui.MobileShortcuts
+import com.hermes.mobile.ui.adaptive.ReadableWidth
+import com.hermes.mobile.ui.adaptive.readableWidth
+import com.hermes.mobile.ui.appendDroppedText
+import com.hermes.mobile.ui.droppedText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -140,6 +163,8 @@ fun ChatScreen(
     profileStatus: ProfileStatus? = null,
     onSelectProfile: (String) -> Unit = {},
     onManageProfiles: () -> Unit = {},
+    /** In tabletop posture, the hinge in window pixels. Messages go above it and the composer below. */
+    tabletopHinge: Rect? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -186,6 +211,31 @@ fun ChatScreen(
     }
 
     val composerFocus = remember { FocusRequester() }
+    var dropHovering by remember { mutableStateOf(false) }
+    val currentDraft by rememberUpdatedState(state.draftPrompt)
+    val currentOnDraftChange by rememberUpdatedState(onDraftChange)
+    val dropTarget = remember(context) {
+        object : DragAndDropTarget {
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dropHovering = false
+                val text = droppedText(event.toAndroidDragEvent().clipData, context) ?: return false
+                currentOnDraftChange(appendDroppedText(currentDraft, text))
+                return true
+            }
+
+            override fun onEntered(event: DragAndDropEvent) {
+                dropHovering = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                dropHovering = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                dropHovering = false
+            }
+        }
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     val windowInfo = LocalWindowInfo.current
 
@@ -264,7 +314,7 @@ fun ChatScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val upperPart: @Composable ColumnScope.() -> Unit = {
         TopAppBar(
             windowInsets = WindowInsets(0),
             title = {
@@ -384,7 +434,9 @@ fun ChatScreen(
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Keep message lines at a readable length on wide panes; the list still scrolls edge to edge.
+            val sidePadding = maxOf(16.dp, (maxWidth - ReadableWidth.Chat) / 2)
             if (state.loadingSession) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -446,7 +498,7 @@ fun ChatScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(horizontal = sidePadding, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(state.messages, key = { it.id }) { msg ->
@@ -494,144 +546,158 @@ fun ChatScreen(
             )
         }
 
-        state.sharedDraftNotice?.let { notice ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Row(
+    }
+    val lowerPart: @Composable ColumnScope.() -> Unit = {
+        Column(modifier = Modifier.readableWidth(ReadableWidth.Chat)) {
+            state.sharedDraftNotice?.let { notice ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = notice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = onDismissSharedDraftNotice,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Dismiss shared text notice")
-                    }
-                }
-            }
-        }
-
-        if (state.isListening) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text(
-                        text = state.partialTranscript?.takeIf { it.isNotBlank() } ?: "Listening...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TextButton(onClick = onStopVoiceInput) {
-                        Text("Stop")
-                    }
-                }
-            }
-        }
-
-        state.voiceError?.let { voiceErr ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = voiceErr,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (state.voiceFallbackAvailable) {
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    systemVoiceLauncher.launch(AndroidMobileSpeechInput.recognizerIntent(context))
-                                }.onFailure {
-                                    showNotice("System voice input is unavailable")
-                                }
-                            },
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onDismissSharedDraftNotice,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
-                            Text("System voice")
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss shared text notice")
                         }
-                    }
-                    IconButton(
-                        onClick = onDismissVoiceError,
-                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Dismiss voice error")
                     }
                 }
             }
-        }
 
-        state.errorMessage?.let { error ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                Row(
+            if (state.isListening) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (state.lastFailedPrompt != null) {
-                        TextButton(onClick = onRetryLast) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(4.dp))
-                            Text("Retry")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = state.partialTranscript?.takeIf { it.isNotBlank() } ?: "Listening...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(onClick = onStopVoiceInput) {
+                            Text("Stop")
                         }
                     }
                 }
             }
-        }
 
-        HorizontalDivider()
+            state.voiceError?.let { voiceErr ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = voiceErr,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.voiceFallbackAvailable) {
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        systemVoiceLauncher.launch(AndroidMobileSpeechInput.recognizerIntent(context))
+                                    }.onFailure {
+                                        showNotice("System voice input is unavailable")
+                                    }
+                                },
+                            ) {
+                                Text("System voice")
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismissVoiceError,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss voice error")
+                        }
+                    }
+                }
+            }
+
+            state.errorMessage?.let { error ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = error,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.lastFailedPrompt != null) {
+                            TextButton(onClick = onRetryLast) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+            }
+
+        }
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .readableWidth(ReadableWidth.Chat)
+                .dragAndDropTarget(
+                    shouldStartDragAndDrop = { event ->
+                        !state.isTurnActive && event.mimeTypes().any { it.startsWith("text/") }
+                    },
+                    target = dropTarget,
+                )
+                .background(
+                    if (dropHovering) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    MaterialTheme.shapes.medium,
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("composer"),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -662,7 +728,18 @@ fun ChatScreen(
                 placeholder = { Text("Message Hermes...") },
                 maxLines = 4,
                 enabled = !state.isTurnActive,
-                modifier = Modifier.weight(1f).focusRequester(composerFocus),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(composerFocus)
+                    .onPreviewKeyEvent { event ->
+                        // A hardware Enter sends; Shift+Enter adds a line. Soft keyboards insert newlines as text.
+                        if (event.type == KeyEventType.KeyDown && MobileShortcuts.isSend(event)) {
+                            if (state.draftPrompt.isNotBlank() && !state.isTurnActive) onSendPrompt()
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
             if (state.isTurnActive) {
                 Button(
@@ -680,6 +757,38 @@ fun ChatScreen(
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send prompt")
                 }
             }
+        }
+    }
+
+    var chatBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
+    val density = LocalDensity.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { chatBoundsInWindow = it.boundsInWindow() },
+    ) {
+        val bounds = chatBoundsInWindow
+        val hinge = tabletopHinge
+        if (hinge != null && bounds != null && hinge.top > bounds.top && hinge.bottom < bounds.bottom) {
+            // Tabletop: the conversation stays on the upright half, the composer on the half lying flat.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { (hinge.top - bounds.top).toDp() })
+                    .testTag("chat-above-hinge"),
+                content = upperPart,
+            )
+            Spacer(Modifier.height(with(density) { hinge.height.toDp() }))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag("chat-below-hinge"),
+                content = lowerPart,
+            )
+        } else {
+            upperPart()
+            lowerPart()
         }
     }
 
