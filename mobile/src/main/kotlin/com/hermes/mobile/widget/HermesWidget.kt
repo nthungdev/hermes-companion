@@ -62,8 +62,13 @@ class HermesWidget : GlanceAppWidget() {
         val container = (context.applicationContext as HermesMobileApp).container
         val states = WidgetStateMapper.states(container.configStore.settings, container.history, container.configStore::readToken)
         val initial = states.first()
+        val colors = widgetColorProviders(container.appearance.settings.first())
         provideContent {
-            GlanceTheme { LiveWidgetContent(states, initial) }
+            if (colors == null) {
+                GlanceTheme { LiveWidgetContent(states, initial) }
+            } else {
+                GlanceTheme(colors = colors) { LiveWidgetContent(states, initial) }
+            }
         }
     }
 

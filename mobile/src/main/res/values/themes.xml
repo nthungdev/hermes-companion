@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme under Compose. It follows the system light or dark setting; Compose draws the chosen mode. -->
+    <style name="Theme.Hermes" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/hermes_window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/hermes_light_bars</item>
+    </style>
+
+    <!-- Starting theme for MainActivity: brand icon on the Hermes ground, then Theme.Hermes. -->
+    <style name="Theme.Hermes.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/hermes_window_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/hermes_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/hermes_launcher_background</item>
+        <item name="postSplashScreenTheme">@style/Theme.Hermes</item>
+        <item name="android:windowLightStatusBar">@bool/hermes_light_bars</item>
+    </style>
+</resources>

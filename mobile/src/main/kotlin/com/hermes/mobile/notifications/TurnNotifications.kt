@@ -207,12 +207,15 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
         publicTitle: String,
     ): NotificationCompat.Builder {
         val icon = R.drawable.hermes_launcher_monochrome
+        val accent = ContextCompat.getColor(context, R.color.hermes_notification_accent)
         val public = NotificationCompat.Builder(context, channel)
             .setSmallIcon(icon)
+            .setColor(accent)
             .setContentTitle(publicTitle)
             .build()
         return NotificationCompat.Builder(context, channel)
             .setSmallIcon(icon)
+            .setColor(accent)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(text?.let { NotificationCompat.BigTextStyle().bigText(it) })

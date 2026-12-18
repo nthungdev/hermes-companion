@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="hermes_launcher_background">#4C148C</color>
+    <!-- Window and splash ground. Matches the Compose theme: warm paper here, graphite in values-night. -->
+    <color name="hermes_window_background">#FBFAF7</color>
+    <!-- Hermes accent for notification icons and actions. -->
+    <color name="hermes_notification_accent">#5B2A9E</color>
+    <!-- Widget picker preview. Mirrors the Glance widget in the Hermes colors. -->
+    <color name="widget_preview_background">#EBDDFF</color>
+    <color name="widget_preview_title">#5B2A9E</color>
+    <color name="widget_preview_text">#1C1B1F</color>
 </resources>

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FF2B2233"
+    android:background="@color/widget_preview_background"
     android:orientation="vertical"
     android:padding="12dp">
 
@@ -10,7 +10,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/widget_title"
-        android:textColor="#FFD0BCFF"
+        android:textColor="@color/widget_preview_title"
         android:textSize="12sp" />
 
     <TextView
@@ -19,6 +19,6 @@
         android:layout_weight="1"
         android:paddingTop="4dp"
         android:text="@string/widget_preview_reply"
-        android:textColor="#FFE6E0E9"
+        android:textColor="@color/widget_preview_text"
         android:textSize="14sp" />
 </LinearLayout>

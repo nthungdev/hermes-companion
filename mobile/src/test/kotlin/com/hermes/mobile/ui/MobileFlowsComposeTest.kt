@@ -1,5 +1,6 @@
 package com.hermes.mobile.ui
 
+import com.hermes.mobile.ui.theme.HermesTheme
 import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -80,7 +81,7 @@ class MobileFlowsComposeTest {
         val sessionsVm = SessionsViewModel(gateway = gateway)
 
         rule.setContent {
-            HermesMobileTheme {
+            HermesTheme {
                 HermesMobileRoot(
                     companionViewModel = companionVm,
                     chatViewModel = chatVm,

@@ -39,10 +39,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.hermes.mobile.ui.theme.HermesFonts
+import com.hermes.mobile.ui.theme.HermesTheme
+import com.hermes.mobile.ui.theme.forChat
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
@@ -91,18 +93,19 @@ internal fun HermesMarkdownText(
         tableBackground = MaterialTheme.colorScheme.surfaceContainerLow,
     )
 
-    val bodyStyle = MaterialTheme.typography.bodyMedium
-    val codeStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    // Chat text size from Appearance scales every markdown style.
+    val bodyStyle = MaterialTheme.typography.bodyMedium.forChat()
+    val codeStyle = HermesTheme.code.forChat()
     val typography = markdownTypography(
-        h1 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        h2 = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        h3 = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        h4 = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-        h5 = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-        h6 = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+        h1 = MaterialTheme.typography.titleLarge.forChat().copy(fontWeight = FontWeight.SemiBold),
+        h2 = MaterialTheme.typography.titleMedium.forChat().copy(fontWeight = FontWeight.SemiBold),
+        h3 = MaterialTheme.typography.titleSmall.forChat().copy(fontWeight = FontWeight.SemiBold),
+        h4 = MaterialTheme.typography.bodyLarge.forChat().copy(fontWeight = FontWeight.SemiBold),
+        h5 = MaterialTheme.typography.bodyMedium.forChat().copy(fontWeight = FontWeight.SemiBold),
+        h6 = MaterialTheme.typography.bodySmall.forChat().copy(fontWeight = FontWeight.SemiBold),
         text = bodyStyle,
         code = codeStyle,
-        inlineCode = bodyStyle.copy(fontFamily = FontFamily.Monospace),
+        inlineCode = bodyStyle.copy(fontFamily = HermesFonts.Mono),
         quote = bodyStyle,
         paragraph = bodyStyle,
         ordered = bodyStyle,
@@ -114,7 +117,7 @@ internal fun HermesMarkdownText(
                 textDecoration = TextDecoration.Underline,
             ),
         ),
-        table = MaterialTheme.typography.bodySmall,
+        table = MaterialTheme.typography.bodySmall.forChat(),
     )
 
     val padding: MarkdownPadding = markdownPadding(
@@ -221,7 +224,7 @@ private fun CodeBlockCard(
             ) {
                 Text(
                     text = code,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    style = HermesTheme.code.forChat(),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
