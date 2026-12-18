@@ -89,12 +89,17 @@ internal object HermesPalette {
     val FailedDarkText = Color(0xFF2A0B08)
 }
 
-/** The four accent roles of one preset in one mode. */
+/**
+ * The accent roles of one preset in one mode. [selectedContainer] is the secondary container that marks
+ * a selected segment, chip or navigation item; it stands 3:1 apart from the ground so a selection reads
+ * without its checkmark.
+ */
 internal data class AccentTones(
     val primary: Color,
     val onPrimary: Color,
     val primaryContainer: Color,
     val onPrimaryContainer: Color,
+    val selectedContainer: Color,
 )
 
 /**
@@ -108,32 +113,32 @@ enum class AccentPreset(
 ) {
     HERMES(
         label = "Hermes",
-        light = AccentTones(Color(0xFF5B2A9E), Color(0xFFFFFFFF), Color(0xFFEBDDFF), Color(0xFF2A0A5A)),
-        dark = AccentTones(Color(0xFFC9B1F5), Color(0xFF2E0A63), HermesPalette.Brand, Color(0xFFEBDDFF)),
+        light = AccentTones(Color(0xFF5B2A9E), Color(0xFFFFFFFF), Color(0xFFEBDDFF), Color(0xFF2A0A5A), Color(0xFF997BBB)),
+        dark = AccentTones(Color(0xFFC9B1F5), Color(0xFF2E0A63), HermesPalette.Brand, Color(0xFFEBDDFF), Color(0xFF6C6185)),
     ),
     BLUE(
         label = "Blue",
-        light = AccentTones(Color(0xFF1F5FBF), Color(0xFFFFFFFF), Color(0xFFD8E6FF), Color(0xFF0A2A5C)),
-        dark = AccentTones(Color(0xFFA9C7FF), Color(0xFF002F66), Color(0xFF133668), Color(0xFFD8E6FF)),
+        light = AccentTones(Color(0xFF1F5FBF), Color(0xFFFFFFFF), Color(0xFFD8E6FF), Color(0xFF0A2A5C), Color(0xFF5F8ACA)),
+        dark = AccentTones(Color(0xFFA9C7FF), Color(0xFF002F66), Color(0xFF133668), Color(0xFFD8E6FF), Color(0xFF576783)),
     ),
     TEAL(
         label = "Teal",
-        light = AccentTones(Color(0xFF00696B), Color(0xFFFFFFFF), Color(0xFFB9F0EF), Color(0xFF002021)),
-        dark = AccentTones(Color(0xFF7FD6D6), Color(0xFF003738), Color(0xFF004042), Color(0xFFB9F0EF)),
+        light = AccentTones(Color(0xFF00696B), Color(0xFFFFFFFF), Color(0xFFB9F0EF), Color(0xFF002021), Color(0xFF4F9493)),
+        dark = AccentTones(Color(0xFF7FD6D6), Color(0xFF003738), Color(0xFF004042), Color(0xFFB9F0EF), Color(0xFF436C6E)),
     ),
     GREEN(
         label = "Green",
-        light = AccentTones(Color(0xFF2F6B3F), Color(0xFFFFFFFF), Color(0xFFC4ECC9), Color(0xFF0B2913)),
-        dark = AccentTones(Color(0xFF98D4A4), Color(0xFF0B3A1A), Color(0xFF143F1C), Color(0xFFC4ECC9)),
+        light = AccentTones(Color(0xFF2F6B3F), Color(0xFFFFFFFF), Color(0xFFC4ECC9), Color(0xFF0B2913), Color(0xFF699170)),
+        dark = AccentTones(Color(0xFF98D4A4), Color(0xFF0B3A1A), Color(0xFF143F1C), Color(0xFFC4ECC9), Color(0xFF4F6D58)),
     ),
     AMBER(
         label = "Amber",
-        light = AccentTones(Color(0xFF7A5300), Color(0xFFFFFFFF), Color(0xFFFFDEA6), Color(0xFF271900)),
-        dark = AccentTones(Color(0xFFF2C66D), Color(0xFF402D00), Color(0xFF4A3400), Color(0xFFFFDEA6)),
+        light = AccentTones(Color(0xFF7A5300), Color(0xFFFFFFFF), Color(0xFFFFDEA6), Color(0xFF271900), Color(0xFFA1854B)),
+        dark = AccentTones(Color(0xFFF2C66D), Color(0xFF402D00), Color(0xFF4A3400), Color(0xFFFFDEA6), Color(0xFF77643D)),
     ),
     ROSE(
         label = "Rose",
-        light = AccentTones(Color(0xFFA3324F), Color(0xFFFFFFFF), Color(0xFFFFD9DF), Color(0xFF3F0017)),
-        dark = AccentTones(Color(0xFFFFB1C2), Color(0xFF5E1129), Color(0xFF681A31), Color(0xFFFFD9DF)),
+        light = AccentTones(Color(0xFFA3324F), Color(0xFFFFFFFF), Color(0xFFFFD9DF), Color(0xFF3F0017), Color(0xFFBE7383)),
+        dark = AccentTones(Color(0xFFFFB1C2), Color(0xFF5E1129), Color(0xFF681A31), Color(0xFFFFD9DF), Color(0xFF805C66)),
     ),
 }

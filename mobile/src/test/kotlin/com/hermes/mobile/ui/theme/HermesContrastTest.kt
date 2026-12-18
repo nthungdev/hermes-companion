@@ -84,6 +84,20 @@ class HermesContrastTest {
     }
 
     @Test
+    fun selectedSegmentStandsThreeToOneFromTheGround() {
+        // Segmented buttons, filter chips and the navigation indicator fill the selected item with
+        // secondaryContainer and leave the others on the ground.
+        val failures = variants.flatMap { variant ->
+            val s = variant.scheme
+            listOf("background" to s.background, "surface" to s.surface).mapNotNull { (name, ground) ->
+                val ratio = contrast(s.secondaryContainer, ground)
+                if (ratio < 3.0) "${variant.name}: secondaryContainer on $name is ${"%.2f".format(ratio)}:1" else null
+            }
+        }
+        assertTrue("Selection below 3:1:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
     fun statusChipsPassTextContrastInBothModes() {
         val failures = listOf("light" to HermesStatusColors.Light, "dark" to HermesStatusColors.Dark).flatMap { (mode, colors) ->
             colors.all.mapNotNull { status ->
