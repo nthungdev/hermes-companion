@@ -3,8 +3,10 @@ package com.hermes.mobile.data
 import com.hermes.mobile.auth.GatewayCredentialProvider
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.Redaction
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -112,12 +115,18 @@ class MobileGatewayManager(
     @Volatile private var connectedToken: String? = null
     @Volatile private var connectionGeneration = 0L
 
+    /** The connection generation whose connect the gateway refused after it ended the profile's sign-in. */
+    private val sessionEndedGeneration = MutableStateFlow<Long?>(null)
+
     override val isDemoMode: StateFlow<Boolean> =
         configStore.settings.map { it.demoMode }.stateIn(scope, SharingStarted.Eagerly, false)
 
     override val connectionState: StateFlow<ConnectionState> =
-        activeClient.flatMapLatest { it?.client?.connectionState ?: flowOf(ConnectionState.Disconnected) }
-            .stateIn(scope, SharingStarted.Eagerly, ConnectionState.Disconnected)
+        activeClient.flatMapLatest { bound ->
+            bound?.client?.connectionState?.combine(sessionEndedGeneration) { state, ended ->
+                if (state is ConnectionState.Failed && ended == bound.generation) SESSION_ENDED else state
+            } ?: flowOf(ConnectionState.Disconnected)
+        }.stateIn(scope, SharingStarted.Eagerly, ConnectionState.Disconnected)
 
     override val events: SharedFlow<TurnEvent> =
         activeClient.flatMapLatest { it?.client?.events ?: emptyFlow() }
@@ -131,8 +140,11 @@ class MobileGatewayManager(
         scope.launch {
             // A refused grant (AuthRequired) means the profile must sign in again.
             activeClient.flatMapLatest { bound ->
-                bound?.client?.connectionState?.map { bound.profile to it } ?: emptyFlow()
-            }.collect { (profile, state) ->
+                bound?.client?.connectionState?.map { bound to it } ?: emptyFlow()
+            }.collect { (bound, state) ->
+                // Once the refused client connects again, its later failures are its own.
+                if (state is ConnectionState.Connected) sessionEndedGeneration.compareAndSet(bound.generation, null)
+                val profile = bound.profile
                 val profileId = profile.profileId
                 if (!profile.demo && profileId != null && state is ConnectionState.Failed && state.authRequired) {
                     credentials.onAuthRequired(profileId)
@@ -215,7 +227,9 @@ class MobileGatewayManager(
                 val updated = bound.copy(generation = ++connectionGeneration)
                 activeClient.value = updated
                 if (reconnect) updated.client.disconnect()
-                val connected = updated.client.connect(config).getOrThrow()
+                // Asked before the connect, so a refusal is relabelled as soon as connect returns.
+                val signInEnded = !profile.demo && profile.profileId?.let { credentials.signInRequired(it) } == true
+                val connected = updated.client.connect(config).getOrElse { throw sessionEndedOr(updated, it, signInEnded) }
                 connectedConfig = config
                 connectedToken = config.token
                 return updated.client to connected
@@ -229,6 +243,17 @@ class MobileGatewayManager(
         check(connected is ConnectionState.Connected) { "The gateway is disconnected" }
         check(activeClient.value?.client === client.client) { "The gateway profile changed" }
         return client.client to connected
+    }
+
+    /**
+     * A profile whose native sign-in the gateway ended still connects with its static API key, if it
+     * has one, and the gateway refuses that key on `/api/ws`. The refusal then says the session ended,
+     * not how to configure a ticket endpoint.
+     */
+    private fun sessionEndedOr(bound: ProfileClient, error: Throwable, signInEnded: Boolean): Throwable {
+        if (!signInEnded || error !is GatewayException || !error.authFailed) return error
+        sessionEndedGeneration.value = bound.generation
+        return AuthRequiredException(SESSION_ENDED.reason)
     }
 
     private suspend fun disconnect() {
@@ -294,6 +319,11 @@ class MobileGatewayManager(
         val expected = currentCoroutineContext()[GatewayProfileScope] ?: configStore.settings.first().gatewayScope()
         check(bound.profile == expected) { "The gateway profile changed" }
         return bound.client
+    }
+
+    companion object {
+        /** What chat shows when the gateway refuses a profile whose sign-in it ended. */
+        val SESSION_ENDED = ConnectionState.Failed("Session ended. Sign in again on the Watch tab.", authRequired = true)
     }
 }
 
