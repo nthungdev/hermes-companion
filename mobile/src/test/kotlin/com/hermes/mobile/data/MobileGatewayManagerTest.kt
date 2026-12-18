@@ -8,8 +8,10 @@ import com.hermes.mobile.testing.fakeTokens
 import com.hermes.watch.protocol.auth.NativeGrant
 import com.hermes.watch.protocol.auth.TokenRefresher
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.RuntimeInfo
@@ -70,6 +72,73 @@ class MobileGatewayManagerTest {
             assertEquals(NativeSignInStatus.SignInRequired, grants.snapshot()[profileId])
             assertTrue(manager.reconnectActiveProfile().isSuccess)
             assertNull(realClient.lastConfig!!.credentials)
+        } finally {
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun refusedConnectAfterTheGatewayEndedTheSignInSaysTheSessionEnded() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://gw.example"),
+            initialToken = "fake-api-key",
+        )
+        val profileId = MobileSettingsState.DEFAULT_PROFILE_ID
+        val grants = InMemoryNativeGrantStore()
+        grants.save(profileId, "https://gw.example", fakeTokens())
+        val credentials = NativeCredentials(grants, refresherFor = { TokenRefresher { fakeTokens("r") } })
+        val realClient = ControllableGatewayClient()
+        val managerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val manager = MobileGatewayManager(
+                store, realClient, { realClient }, ControllableGatewayClient(), managerScope, credentials,
+            )
+            advanceUntilIdle()
+            assertTrue(manager.ensureConnected().isSuccess)
+            realClient._connectionState.value = ConnectionState.Failed("Signed out", authRequired = true)
+            advanceUntilIdle()
+            assertEquals(NativeSignInStatus.SignInRequired, grants.snapshot()[profileId])
+
+            // Without the grant the connect falls back to the static API key, which /api/ws refuses.
+            realClient.connectFailure = ticketRefusal()
+            val result = manager.reconnectActiveProfile()
+            advanceUntilIdle()
+
+            val error = result.exceptionOrNull()
+            assertTrue(error is AuthRequiredException)
+            assertEquals(MobileGatewayManager.SESSION_ENDED.reason, error!!.message)
+            assertEquals(MobileGatewayManager.SESSION_ENDED, manager.connectionState.value)
+
+            // A later connect that works is not relabelled.
+            realClient.connectFailure = null
+            assertTrue(manager.reconnectActiveProfile().isSuccess)
+            advanceUntilIdle()
+            assertTrue(manager.connectionState.value is ConnectionState.Connected)
+        } finally {
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun refusedConnectOfAProfileThatNeverSignedInKeepsTheGatewayMessage() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://gw.example"),
+            initialToken = "fake-api-key",
+        )
+        val credentials = NativeCredentials(InMemoryNativeGrantStore(), refresherFor = { TokenRefresher { fakeTokens("r") } })
+        val realClient = ControllableGatewayClient().apply { connectFailure = ticketRefusal() }
+        val managerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val manager = MobileGatewayManager(
+                store, realClient, { realClient }, ControllableGatewayClient(), managerScope, credentials,
+            )
+            advanceUntilIdle()
+
+            val error = manager.ensureConnected().exceptionOrNull()
+            advanceUntilIdle()
+
+            assertEquals(ticketRefusal().message, error!!.message)
+            assertEquals(ConnectionState.Failed(ticketRefusal().message!!), manager.connectionState.value)
         } finally {
             managerScope.cancel()
         }
@@ -209,9 +278,14 @@ private class ControllableGatewayClient : HermesGatewayClient {
 
     val cancelledSessions = mutableListOf<String>()
     var lastConfig: GatewayConfig? = null
+    var connectFailure: GatewayException? = null
 
     override suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected> {
         lastConfig = config
+        connectFailure?.let {
+            _connectionState.value = ConnectionState.Failed(it.message!!)
+            return Result.failure(it)
+        }
         val connected = ConnectionState.Connected(
             mode = TransportMode.WEBSOCKET_RPC,
             runtime = RuntimeInfo(),
@@ -239,3 +313,10 @@ private class ControllableGatewayClient : HermesGatewayClient {
         cancelledSessions += sessionId
     }
 }
+
+/** What the gateway answers when a static API key is sent on the `/api/ws` upgrade. */
+private fun ticketRefusal() = GatewayException(
+    "Gateway refused the WebSocket sign-in (HTTP 403). /api/ws needs a ticket: set the ticket endpoint to /api/auth/ws-ticket",
+    httpCode = 403,
+    authFailed = true,
+)
