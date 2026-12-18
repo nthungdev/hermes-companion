@@ -69,23 +69,23 @@ class CompanionViewModelTest {
         val vm = CompanionViewModel(store, gateway, FakeWatchSync())
         advanceUntilIdle()
 
-        vm.onUrlChange("https://hermes-api.hungnguyen.app/")
+        vm.onUrlChange("https://hermes-api.example.com/")
         vm.onTokenChange("tok_abc")
         vm.testConnection()
         advanceUntilIdle()
 
         assertNull(vm.state.value.validationError)
         assertEquals(true, vm.state.value.health?.ok)
-        assertEquals("https://hermes-api.hungnguyen.app", store.savedConfig.gatewayUrl)
+        assertEquals("https://hermes-api.example.com", store.savedConfig.gatewayUrl)
         assertEquals("tok_abc", store.savedToken)
-        assertEquals("https://hermes-api.hungnguyen.app", gateway.lastHealthConfig?.baseUrl)
+        assertEquals("https://hermes-api.example.com", gateway.lastHealthConfig?.baseUrl)
         vm.viewModelScope.cancel()
     }
 
     @Test
     fun syncToWatchSendsPayloadAndUpdatesOnAck() = runTest {
         val store = FakeMobileConfigStore(
-            initial = MobileConfig(gatewayUrl = "https://hermes-api.hungnguyen.app"),
+            initial = MobileConfig(gatewayUrl = "https://hermes-api.example.com"),
             initialToken = "saved-token",
         )
         val sync = FakeWatchSync(
@@ -100,15 +100,15 @@ class CompanionViewModelTest {
         assertEquals(1, sync.sentConfigs.size)
         val (nodeId, payload) = sync.sentConfigs.single()
         assertEquals("node-1", nodeId)
-        assertEquals("https://hermes-api.hungnguyen.app", payload.url)
+        assertEquals("https://hermes-api.example.com", payload.url)
         assertEquals("saved-token", payload.token)
         assertEquals(vm.state.value.activeProfileId, payload.profileId)
         assertNotNull(payload.profileId)
         assertTrue(vm.state.value.syncStatus!!.contains("Pixel Watch 5"))
 
-        sync.acksFlow.emit(WatchSyncContract.ConfigAckPayload(accepted = true, host = "hermes-api.hungnguyen.app"))
+        sync.acksFlow.emit(WatchSyncContract.ConfigAckPayload(accepted = true, host = "hermes-api.example.com"))
         advanceUntilIdle()
-        assertEquals("Saved on watch (hermes-api.hungnguyen.app)", vm.state.value.syncStatus)
+        assertEquals("Saved on watch (hermes-api.example.com)", vm.state.value.syncStatus)
         vm.viewModelScope.cancel()
     }
 
@@ -121,7 +121,7 @@ class CompanionViewModelTest {
         )
         advanceUntilIdle()
 
-        vm.onUrlChange("http://192.168.8.240:8643")
+        vm.onUrlChange("http://192.168.1.40:8643")
         vm.syncToWatch()
         advanceUntilIdle()
 
@@ -132,7 +132,7 @@ class CompanionViewModelTest {
     @Test
     fun managesMultipleProfilesLoadsModelsAndImportsQrLink() = runTest {
         val p1 = GatewayProfile("p1", "Home", "https://home.example.com")
-        val p2 = GatewayProfile("p2", "Office", "http://192.168.8.50:8643")
+        val p2 = GatewayProfile("p2", "Office", "http://192.168.1.50:8643")
         val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
         val mobileGateway = FakeMobileGateway(
             runtime = RuntimeInfo("0.21.5", "hermes-gateway-v1", listOf("hermes-default", "gpt-5")),
@@ -145,7 +145,7 @@ class CompanionViewModelTest {
         vm.selectProfile("p2")
         advanceUntilIdle()
         assertEquals("p2", vm.state.value.activeProfileId)
-        assertEquals("http://192.168.8.50:8643", vm.state.value.url)
+        assertEquals("http://192.168.1.50:8643", vm.state.value.url)
         assertEquals(1, mobileGateway.reconnectCount)
 
         vm.loadRuntimeModels()
