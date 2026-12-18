@@ -177,6 +177,34 @@ class AdaptiveNavigationTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w375dp-h812dp-xhdpi")
+    fun switcherSaysPickingAProfileEndsDemoMode() {
+        val harness = launch(demo = true)
+        rule.onNodeWithTag("profile-status").performClick()
+        settle()
+        rule.onNodeWithText("Picking a profile turns off Demo mode.").assertExists()
+        rule.onNodeWithText("Work").performClick()
+        settle()
+        val settings = runBlocking { harness.configStore.settings.first() }
+        assertEquals("work", settings.activeProfileId)
+        assertEquals(false, settings.demoMode)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w2000dp-h1200dp-mdpi")
+    fun wideSettingsCentersItsTwoColumns() {
+        launch()
+        rule.onNodeWithTag("nav-settings").performClick()
+        settle()
+        val root = rule.onRoot().getUnclippedBoundsInRoot()
+        val drawer = rule.onNodeWithTag("nav-settings").getUnclippedBoundsInRoot()
+        val content = rule.onNodeWithText("Demo mode").getUnclippedBoundsInRoot()
+        // The content column starts well right of the drawer: centered, not pinned to the leading edge.
+        assertTrue("content is centered: $content, drawer: $drawer, root: $root", content.left - drawer.right > 80.dp)
+        capture("wide-2000dp")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w375dp-h812dp-xhdpi")
     fun statusChipManageProfilesOpensSettings() {
         launch(demo = false)
         rule.onNodeWithTag("profile-status").performClick()
