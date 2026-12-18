@@ -10,11 +10,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -93,9 +96,81 @@ class SurfaceSyncTest {
             }
         }
         SurfaceSync(scope, settings, failing, { null }, StandardTestDispatcher(testScheduler), { widgetRefreshes++ }, { published += it }).start()
-        advanceUntilIdle()
+        // The widget read keeps retrying with a pause, so the scheduler never goes idle.
+        advanceTimeBy(5_000)
+        runCurrent()
         assertEquals(listOf(listOf("A", "B")), published)
+        assertEquals(0, widgetRefreshes)
         scope.cancel()
+    }
+
+    @Test
+    fun aReadThatFailsOnceDoesNotStopLaterWidgetRefreshes() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        var failNextRead = true
+        val flaky = object : ChatHistoryReader by history {
+            override fun latestReplyDetails(profileId: String): Flow<LatestReply?> = kotlinx.coroutines.flow.flow {
+                if (failNextRead) {
+                    failNextRead = false
+                    error("database unavailable")
+                }
+                emitAll(replies)
+            }
+        }
+        SurfaceSync(scope, settings, flaky, { null }, StandardTestDispatcher(testScheduler), { widgetRefreshes++ }, { published += it }).start()
+        runCurrent()
+        assertEquals(0, widgetRefreshes)
+
+        advanceTimeBy(SurfaceSync.retryDelayMs(0) + 1)
+        runCurrent()
+        assertEquals(1, widgetRefreshes)
+
+        replies.value = LatestReply("s1", "Hello", 1L)
+        runCurrent()
+        assertEquals(2, widgetRefreshes)
+        scope.cancel()
+    }
+
+    @Test
+    fun aStateThatArrivesResetsTheRetryPause() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        var subscriptions = 0
+        val flaky = object : ChatHistoryReader by history {
+            override fun latestReplyDetails(profileId: String): Flow<LatestReply?> = kotlinx.coroutines.flow.flow {
+                when (subscriptions++) {
+                    0 -> error("database unavailable")
+                    1 -> {
+                        emit(null)
+                        kotlinx.coroutines.delay(10)
+                        error("database unavailable again")
+                    }
+                    else -> emitAll(replies)
+                }
+            }
+        }
+        SurfaceSync(scope, settings, flaky, { null }, StandardTestDispatcher(testScheduler), { widgetRefreshes++ }, { published += it }).start()
+        runCurrent()
+        assertEquals(1, subscriptions)
+
+        // First failure: one second. The emission after it resets the pause, so the second failure
+        // also waits one second, not two.
+        advanceTimeBy(SurfaceSync.retryDelayMs(0) + 1)
+        runCurrent()
+        assertEquals(2, subscriptions)
+        assertEquals(1, widgetRefreshes)
+        advanceTimeBy(10 + SurfaceSync.retryDelayMs(0) + 1)
+        runCurrent()
+        assertEquals(3, subscriptions)
+        scope.cancel()
+    }
+
+    @Test
+    fun retryDelayDoublesFromOneSecondUpToOneMinute() {
+        assertEquals(1_000L, SurfaceSync.retryDelayMs(0))
+        assertEquals(2_000L, SurfaceSync.retryDelayMs(1))
+        assertEquals(32_000L, SurfaceSync.retryDelayMs(5))
+        assertEquals(60_000L, SurfaceSync.retryDelayMs(6))
+        assertEquals(60_000L, SurfaceSync.retryDelayMs(40))
     }
 
     @Test
