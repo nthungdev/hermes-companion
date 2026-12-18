@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.hermes.mobile.auth.NativeSignInStatus
+import com.hermes.mobile.ui.theme.outlinedButtonColorsOn
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -597,7 +598,11 @@ private fun NativeSignInSection(
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(detail, style = MaterialTheme.typography.bodySmall)
             when (status) {
-                NativeSignInStatus.SignedIn -> OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
+                NativeSignInStatus.SignedIn -> OutlinedButton(
+                    onClick = onSignOut,
+                    colors = outlinedButtonColorsOn(container),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Sign out")
