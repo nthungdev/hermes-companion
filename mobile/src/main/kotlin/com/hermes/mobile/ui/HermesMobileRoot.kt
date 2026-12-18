@@ -305,7 +305,8 @@ internal fun HermesMobileRoot(
                 canContinueInChat = !chatState.isTurnActive,
                 onContinueInChat = ::continueInChat,
                 onOpenSetup = ::openSettings,
-                profileStatus = profileStatus,
+                // Next to the chat, the chat pane already shows the profile chip.
+            profileStatus = if (twoPanes) null else profileStatus,
                 onSelectProfile = selectProfile,
                 onManageProfiles = ::openSettings,
                 showTranscript = !twoPanes,
