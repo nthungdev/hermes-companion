@@ -78,6 +78,9 @@ import com.hermes.mobile.auth.NativeSignInStatus
 /** Two columns of settings from this width: Profiles on the left, the other sections on the right. */
 private val TwoColumnMinWidth: Dp = 1040.dp
 
+/** Two readable columns, the gap between them and the side padding, centered on very wide windows. */
+private val TwoColumnMaxWidth: Dp = ReadableWidth.Form * 2 + 24.dp + 32.dp
+
 /**
  * Settings: Profiles, Watch, Appearance, Notifications and About. Every control from the former Watch & Setup
  * tab lives here. The content keeps a readable width: one centered column on phones and unfolded foldables,
@@ -231,7 +234,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .then(if (twoColumns) Modifier.fillMaxWidth() else Modifier.readableWidth(ReadableWidth.Form))
+                    .readableWidth(if (twoColumns) TwoColumnMaxWidth else ReadableWidth.Form)
                     .padding(horizontal = spacing.lg),
                 verticalArrangement = Arrangement.spacedBy(spacing.xl),
             ) {
@@ -255,7 +258,7 @@ fun SettingsScreen(
                     }
                 }
                 if (twoColumns) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(spacing.xl)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing.xl)) {
                         Box(modifier = Modifier.weight(1f).widthIn(max = ReadableWidth.Form)) { profiles() }
                         Box(modifier = Modifier.weight(1f).widthIn(max = ReadableWidth.Form)) { others() }
                     }
