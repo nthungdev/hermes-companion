@@ -3,6 +3,9 @@ package com.hermes.mobile.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +42,8 @@ import com.hermes.mobile.HermesMobileApp
 import com.hermes.mobile.R
 import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.launch.LaunchRoutes
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 
 /**
@@ -48,11 +53,17 @@ import kotlinx.coroutines.flow.first
 class HermesWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(COMPACT, WIDE))
 
+    /**
+     * Reads the first state before composing, then keeps collecting inside the session. Glance calls
+     * this once per session, and an update for a session that is still open only recomposes it, so a
+     * state read once here would miss a reply that lands while the session is open.
+     */
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val container = (context.applicationContext as HermesMobileApp).container
-        val state = WidgetStateMapper.states(container.configStore.settings, container.history, container.configStore::readToken).first()
+        val states = WidgetStateMapper.states(container.configStore.settings, container.history, container.configStore::readToken)
+        val initial = states.first()
         provideContent {
-            GlanceTheme { WidgetContent(state) }
+            GlanceTheme { LiveWidgetContent(states, initial) }
         }
     }
 
@@ -64,6 +75,23 @@ class HermesWidget : GlanceAppWidget() {
 
 private fun routeAction(context: Context, request: LaunchRequest): Action =
     actionStartActivity(LaunchRoutes.intent(context, request).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+/** Shows [initial] at once and each later state from [states]. */
+@Composable
+internal fun LiveWidgetContent(states: Flow<WidgetState>, initial: WidgetState) {
+    WidgetContent(liveWidgetState(states, initial))
+}
+
+/**
+ * The latest of [initial] and the states that follow it, collected for as long as the session lasts.
+ * A failed read ends the collection and keeps the last state; the next widget update starts again.
+ */
+@Composable
+internal fun liveWidgetState(states: Flow<WidgetState>, initial: WidgetState): WidgetState {
+    val safe = remember(states) { states.catch { } }
+    val state by safe.collectAsState(initial)
+    return state
+}
 
 @Composable
 private fun WidgetContent(state: WidgetState) {
