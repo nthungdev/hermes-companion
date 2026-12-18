@@ -39,7 +39,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -321,29 +321,32 @@ fun ChatScreen(
         )
     }
 
-    // The composer keeps its own text and cursor and saves both, so a rotation does not move the cursor. The draft
-    // text itself lives in the view model: when it changes from outside (send, voice, a shared draft), the field
-    // takes the new text with the cursor at its end.
+    // The draft text comes from the view model, as with a String text field. The composer only keeps the cursor
+    // and selection, and saves them, so a rotation does not move the cursor to the start.
     var draftField by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(state.draftPrompt, TextRange(state.draftPrompt.length)))
     }
-    val shownDraft = if (draftField.text == state.draftPrompt) {
-        draftField
-    } else {
-        TextFieldValue(state.draftPrompt, TextRange(state.draftPrompt.length))
-    }
+    val shownDraft = draftField.copy(text = state.draftPrompt)
 
     // The chat column's height, so the title and the composer padding can give way to the transcript while
     // the keyboard leaves only a short strip, as on a landscape phone.
     var chatHeightPx by remember { mutableIntStateOf(0) }
-    val shortWhileTyping = WindowInsets.isImeVisible &&
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val shortWhileTyping = keyboardOpen &&
         chatHeightPx > 0 &&
         with(LocalDensity.current) { chatHeightPx.toDp() } < ShortChatHeight
 
-    // That strip should show where the conversation ends, not the top of the last reply.
-    // Runs again while the keyboard slides in, because the list keeps its top in place as it shrinks.
+    // Whether the reader was at the end of the conversation before the keyboard opened. Read only while it is
+    // closed, because the list keeps its top in place as the keyboard slides in.
+    var atEndBeforeKeyboard by remember { mutableStateOf(true) }
+    LaunchedEffect(keyboardOpen) {
+        if (!keyboardOpen) snapshotFlow { !listState.canScrollForward }.collect { atEndBeforeKeyboard = it }
+    }
+
+    // That strip should then show where the conversation ends, not the top of the last reply. It runs again
+    // while the keyboard slides in, and leaves a reader who had scrolled up where they were.
     LaunchedEffect(shortWhileTyping, chatHeightPx) {
-        if (!shortWhileTyping) return@LaunchedEffect
+        if (!shortWhileTyping || !atEndBeforeKeyboard) return@LaunchedEffect
         withFrameNanos { } // Let the shorter layout land first.
         val last = listState.layoutInfo.totalItemsCount - 1
         if (last >= 0) {
@@ -766,8 +769,9 @@ fun ChatScreen(
             OutlinedTextField(
                 value = shownDraft,
                 onValueChange = { value ->
+                    val changed = value.text != draftField.text
                     draftField = value
-                    if (value.text != state.draftPrompt) onDraftChange(value.text)
+                    if (changed) onDraftChange(value.text)
                 },
                 placeholder = { Text("Message Hermes...") },
                 maxLines = 4,
