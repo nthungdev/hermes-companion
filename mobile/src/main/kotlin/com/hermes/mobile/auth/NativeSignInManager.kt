@@ -11,6 +11,7 @@ import com.hermes.watch.protocol.auth.PkcePair
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,9 +67,14 @@ interface NativeAuthController {
 /**
  * Runs the native PKCE sign-in for one profile at a time, in the app process so it outlives the
  * sign-in screen. [begin] binds the loopback listener and returns the URL to open; the listener's
- * result is redeemed here as soon as it arrives (codes live 120 s), and the grant goes to
- * [credentials]. If the process dies while the browser is open, the verifier is gone and the user
- * starts again.
+ * result is redeemed here (codes live 120 s), and the grant goes to [credentials]. If the process
+ * dies while the browser is open, the verifier is gone and the user starts again.
+ *
+ * Android 15 and later block network access for an app in the background, and the app is in the
+ * background while the browser is in front. The loopback redirect still arrives, because loopback
+ * traffic is not blocked, but a token exchange sent then fails to resolve the gateway. So the code
+ * is redeemed only once the sign-in screen is back on top ([onScreenResumed]), or after
+ * [foregroundWaitMs] at the latest.
  */
 class NativeSignInManager(
     private val configStore: MobileConfigRepository,
@@ -82,7 +88,12 @@ class NativeSignInManager(
     private val receiverFactory: (state: String) -> LoopbackRedirectReceiver = { LoopbackRedirectReceiver(it) },
     private val logout: GatewayLogout = GatewayLogout.NONE,
     private val logoutTimeoutMs: Long = DEFAULT_LOGOUT_TIMEOUT_MS,
+    private val foregroundWaitMs: Long = DEFAULT_FOREGROUND_WAIT_MS,
+    private val exchangeRetryDelayMs: Long = DEFAULT_EXCHANGE_RETRY_DELAY_MS,
 ) : NativeAuthController {
+    /** Whether the sign-in screen is resumed, which means the app may use the network. */
+    private val screenResumed = MutableStateFlow(false)
+
     private val _progress = MutableStateFlow<SignInProgress>(SignInProgress.Idle)
     val progress: StateFlow<SignInProgress> = _progress.asStateFlow()
 
@@ -153,6 +164,16 @@ class NativeSignInManager(
         return url
     }
 
+    /** The sign-in screen is on top again: the app is in the foreground and may use the network. */
+    fun onScreenResumed() {
+        screenResumed.value = true
+    }
+
+    /** The sign-in screen left the top, for example for the browser. */
+    fun onScreenPaused() {
+        screenResumed.value = false
+    }
+
     /** The user left the browser without finishing. Only a sign-in still waiting for the browser stops. */
     fun cancelIfWaiting() {
         val current = _progress.value
@@ -209,9 +230,12 @@ class NativeSignInManager(
                 return
             }
         }
+        // Exchanging brings the sign-in screen forward. Wait for it, so the request is not sent while
+        // Android still blocks the app's network.
         if (!publish(id, SignInProgress.Exchanging(profileId))) return
+        withTimeoutOrNull(foregroundWaitMs) { screenResumed.first { it } }
         try {
-            val tokens = api.exchange(code, verifier)
+            val tokens = exchange(api, code, verifier)
             // The profile may have changed gateway while the browser was open.
             val profile = configStore.settings.first().profiles.firstOrNull { it.id == profileId }
             val stillSame = profile != null && runCatching { GatewayUrls.normalizeBase(profile.gatewayUrl) }.getOrNull() == base
@@ -246,7 +270,24 @@ class NativeSignInManager(
         }
     }
 
+    /**
+     * Redeems [code], once more after [exchangeRetryDelayMs] when the first request failed before
+     * getting an HTTP answer. A request that never reached the gateway did not use the code up; one
+     * that did makes the retry fail with [NativeAuthException.InvalidCode].
+     */
+    private suspend fun exchange(api: NativeAuthApi, code: String, verifier: String): NativeTokens = try {
+        api.exchange(code, verifier)
+    } catch (e: NativeAuthException.Unavailable) {
+        if (e.httpCode != null) throw e
+        delay(exchangeRetryDelayMs)
+        api.exchange(code, verifier)
+    }
+
     companion object {
+        /** How long a redeem waits for the sign-in screen to come back on top. */
+        const val DEFAULT_FOREGROUND_WAIT_MS = 5_000L
+        const val DEFAULT_EXCHANGE_RETRY_DELAY_MS = 1_000L
+
         /** How long sign-out waits for the gateway's logout before giving up. */
         const val DEFAULT_LOGOUT_TIMEOUT_MS = 10_000L
     }

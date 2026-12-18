@@ -791,6 +791,29 @@ class WebSocketRpcTransportTest {
     }
 
     @Test
+    fun refusalWithoutAnyCredentialSaysToSignInNotToSetTheTicketEndpoint() = runBlocking {
+        gateway.upgradeStatus = 403
+
+        val error = client.connect(config(token = null)).exceptionOrNull() as GatewayException
+
+        assertEquals(com.hermes.watch.protocol.transport.WebSocketRpcTransport.noSignInMessage(403), error.message)
+        assertTrue(error.authFailed)
+        assertFalse(error.message!!.contains("ticket endpoint"))
+        assertEquals(1, gateway.requestCountExcludingStatus)
+    }
+
+    @Test
+    fun ticketRefusalWithoutAnyCredentialSaysToSignIn() = runBlocking {
+        gateway.routes["POST /api/auth/ws-ticket"] = { MockResponse().setResponseCode(401) }
+
+        val error = client.connect(config(token = null, ticket = "/api/auth/ws-ticket")).exceptionOrNull() as GatewayException
+
+        assertEquals(com.hermes.watch.protocol.transport.WebSocketRpcTransport.noSignInMessage(401), error.message)
+        assertTrue(error.authFailed)
+        assertTrue(gateway.upgradeRequests.isEmpty())
+    }
+
+    @Test
     fun unauthorizedUpgradeFailsWithoutFallbackAndWithoutLeakingToken() = runBlocking {
         gateway.upgradeStatus = 401
         val result = client.connect(config())
