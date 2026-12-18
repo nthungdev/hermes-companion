@@ -6,6 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +27,9 @@ import com.hermes.mobile.launch.PendingLaunch
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.HermesMobileRoot
+import com.hermes.mobile.ui.MobileShortcut
+import com.hermes.mobile.ui.MobileShortcuts
+import com.hermes.mobile.ui.ShortcutRegistry
 import com.hermes.mobile.ui.theme.HermesAppTheme
 import com.hermes.mobile.ui.sessions.SessionsViewModel
 
@@ -33,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var incomingSharedDraft by mutableStateOf<SharedDraft?>(null)
     private var notificationChat by mutableStateOf<NotificationChat?>(null)
     private var launch by mutableStateOf<PendingLaunch?>(null)
+    private val shortcuts = ShortcutRegistry()
     // The fragment version check applies to FragmentActivity. This activity uses ComponentActivity.
     @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -91,9 +99,39 @@ class MainActivity : ComponentActivity() {
                     launch = launch,
                     onLaunchHandled = { launch = null },
                     onFirstSend = ::requestNotificationPermission,
+                    shortcuts = shortcuts,
                 )
             }
         }
+    }
+
+    /**
+     * Ctrl+N and Esc work even when nothing in the window has focus, for example while the composer is
+     * disabled during a reply. A focused composable sees the key first through the normal dispatch.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val shortcut = MobileShortcuts.match(androidx.compose.ui.input.key.KeyEvent(event))
+        if (shortcut == null || event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        return super.dispatchKeyEvent(event) || shortcuts.handler?.invoke(shortcut) == true
+    }
+
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>,
+        menu: Menu?,
+        deviceId: Int,
+    ) {
+        data.add(
+            KeyboardShortcutGroup(
+                getString(R.string.app_name),
+                listOf(
+                    KeyboardShortcutInfo(MobileShortcut.NEW_CHAT.label, KeyEvent.KEYCODE_N, KeyEvent.META_CTRL_ON),
+                    KeyboardShortcutInfo("Send", KeyEvent.KEYCODE_ENTER, 0),
+                    KeyboardShortcutInfo("New line", KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON),
+                    KeyboardShortcutInfo(MobileShortcut.CANCEL_TURN.label, KeyEvent.KEYCODE_ESCAPE, 0),
+                ),
+            ),
+        )
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
     }
 
     override fun onStart() {

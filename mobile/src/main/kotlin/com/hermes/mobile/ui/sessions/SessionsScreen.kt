@@ -1,6 +1,6 @@
 package com.hermes.mobile.ui.sessions
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hermes.watch.protocol.SessionSummary
@@ -69,9 +71,13 @@ fun SessionsScreen(
     profileStatus: ProfileStatus? = null,
     onSelectProfile: (String) -> Unit = {},
     onManageProfiles: () -> Unit = {},
+    /** False in the list pane next to Chat: the transcript then opens in the detail pane instead. */
+    showTranscript: Boolean = true,
+    /** The session open in Chat, highlighted in the list. */
+    selectedSessionId: String? = null,
 ) {
     val selected = state.selectedSession
-    if (selected != null) {
+    if (selected != null && showTranscript) {
         TranscriptViewerScreen(
             session = selected,
             transcriptState = state.transcriptState ?: TranscriptViewerState.Loading,
@@ -187,7 +193,11 @@ fun SessionsScreen(
                         }
                     }
                     items(state.sessions, key = { it.id }) { session ->
-                        SessionCard(session = session, onClick = { onSelectSession(session) })
+                        SessionCard(
+                            session = session,
+                            selected = session.id == selectedSessionId,
+                            onClick = { onSelectSession(session) },
+                        )
                     }
                 }
             }
@@ -198,12 +208,19 @@ fun SessionsScreen(
 @Composable
 private fun SessionCard(
     session: SessionSummary,
+    selected: Boolean,
     onClick: () -> Unit,
 ) {
     Card(
+        colors = if (selected) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+        } else {
+            CardDefaults.cardColors()
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .testTag("session-${session.id}")
+            .selectable(selected = selected, onClick = onClick),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -241,7 +258,7 @@ private fun SessionCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TranscriptViewerScreen(
+internal fun TranscriptViewerScreen(
     session: SessionSummary,
     transcriptState: TranscriptViewerState,
     onBack: () -> Unit,
