@@ -434,7 +434,7 @@ fun ChatScreen(
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat-messages")) {
             // Keep message lines at a readable length on wide panes; the list still scrolls edge to edge.
             val sidePadding = maxOf(16.dp, (maxWidth - ReadableWidth.Chat) / 2)
             if (state.loadingSession) {

@@ -126,6 +126,17 @@ class PanesAndPosturesTest {
     private fun shot(name: String) =
         saveScreenshot("adaptive-screenshots", name, rule.onRoot().captureToImage().asAndroidBitmap())
 
+    /** A screenshot with the hinge drawn as a translucent red band, so the split is visible in review. */
+    private fun shotWithHinge(name: String, hinge: Rect) {
+        val bitmap = rule.onRoot().captureToImage().asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        val origin = rule.onRoot().fetchSemanticsNode().positionInWindow
+        val band = android.graphics.RectF(hinge.left - origin.x, hinge.top - origin.y, hinge.right - origin.x, hinge.bottom - origin.y)
+        if (band.height() < 6f) band.inset(0f, -3f)
+        if (band.width() < 6f) band.inset(-3f, 0f)
+        android.graphics.Canvas(bitmap).drawRect(band, android.graphics.Paint().apply { color = 0x99E53935.toInt() })
+        saveScreenshot("adaptive-screenshots", name, bitmap)
+    }
+
     private val composerField = hasSetTextAction()
     private val selected = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
 
@@ -250,15 +261,30 @@ class PanesAndPosturesTest {
     fun tabletopPutsTheComposerBelowTheHinge() {
         // A Fold half opened on a table: 882 by 851dp, hinge across the middle. xhdpi, so 2px per dp.
         val hinge = Rect(0f, 840f, 1764f, 862f)
-        launch(adaptiveInfo(882, 851, tabletop(hinge)))
+        val harness = launch(adaptiveInfo(882, 851, tabletop(hinge)))
         rule.onNodeWithTag("navigation-rail").assertExists()
-        val above = boundsInWindow("chat-above-hinge")
-        val below = boundsInWindow("chat-below-hinge")
+        // In tabletop the chat takes the window: no sessions list beside it.
+        rule.onAllNodesWithTag("pane-list").assertCountEquals(0)
+
+        // Open a conversation so the upper half has messages.
+        rule.onNodeWithTag("nav-sessions").performClick()
+        waitForText("Homelab check")
+        rule.onNodeWithTag("session-demo-homelab").performClick()
+        waitForText("Continue")
+        rule.onNodeWithText("Continue").performClick()
+        rule.waitUntil(5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+            val state = harness.chat.state.value
+            state.sessionId == "demo-homelab" && state.messages.isNotEmpty() && !state.loadingSession
+        }
+        settle()
+
+        val messages = boundsInWindow("chat-messages")
         val composer = boundsInWindow("composer")
-        assertTrue("messages end above the hinge: $above", above.bottom <= hinge.top + 0.5f)
-        assertTrue("lower half starts below the hinge: $below", below.top >= hinge.bottom - 0.5f)
-        assertTrue("composer is below the hinge: $composer", composer.top >= hinge.bottom - 0.5f)
-        shot("fold-tabletop")
+        assertTrue("message list ends at or above the hinge top: $messages", messages.bottom <= hinge.top + 0.5f)
+        assertTrue("composer starts at or below the hinge bottom: $composer", composer.top >= hinge.bottom - 0.5f)
+        assertTrue("lower half starts below the hinge", boundsInWindow("chat-below-hinge").top >= hinge.bottom - 0.5f)
+        shotWithHinge("fold-tabletop", hinge)
     }
 
     @Test
@@ -271,7 +297,7 @@ class PanesAndPosturesTest {
         val detail = boundsInWindow("pane-detail")
         assertTrue("list pane ends at the hinge: $list", list.right <= hinge.left + 0.5f)
         assertTrue("chat pane starts after the hinge: $detail", detail.left >= hinge.right - 0.5f)
-        shot("fold-book")
+        shotWithHinge("fold-book", hinge)
     }
 
     @Test

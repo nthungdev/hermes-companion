@@ -26,6 +26,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.hermes.mobile.ui.adaptive.Postures
 import com.hermes.mobile.ui.adaptive.chatPanesDirective
+import com.hermes.mobile.ui.adaptive.chatPanesFit
 import com.hermes.mobile.ui.sessions.TranscriptViewerScreen
 import com.hermes.mobile.ui.sessions.TranscriptViewerState
 import com.hermes.watch.protocol.SessionSummary
@@ -204,7 +205,9 @@ internal fun HermesMobileRoot(
     }
 
     val paneDirective = chatPanesDirective(windowAdaptiveInfo)
+    // Two panes on screen now. In tabletop the scaffold stays but shows one pane.
     val twoPanes = paneDirective.maxHorizontalPartitions > 1
+    val paneScaffold = chatPanesFit(windowAdaptiveInfo)
 
     // The list sits next to the chat, so a new or finished chat shows up in it without a manual refresh.
     LaunchedEffect(twoPanes, chatState.sessionId, chatState.isTurnActive) {
@@ -358,7 +361,7 @@ internal fun HermesMobileRoot(
                 .windowInsetsPadding(contentInsets),
         ) {
             when (selectedTab) {
-                MobileDestination.CHAT, MobileDestination.SESSIONS -> if (twoPanes) {
+                MobileDestination.CHAT, MobileDestination.SESSIONS -> if (paneScaffold) {
                     // Sessions and Chat side by side. The destination only decides which pane a phone shows.
                     val role = if (selectedTab == MobileDestination.SESSIONS) {
                         ListDetailPaneScaffoldRole.List
@@ -379,7 +382,8 @@ internal fun HermesMobileRoot(
                         },
                         detailPane = {
                             AnimatedPane(modifier = Modifier.testTag("pane-detail")) {
-                                val transcriptSession = sessionsState.selectedSession
+                                // With one pane, as in tabletop, the transcript stays in the Sessions list pane.
+                                val transcriptSession = sessionsState.selectedSession?.takeIf { twoPanes }
                                 if (transcriptSession != null) {
                                     TranscriptViewerScreen(
                                         session = transcriptSession,

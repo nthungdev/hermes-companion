@@ -28,8 +28,19 @@ object Postures {
 
 /**
  * The pane directive for Sessions plus Chat: two panes from medium width (600dp), one pane on phones. Panes
- * avoid a separating hinge, so in book posture the list and the chat sit on either side of it.
+ * avoid a separating hinge, so in book posture the list and the chat sit on either side of it. In tabletop
+ * the chat takes the whole window, so its messages fill the upright half and the composer the flat half.
  */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
-fun chatPanesDirective(info: WindowAdaptiveInfo): PaneScaffoldDirective =
-    calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(info, HingePolicy.AvoidSeparating)
+fun chatPanesDirective(info: WindowAdaptiveInfo): PaneScaffoldDirective {
+    val directive = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(info, HingePolicy.AvoidSeparating)
+    return if (Postures.tabletopHinge(info) != null) directive.copy(maxHorizontalPartitions = 1) else directive
+}
+
+/**
+ * True when the window is wide enough for Sessions plus Chat, whatever the posture. The pane scaffold stays in
+ * place while it is true, so folding into tabletop and back keeps the chat where it is in the tree.
+ */
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+fun chatPanesFit(info: WindowAdaptiveInfo): Boolean =
+    calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(info, HingePolicy.AvoidSeparating).maxHorizontalPartitions > 1
