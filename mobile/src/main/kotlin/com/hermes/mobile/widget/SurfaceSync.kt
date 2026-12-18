@@ -6,17 +6,19 @@ import com.hermes.mobile.data.normalizeQuickPrompts
 import com.hermes.mobile.shortcuts.ShortcutPlanner
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Keeps the widget and the dynamic shortcuts current. The widget refreshes when the active profile,
- * its latest reply, or the quick prompts change. Shortcuts refresh when the quick prompts change.
+ * its latest reply, or the quick prompts change, and keeps refreshing after a failed read. Shortcuts refresh when the quick prompts change.
  */
 internal class SurfaceSync(
     private val scope: CoroutineScope,
@@ -29,7 +31,13 @@ internal class SurfaceSync(
 ) {
     fun start() {
         scope.launch {
-            WidgetStateMapper.states(settings, history, readToken).catch { /* Keep the last widget content. */ }.collect {
+            // A failed read keeps the last widget content and subscribes again after a pause, so one
+            // error does not stop every later update.
+            WidgetStateMapper.states(settings, history, readToken).retryWhen { cause, attempt ->
+                if (cause is CancellationException) return@retryWhen false
+                delay(retryDelayMs(attempt))
+                true
+            }.collect {
                 try {
                     withContext(dispatcher) { refreshWidget() }
                 } catch (e: CancellationException) {
@@ -45,5 +53,14 @@ internal class SurfaceSync(
                 .catch { /* Keep the last published shortcuts. */ }
                 .collect { planned -> withContext(dispatcher) { publishShortcuts(planned.map { it.prompt }) } }
         }
+    }
+
+    companion object {
+        private const val FIRST_RETRY_DELAY_MS = 1_000L
+        private const val MAX_RETRY_DELAY_MS = 60_000L
+
+        /** One second, doubling up to one minute. */
+        internal fun retryDelayMs(attempt: Long): Long =
+            (FIRST_RETRY_DELAY_MS shl attempt.coerceAtMost(6).toInt()).coerceAtMost(MAX_RETRY_DELAY_MS)
     }
 }
