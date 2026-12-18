@@ -47,6 +47,21 @@ fun navigationTypeFor(info: WindowAdaptiveInfo): NavigationSuiteType {
     }
 }
 
+/**
+ * The navigation while the keyboard is open. A phone hides it: the bar would sit between the composer and the
+ * keyboard, and in landscape the rail is cut off while the keyboard leaves the chat almost no height. Windows
+ * of medium height or more keep their navigation.
+ */
+fun navigationTypeWhileTyping(type: NavigationSuiteType, info: WindowAdaptiveInfo, imeVisible: Boolean): NavigationSuiteType {
+    if (!imeVisible) return type
+    val shortWindow = !info.windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+    return when {
+        type == NavigationSuiteType.NavigationBar -> NavigationSuiteType.None
+        type == NavigationSuiteType.NavigationRail && shortWindow -> NavigationSuiteType.None
+        else -> type
+    }
+}
+
 /** A short name for tests and the root test tag. */
 val NavigationSuiteType.tag: String
     get() = when (this) {

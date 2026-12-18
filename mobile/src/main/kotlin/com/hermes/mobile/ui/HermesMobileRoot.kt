@@ -3,7 +3,9 @@ package com.hermes.mobile.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -57,6 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.hermes.mobile.data.AppearanceRepository
 import com.hermes.mobile.ui.adaptive.navigationTypeFor
+import com.hermes.mobile.ui.adaptive.navigationTypeWhileTyping
 import com.hermes.mobile.ui.adaptive.tag
 import com.hermes.mobile.ui.settings.AppearanceScreen
 import com.hermes.mobile.ui.settings.SettingsScreen
@@ -73,7 +76,7 @@ private enum class SettingsPage { ROOT, APPEARANCE, QR_SCANNER }
 /** The sessions list next to the chat. */
 private val SessionsPaneWidth = 360.dp
 
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@OptIn(ExperimentalMaterial3AdaptiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun HermesMobileRoot(
     companionViewModel: CompanionViewModel,
@@ -325,8 +328,10 @@ internal fun HermesMobileRoot(
     }
 
     val navigationType = navigationTypeFor(windowAdaptiveInfo)
+    // While the keyboard is open a phone hides its navigation, so the chat keeps the height.
+    val shownNavigation = navigationTypeWhileTyping(navigationType, windowAdaptiveInfo, WindowInsets.isImeVisible)
     // The bar takes the bottom inset itself; the rail and drawer leave it to the content.
-    val contentInsets = if (navigationType == NavigationSuiteType.NavigationBar) {
+    val contentInsets = if (shownNavigation == NavigationSuiteType.NavigationBar) {
         WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     } else {
         WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom)
@@ -340,7 +345,7 @@ internal fun HermesMobileRoot(
             .onPreviewKeyEvent { event ->
                 event.type == KeyEventType.KeyDown && MobileShortcuts.match(event)?.let(::handleShortcut) == true
             },
-        layoutType = navigationType,
+        layoutType = shownNavigation,
         navigationSuiteItems = {
             MobileDestination.entries.forEach { destination ->
                 val selected = selectedTab == destination
