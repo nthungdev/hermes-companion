@@ -26,7 +26,7 @@ class QrConfigureParserTest {
 
     @Test
     fun allowsPrivateNetworkPlainHttpAndRejectsPublicHttp() {
-        val lan = QrConfigureParser.parse("hermes-watch://configure?url=http%3A%2F%2F192.168.8.240%3A8643")
+        val lan = QrConfigureParser.parse("hermes-watch://configure?url=http%3A%2F%2F192.168.1.40%3A8643")
         assertTrue(lan is QrConfigureParseResult.Valid)
 
         val tailscale = QrConfigureParser.parse("hermes-watch://configure?url=http%3A%2F%2Fmybox.ts.net%3A8643")

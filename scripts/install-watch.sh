@@ -7,9 +7,9 @@
 #
 # The token is read from $HERMES_TOKEN, or prompted for without echo, so it never lands in shell history.
 # Examples:
-#   scripts/install-watch.sh --pair 192.168.8.50:37121 --connect 192.168.8.50:41235 \
+#   scripts/install-watch.sh --pair 192.168.1.50:37121 --connect 192.168.1.50:41235 \
 #       --url https://hermes-api.example.ts.net
-#   HERMES_TOKEN=... scripts/install-watch.sh --connect 192.168.8.50:41235 --url https://hermes-api.example.ts.net
+#   HERMES_TOKEN=... scripts/install-watch.sh --connect 192.168.1.50:41235 --url https://hermes-api.example.ts.net
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

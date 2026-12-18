@@ -11,7 +11,7 @@ class WatchSyncContractTest {
     @Test
     fun configPayloadRoundTripsAndRedactsTokenInToString() {
         val payload = WatchSyncContract.ConfigSyncPayload(
-            url = "https://hermes-api.hungnguyen.app",
+            url = "https://hermes-api.example.com",
             token = "secret-bearer-token",
             ticketEndpoint = "/api/auth/ws-ticket",
             model = "hermes-agent",
@@ -28,7 +28,7 @@ class WatchSyncContractTest {
 
     @Test
     fun ackPayloadRoundTrips() {
-        val ack = WatchSyncContract.ConfigAckPayload(accepted = true, host = "hermes-api.hungnguyen.app")
+        val ack = WatchSyncContract.ConfigAckPayload(accepted = true, host = "hermes-api.example.com")
         val decoded = WatchSyncContract.decodeAck(WatchSyncContract.encodeAck(ack))
         assertEquals(ack, decoded)
     }
@@ -88,18 +88,18 @@ class WatchSyncContractTest {
     @Test
     fun configPayloadSupportsOptionalProfileIdForBackwardCompatibility() {
         val withProfile = WatchSyncContract.ConfigSyncPayload(
-            url = "https://hermes-api.hungnguyen.app",
+            url = "https://hermes-api.example.com",
             token = "secret",
             profileId = "work-profile",
         )
         assertEquals(withProfile, WatchSyncContract.decodeConfig(WatchSyncContract.encodeConfig(withProfile)))
 
-        val legacyJson = """{"url":"https://hermes-api.hungnguyen.app","token":"secret"}""".toByteArray()
+        val legacyJson = """{"url":"https://hermes-api.example.com","token":"secret"}""".toByteArray()
         val decodedLegacy = WatchSyncContract.decodeConfig(legacyJson)
         assertNotNull(decodedLegacy)
         assertNull(decodedLegacy!!.profileId)
 
-        val badProfileJson = """{"url":"https://hermes-api.hungnguyen.app","profileId":"../evil"}""".toByteArray()
+        val badProfileJson = """{"url":"https://hermes-api.example.com","profileId":"../evil"}""".toByteArray()
         val decodedBadProfile = WatchSyncContract.decodeConfig(badProfileJson)
         assertNotNull(decodedBadProfile)
         assertNull(decodedBadProfile!!.profileId)
