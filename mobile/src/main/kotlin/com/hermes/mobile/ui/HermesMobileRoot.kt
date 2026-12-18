@@ -309,6 +309,11 @@ internal fun HermesMobileRoot(
             )
     }
 
+    // Next to the list, Back closes a read-only transcript and shows the chat again.
+    BackHandler(
+        enabled = twoPanes && selectedTab != MobileDestination.SETTINGS && sessionsState.selectedSession != null,
+    ) { sessionsViewModel.closeTranscript() }
+
     BackHandler(enabled = selectedTab == MobileDestination.SETTINGS && settingsPage != SettingsPage.ROOT) {
         if (settingsPage == SettingsPage.QR_SCANNER) companionViewModel.clearQrError()
         settingsPage = SettingsPage.ROOT
