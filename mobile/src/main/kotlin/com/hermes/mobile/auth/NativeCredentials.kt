@@ -7,6 +7,7 @@ import com.hermes.watch.protocol.auth.NativeAuthException
 import com.hermes.watch.protocol.auth.NativeGrant
 import com.hermes.watch.protocol.auth.NativeTokens
 import com.hermes.watch.protocol.auth.TokenRefresher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -38,6 +39,9 @@ interface GatewayCredentialProvider {
 
     /** The gateway refused the profile's credentials for good (`AuthRequired`). */
     suspend fun onAuthRequired(profileId: String) = Unit
+
+    /** Whether the gateway ended the profile's native sign-in, so it must sign in again. */
+    suspend fun signInRequired(profileId: String): Boolean = false
 
     companion object {
         val NONE: GatewayCredentialProvider = object : GatewayCredentialProvider {}
@@ -77,6 +81,9 @@ class NativeCredentials(
             if (held || store.read(profileId) != null) store.markSignInRequired(profileId)
         }
     }
+
+    override suspend fun signInRequired(profileId: String): Boolean =
+        store.statuses.first()[profileId] == NativeSignInStatus.SignInRequired
 
     /** Stores a new grant from a finished sign-in. The next connect uses it. */
     suspend fun signedIn(profileId: String, gatewayUrl: String, tokens: NativeTokens) {
