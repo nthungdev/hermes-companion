@@ -1,5 +1,6 @@
 package com.hermes.mobile.ui
 
+import com.hermes.mobile.ui.settings.SettingsScreen
 import com.hermes.mobile.ui.theme.HermesTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -168,7 +169,7 @@ class NativeSignInProfileTest {
     private fun render(state: CompanionUiState, onSignIn: () -> Unit = {}, onSignOut: () -> Unit = {}) {
         rule.setContent {
             HermesTheme {
-                CompanionScreen(
+                SettingsScreen(
                     state = state,
                     onProfileNameChange = {}, onUrlChange = {}, onTokenChange = {}, onModelChange = {},
                     onTicketEndpointChange = {}, onSelectProfile = {}, onNewProfile = {}, onSaveProfile = {},
