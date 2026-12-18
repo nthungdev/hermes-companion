@@ -140,6 +140,15 @@ class KeyboardSpaceTest {
     }
 
     @Test
+    @Config(sdk = [35], qualifiers = "w411dp-h914dp-port-xxhdpi")
+    fun aFloatingKeyboardThatTakesNoSpaceKeepsTheBottomBar() {
+        launch()
+        // Visible but with no bottom inset, as a floating or hardware keyboard reports it.
+        showKeyboard(0.dp)
+        rule.onNodeWithTag("nav-chat").assertIsDisplayed()
+    }
+
+    @Test
     @Config(sdk = [35], qualifiers = "w915dp-h411dp-land-xxhdpi")
     fun landscapePhoneKeepsSomeTranscriptWhileTyping() {
         launch()
