@@ -38,6 +38,9 @@ class NativeSignInManagerTest {
         apiFor = { api },
         scope = scope,
         onSignedIn = { signedIn += it },
+        // No sign-in screen here: redeem without waiting for it.
+        foregroundWaitMs = 0,
+        exchangeRetryDelayMs = 0,
     )
 
     @After
@@ -66,6 +69,62 @@ class NativeSignInManagerTest {
         assertEquals("https://gw.example", store.read("p1")!!.gatewayUrl)
         assertEquals("fake-access-1", store.read("p1")!!.tokens.accessToken)
         assertEquals(listOf("p1"), signedIn)
+    }
+
+    /** Android blocks the app's network while the browser is in front, so the redeem waits for the screen. */
+    @Test
+    fun redeemWaitsUntilTheSignInScreenIsBackOnTop() {
+        val waiting = NativeSignInManager(
+            configStore = configStore,
+            store = store,
+            credentials = credentials,
+            authFlowsProbe = { emptySet() },
+            apiFor = { api },
+            scope = scope,
+            foregroundWaitMs = 10_000,
+        )
+        try {
+            waiting.onScreenPaused()
+            val url = runBlocking { waiting.begin("p1")!! }
+
+            FakeBrowser.completeSignIn(url, code = "fake-code")
+            runBlocking { withTimeout(10_000) { waiting.progress.first { it is SignInProgress.Exchanging } } }
+            Thread.sleep(300)
+            assertTrue("redeemed while the app was in the background", api.exchanges.isEmpty())
+
+            waiting.onScreenResumed()
+
+            runBlocking { withTimeout(10_000) { waiting.progress.first { it is SignInProgress.SignedIn } } }
+            assertEquals(listOf("fake-code"), api.exchanges.map { it.first })
+        } finally {
+            waiting.cancel()
+        }
+    }
+
+    @Test
+    fun exchangeThatGotNoAnswerIsRetriedOnce() {
+        var calls = 0
+        api.exchangeResult = { _, _ ->
+            if (++calls == 1) throw NativeAuthException.Unavailable("Token exchange failed: Unable to resolve host") else fakeTokens()
+        }
+        val url = runBlocking { manager.begin("p1")!! }
+
+        FakeBrowser.completeSignIn(url)
+
+        awaitProgress { it is SignInProgress.SignedIn }
+        assertEquals(2, api.exchanges.size)
+    }
+
+    @Test
+    fun unavailableGatewayAnswerIsNotRetried() {
+        api.exchangeResult = { _, _ -> throw NativeAuthException.Unavailable("Token exchange failed with HTTP 503", 503) }
+        val url = runBlocking { manager.begin("p1")!! }
+
+        FakeBrowser.completeSignIn(url)
+
+        val failed = awaitProgress { it is SignInProgress.Failed } as SignInProgress.Failed
+        assertEquals("The gateway could not be reached. Try again.", failed.message)
+        assertEquals(1, api.exchanges.size)
     }
 
     @Test

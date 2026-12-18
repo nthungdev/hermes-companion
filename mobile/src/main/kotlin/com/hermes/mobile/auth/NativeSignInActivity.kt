@@ -108,10 +108,16 @@ class NativeSignInActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!::manager.isInitialized) return
+        manager.onScreenResumed()
         if (leftForBrowser) {
             leftForBrowser = false
             manager.cancelIfWaiting()
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::manager.isInitialized) manager.onScreenPaused()
     }
 
     override fun onStop() {
