@@ -5,6 +5,7 @@
         <item name="android:windowBackground">@color/hermes_window_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/hermes_light_bars</item>
     </style>
 
     <!-- Starting theme for MainActivity: brand icon on the Hermes ground, then Theme.Hermes. -->
@@ -13,5 +14,6 @@
         <item name="windowSplashScreenAnimatedIcon">@drawable/hermes_launcher_foreground</item>
         <item name="windowSplashScreenIconBackgroundColor">@color/hermes_launcher_background</item>
         <item name="postSplashScreenTheme">@style/Theme.Hermes</item>
+        <item name="android:windowLightStatusBar">@bool/hermes_light_bars</item>
     </style>
 </resources>
