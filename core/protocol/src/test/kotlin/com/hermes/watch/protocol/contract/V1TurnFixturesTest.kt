@@ -25,7 +25,7 @@ import java.util.Collections
 /**
  * Plays the recorded Hermes 1.0.3 turns (`contract/v1/rpc/turn-*.jsonl`) from a fake gateway through
  * the real client, and checks the turn events the app receives: a chat turn with tool calls and an
- * approval, a cancelled turn, and a failed one. The fixtures were written from the 1.0.3 source, not
+ * approval, a cancelled turn, a failed one, and a long reply with the events the app does not show. The fixtures were written from the 1.0.3 source, not
  * recorded from a live gateway.
  */
 class V1TurnFixturesTest {
@@ -79,6 +79,7 @@ class V1TurnFixturesTest {
 
     private fun describe(e: TurnEvent): String = when (e) {
         is TurnEvent.TurnStarted -> "start"
+        is TurnEvent.Progress -> "progress ${e.seq}"
         is TurnEvent.Commentary -> "commentary ${e.text}"
         is TurnEvent.ToolStarted -> "tool ${e.callId} ${e.toolName} ${e.summary}"
         is TurnEvent.ToolFinished -> "tool done ${e.callId} ${e.success} ${e.summary}"
@@ -109,6 +110,7 @@ class V1TurnFixturesTest {
                 "commentary Thinking",
                 "commentary Let me check your calendar.",
                 "tool call-fixture-1 calendar_list calendar_list today",
+                "progress 5",
                 "tool done call-fixture-1 true 2 events",
                 "approval apr-fixture-1 rm -rf build/ actionable=true",
                 "resolved apr-fixture-1 ALLOW_ONCE",
@@ -131,6 +133,31 @@ class V1TurnFixturesTest {
             done.tools,
         )
         assertEquals(11L, done.lastSeq)
+    }
+
+    @Test
+    fun longTurnKeepsEveryNumberedEventSoTheCursorHasNoGap() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, result("rpc/prompt.submit.json"))
+            ws.play(contract.frames("rpc/turn-long.jsonl"))
+        }
+        connectAndCollect()
+
+        client.submitPrompt("sess-fixture-1", "Write a 600 word story about a lighthouse keeper.")
+        val done = client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }!!
+
+        // session.info, agent.step, thinking.delta and session.usage arrive as Progress, so every
+        // seq from message.start to message.complete reaches the app exactly once, in order.
+        val seqs = events.map { it.seq!! }
+        assertEquals((2L..58L).toList(), seqs)
+        assertEquals("start", describe(events.first()))
+        assertEquals(40, events.count { it is TurnEvent.TextDelta })
+        assertEquals(13, events.count { it is TurnEvent.Progress })
+        assertEquals(setOf("turn-fixture-4"), events.map { it.turnId }.toSet())
+        val words = (1..40).joinToString(" ") { "word$it" }
+        assertEquals("complete $words", describe(events.last()))
+        assertEquals(words, done.text.trim())
+        assertEquals(58L, done.lastSeq)
     }
 
     @Test

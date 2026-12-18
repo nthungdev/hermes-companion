@@ -1,6 +1,7 @@
 package com.hermes.watch.protocol.transport
 
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayHost
 import com.hermes.watch.protocol.GatewayRoute
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.SessionTranscript
@@ -50,7 +51,10 @@ internal suspend fun readSessionTranscript(
             val page = runCatching { JsonRpcCodec.json.decodeFromString(SessionMessagesResponse.serializer(), text) }
                 .getOrNull()
                 ?: throw GatewayException("Invalid session transcript")
-            val messages = page.data.mapNotNull { message ->
+            // The dashboard and the API server serve the same path with different list fields.
+            val rows = (if (route.host == GatewayHost.DASHBOARD) page.messages else page.data)
+                ?: throw GatewayException("Invalid session transcript")
+            val messages = rows.mapNotNull { message ->
                 if (message.displayKind == "hidden") return@mapNotNull null
                 val speaker = when (message.role) {
                     "user" -> TranscriptMessage.Speaker.USER

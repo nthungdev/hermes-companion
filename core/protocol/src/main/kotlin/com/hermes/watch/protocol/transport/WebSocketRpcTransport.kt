@@ -36,7 +36,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.utf8Size
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -103,6 +105,9 @@ class WebSocketRpcTransport internal constructor(
     private val replayCursors = BoundedLruMap<String, ReplayCursor>(limits.maxTrackedSessions)
     private var gatewayReplayEpoch: String? = null
 
+    /** Each session's last known `execution_generation`, which a session authority needs to cancel. Guarded by [emitLock]. */
+    private val executionGenerations = BoundedLruMap<String, Long>(limits.maxTrackedSessions)
+
     /** The turn each session is running, from the last event that named one. Guarded by [emitLock]. */
     private val sessionTurns = BoundedLruMap<String, String>(limits.maxTrackedSessions)
     private var replayGeneration = 0L
@@ -154,6 +159,12 @@ class WebSocketRpcTransport internal constructor(
         val pending = ConcurrentHashMap<Long, Pending>()
         @Volatile var handshakeDone = false
         @Volatile var approvalsSupported: Boolean? = null
+
+        /** The gateway put a session authority behind this socket (`gateway.ready`). */
+        @Volatile var sessionAuthority = false
+
+        /** Sessions this socket created or resumed: an authority takes prompts only for these. */
+        val subscribed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** Set under emitLock when the socket's approvals have been expired. */
         @Volatile var lost = false
@@ -235,6 +246,7 @@ class WebSocketRpcTransport internal constructor(
             c.processor = scope.launch { process(c) }
             val ready = withTimeoutOrNull(timings.handshakeTimeoutMs) { c.ready.await() }
                 ?: throw GatewayException("No ${dialect.readyNotification} from server", fallbackEligible = true)
+            c.sessionAuthority = ready.sessionAuthority
             val handshake = dialect.handshake(identity)
             rawCall(c, handshake.capabilities) { result ->
                 c.approvalsSupported = handshake.approvalsNegotiated(result)
@@ -409,7 +421,10 @@ class WebSocketRpcTransport internal constructor(
                 val pending = c.pending.remove(id) ?: return
                 if (frame.error != null) {
                     pending.result.completeExceptionally(
-                        GatewayException("RPC error ${frame.error.code}: ${redact(frame.error.message)}"),
+                        GatewayException.Refused(
+                            frame.error.code,
+                            "RPC error ${frame.error.code}: ${redact(frame.error.message)}" + refusedFields(frame.error.data),
+                        ),
                     )
                 } else {
                     try {
@@ -458,7 +473,14 @@ class WebSocketRpcTransport internal constructor(
             if (session != null && p.turnId != null) sessionTurns.put(session, p.turnId)
             val turnId = p.turnId ?: session?.let { sessionTurns.get(it) } ?: turn?.turnId
             val wire = if (turnId != p.turnId) p.copy(turnId = turnId) else p
-            val event = dialect.toTurnEvent(wire, c.approvalsSupported == true, epoch) ?: return
+            // The gateway numbers every event of a session, shown or not. A numbered event the app does
+            // not show still moves the turn's cursor, so the next shown event is not mistaken for a gap.
+            val event = dialect.toTurnEvent(wire, c.approvalsSupported == true, epoch)
+                ?: if (seq != null && session != null && turnId != null) {
+                    TurnEvent.Progress(session, turnId, seq, epoch)
+                } else {
+                    return
+                }
             if (session != null && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
                 sessionTurns.remove(session)
             }
@@ -694,7 +716,30 @@ class WebSocketRpcTransport internal constructor(
     }
 
     override suspend fun createSession(title: String?): String {
-        return call(current(), dialect.createSession(title), dialect::decodeCreatedSession)
+        val c = current()
+        val result = rawCall(c, dialect.createSession(title), null)
+        val sessionId = dialect.decodeCreatedSession(result)
+        // Creating a session subscribes this socket to it.
+        c.subscribed += sessionId
+        recordGeneration(sessionId, result)
+        return sessionId
+    }
+
+    private fun recordGeneration(sessionId: String, result: JsonElement?) {
+        val generation = dialect.executionGeneration(result) ?: return
+        synchronized(emitLock) { executionGenerations.put(sessionId, generation) }
+    }
+
+    /**
+     * On a session authority, resumes [sessionId] on [c] once, so it takes prompts and sends live
+     * events there. Returns true only when this call subscribed it.
+     */
+    private suspend fun ensureSubscribed(c: Connection, sessionId: String): Boolean {
+        if (!c.sessionAuthority || sessionId in c.subscribed) return false
+        val call = dialect.subscribe(sessionId) ?: return false
+        recordGeneration(sessionId, rawCall(c, call, null))
+        c.subscribed += sessionId
+        return true
     }
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
@@ -705,7 +750,19 @@ class WebSocketRpcTransport internal constructor(
             sessionTurns.remove(sessionId)
         }
         try {
-            val resultTurnId = call(current(), dialect.submitPrompt(sessionId, text, model), dialect::decodeTurnId)
+            val c = current()
+            ensureSubscribed(c, sessionId)
+            // An authority needs a fresh submission id per prompt: its idempotency key.
+            val submissionId = if (c.sessionAuthority) java.util.UUID.randomUUID().toString() else null
+            val result = try {
+                rawCall(c, dialect.submitPrompt(sessionId, text, model, submissionId), null)
+            } catch (e: GatewayException.Refused) {
+                // The authority may have dropped the subscription (permission_denied): resume again next time.
+                c.subscribed -= sessionId
+                throw e
+            }
+            recordGeneration(sessionId, result)
+            val resultTurnId = dialect.decodeTurnId(result)
             if (resultTurnId != null) {
                 synchronized(emitLock) { turn.turnId = resultTurnId }
                 return resultTurnId
@@ -748,7 +805,11 @@ class WebSocketRpcTransport internal constructor(
         }
     }
 
-    private suspend fun resume(turn: InFlightTurn, checkpoint: ReplayCheckpoint? = null): Boolean {
+    private suspend fun resume(
+        turn: InFlightTurn,
+        checkpoint: ReplayCheckpoint? = null,
+        afterSubscribe: Boolean = false,
+    ): Boolean {
         val sessionId = turn.sessionId
         val c = current()
         val params = checkpoint ?: synchronized(emitLock) {
@@ -807,6 +868,11 @@ class WebSocketRpcTransport internal constructor(
                     )
                 }
             }
+        }
+        // A session authority sends live events only to a subscribed socket. Subscribe, then read once
+        // more from the new cursor, so nothing sent between the two calls is missed. At most once.
+        if (replayed && !afterSubscribe && ensureSubscribed(c, sessionId)) {
+            return resume(turn, afterSubscribe = true)
         }
         return replayed
     }
@@ -882,7 +948,8 @@ class WebSocketRpcTransport internal constructor(
     }
 
     override suspend fun cancelTurn(sessionId: String) {
-        rawCall(current(), dialect.cancel(sessionId), null)
+        val generation = synchronized(emitLock) { executionGenerations.get(sessionId) }
+        recordGeneration(sessionId, rawCall(current(), dialect.cancel(sessionId, generation), null))
     }
 
     private fun current(): Connection = conn?.takeIf { it.handshakeDone }
@@ -916,6 +983,20 @@ class WebSocketRpcTransport internal constructor(
 
     private fun redact(text: String): String = Redaction.redact(text, config.token, lastToken)
 
+    /**
+     * The parameter names a session authority lists in `error.data.fields` (keys only, never values),
+     * so "invalid_params" says which parameter was refused.
+     */
+    private fun refusedFields(data: JsonElement?): String {
+        val fields = (data as? JsonObject)?.get("fields") ?: return ""
+        val names = when (fields) {
+            is JsonObject -> fields.keys
+            is JsonArray -> fields.mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: ((it as? JsonObject)?.get("field") as? JsonPrimitive)?.contentOrNull }
+            else -> emptyList()
+        }.take(MAX_REFUSED_FIELDS).filter { it.length <= MAX_FIELD_NAME_CHARS && FIELD_NAME.matches(it) }
+        return if (names.isEmpty()) "" else " (${names.joinToString(", ")})"
+    }
+
     /** Test hook: whether [requestId] can still be answered. */
     internal fun hasPendingApproval(requestId: String): Boolean = pendingApprovals.containsKey(requestId)
 
@@ -926,6 +1007,9 @@ class WebSocketRpcTransport internal constructor(
         internal fun noSignInMessage(code: Int): String =
             "Gateway refused the connection (HTTP $code) because this profile is not signed in. " +
                 "Tap Sign in with Hermes first, or enter an API key."
+        private const val MAX_REFUSED_FIELDS = 5
+        private const val MAX_FIELD_NAME_CHARS = 64
+        private val FIELD_NAME = Regex("[A-Za-z0-9_.\\[\\]]+")
         private const val CLOSE_TOO_BIG = 1009
         private const val CLOSE_POLICY = 1008
 

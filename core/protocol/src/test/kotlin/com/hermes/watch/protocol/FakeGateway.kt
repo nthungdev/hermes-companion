@@ -45,6 +45,19 @@ class FakeGateway {
     @Volatile var sendReady = true
     @Volatile var replayEpoch = "ep-1"
 
+    /**
+     * Acts like a 1.0.3 gateway with a session authority: `gateway.ready` says so, and session verbs
+     * get the authority's checks. `prompt.submit` needs a `submission_id` and a session this socket
+     * created or resumed, and `session.interrupt` needs `execution_generation`. A failed check is the
+     * authority's `4001 invalid_params` (or `permission_denied`), and the handler is not called.
+     */
+    @Volatile var sessionAuthority = false
+
+    /** The `execution_generation` the authority reports in create, resume and prompt results. */
+    @Volatile var executionGeneration = 7
+
+    private val subscriptions = java.util.concurrent.ConcurrentHashMap<WebSocket, MutableSet<String>>()
+
     /** What `runtime.describe` lists. 1.0.3 reports no version over the socket. */
     @Volatile var describeCapabilities: List<String> = emptyList()
 
@@ -133,7 +146,8 @@ class FakeGateway {
             if (sendReady) {
                 webSocket.send(
                     """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":""" +
-                        """{"skin":{},"skin_etag":"etag","change_events":true,"heartbeat":true,"replay_epoch":"$replayEpoch"}}}""",
+                        """{"skin":{},"skin_etag":"etag","change_events":true,"heartbeat":true,"replay_epoch":"$replayEpoch"""" +
+                        (if (sessionAuthority) ""","session_authority":true,"resumed_handshake":true""" else "") + "}}}",
                 )
             }
         }
@@ -143,6 +157,7 @@ class FakeGateway {
             log += frame
             frames += frame
             val method = (frame["method"] as? JsonPrimitive)?.contentOrNull ?: return
+            if (sessionAuthority && authorityRefuses(webSocket, frame, method)) return
             when (method) {
                 "client.capabilities" -> reply(
                     webSocket,
@@ -156,6 +171,36 @@ class FakeGateway {
                 else -> rpcHandlers[method]?.invoke(webSocket, frame)
             }
         }
+    }
+
+    /** The authority's own checks. Returns true when it answered with an error. */
+    private fun authorityRefuses(ws: WebSocket, frame: JsonObject, method: String): Boolean {
+        val params = frame["params"] as? JsonObject ?: JsonObject(emptyMap())
+        val session = (params["session_id"] as? JsonPrimitive)?.contentOrNull
+        val mine = subscriptions.getOrPut(ws) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
+        fun refuse(code: Int, reason: String): Boolean {
+            ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":$code,"message":"$reason","data":{"reason":"$reason"}}}""")
+            return true
+        }
+        return when (method) {
+            "prompt.submit" -> when {
+                (params["submission_id"] as? JsonPrimitive)?.contentOrNull.isNullOrEmpty() -> refuse(4001, "invalid_params")
+                session !in mine -> refuse(4003, "permission_denied")
+                else -> false
+            }
+            "session.interrupt" -> if ("execution_generation" !in params) refuse(4001, "invalid_params") else false
+            "session.resume" -> {
+                session?.let(mine::add)
+                if (method !in rpcHandlers) reply(ws, frame, """{"session_id":"$session","execution_generation":$executionGeneration}""")
+                method !in rpcHandlers
+            }
+            else -> false
+        }
+    }
+
+    /** Marks [session] as created on every open socket, as `session.create` does on the authority. */
+    fun subscribeAll(session: String) {
+        openSockets.forEach { subscriptions.getOrPut(it) { java.util.concurrent.ConcurrentHashMap.newKeySet() } += session }
     }
 
     private fun describeResult(): String {

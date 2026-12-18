@@ -31,6 +31,7 @@ import com.hermes.mobile.voice.ReadAloudState
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
@@ -611,7 +612,8 @@ class ChatViewModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 ensureActive()
-                val mayHaveSubmitted = pendingEvents != null
+                // A refusal is the gateway's answer: it did not admit the prompt, and the socket is fine.
+                val mayHaveSubmitted = pendingEvents != null && e !is GatewayException.Refused
                 pendingEvents = null
                 val reason = e.message ?: "Could not send prompt"
                 if (history != null && mayHaveSubmitted && scope?.cacheId != null) {
@@ -1388,7 +1390,7 @@ class ChatViewModel internal constructor(
         val previousApproval = live.pendingApproval
         if (previousApproval?.actionable == false &&
             event !is TurnEvent.ApprovalRequested && event !is TurnEvent.ApprovalResolved &&
-            event !is TurnEvent.Commentary
+            event !is TurnEvent.Commentary && event !is TurnEvent.Progress
         ) {
             live = live.copy(phase = TurnPhase.THINKING, pendingApproval = null)
         }
@@ -1411,6 +1413,8 @@ class ChatViewModel internal constructor(
         var completedReplyMessage: ChatMessage? = null
         _state.update { state ->
             when (event) {
+                // Only the cursor moves, below.
+                is TurnEvent.Progress -> state.copy(liveTurn = live)
                 is TurnEvent.TurnStarted -> state.copy(
                     submitting = false,
                     liveTurn = live.copy(phase = TurnPhase.THINKING, statusLine = "Thinking..."),

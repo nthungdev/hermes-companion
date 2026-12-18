@@ -152,7 +152,7 @@ class ContractFixturesTest {
     @Test
     fun everyRouteTheAppCallsHasAnUpstreamSourceAndFixture() {
         val manifest = contract.json("http/routes.json").jsonObject["routes"]!!.jsonArray.map { it.jsonObject }
-        assertEquals(9, manifest.size)
+        assertEquals(10, manifest.size)
         val table = mapOf(
             "WS_TICKET" to GatewayRoutes.WS_TICKET,
             "WEBSOCKET" to GatewayRoutes.WEBSOCKET,
@@ -160,6 +160,7 @@ class ContractFixturesTest {
             "MODELS" to GatewayRoutes.MODELS,
             "SESSIONS_LIST" to GatewayRoutes.SESSIONS_LIST,
             "SESSIONS_CREATE" to GatewayRoutes.SESSIONS_CREATE,
+            "DASHBOARD_SESSION_MESSAGES" to GatewayRoutes.DASHBOARD_SESSION_MESSAGES,
             "SESSION_MESSAGES" to GatewayRoutes.SESSION_MESSAGES,
             "SESSION_CHAT_STREAM" to GatewayRoutes.SESSION_CHAT_STREAM,
             "CHAT_COMPLETIONS" to GatewayRoutes.CHAT_COMPLETIONS,
@@ -210,8 +211,14 @@ class ContractFixturesTest {
             frame["method"]?.jsonPrimitive?.content == "event" -> {
                 val type = params!!.str("type")
                 val envelope = setOf("type", "session_id", "seq", "payload")
+                val key = "notification/$type"
+                // Events the app does not read (session.info, thinking.delta, agent.step) only need the envelope.
                 (params.keys - envelope).map { "event envelope has unexpected $it" } +
-                    SchemaCheck.violations(contract.schema("notification/$type", "params"), params["payload"] ?: JsonObject(emptyMap()))
+                    if (key in contract.pinned["watched"]!!.jsonObject) {
+                        SchemaCheck.violations(contract.schema(key, "params"), params["payload"] ?: JsonObject(emptyMap()))
+                    } else {
+                        emptyList()
+                    }
             }
             frame["method"] != null && frame["id"] != null ->
                 SchemaCheck.violations(contract.schema("server_request/${frame.str("method")}", "params"), params!!)

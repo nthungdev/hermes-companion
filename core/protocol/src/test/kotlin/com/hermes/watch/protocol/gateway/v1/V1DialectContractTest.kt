@@ -198,6 +198,52 @@ class V1DialectContractTest {
         assertEquals(dialect.subprotocol, "hermes-gateway-v1")
     }
 
+    /**
+     * On a gateway with a session authority (the owner's 1.0.3 gateway), session verbs are checked
+     * against `x-canonical-methods`, and `prompt.submit` also needs a non-empty `submission_id`
+     * (`gateway/session_controls.py`). The older `methods` shapes failed live with 4001 invalid_params.
+     */
+    @Test
+    fun authorityRequestsMatchTheCanonicalContract() {
+        val calls = mapOf(
+            "canonical/session.create" to dialect.createSession("From the watch"),
+            "canonical/session.resume" to dialect.subscribe("sess-fixture-1"),
+            "canonical/session.list" to dialect.listSessions(20),
+            "canonical/session.events.since" to dialect.eventsSince(ReplayCheckpoint("sess-fixture-1", 7, "epoch-fixture")),
+            "canonical/session.interrupt" to dialect.cancel("sess-fixture-1", executionGeneration = 3),
+            "canonical/prompt.submit" to dialect.submitPrompt("sess-fixture-1", "hi", "hermes-agent", submissionId = "sub-1"),
+        )
+        calls.forEach { (key, call) ->
+            assertEquals(key.substringAfter('/'), call!!.method)
+            assertEquals(key, emptyList<String>(), SchemaCheck.violations(contract.schema(key, "params"), call.params ?: JsonObject(emptyMap())))
+        }
+        val submit = calls.getValue("canonical/prompt.submit")!!.params!!.jsonObject
+        assertEquals("sub-1", submit["submission_id"]!!.jsonPrimitive.content)
+        val interrupt = contract.schema("canonical/session.interrupt", "params")
+        assertTrue(
+            "the authority needs the generation to cancel",
+            SchemaCheck.violations(interrupt, dialect.cancel("s").params!!).any { it.contains("execution_generation") },
+        )
+        // The older dispatcher refuses the authority's key, so it is sent only to an authority.
+        assertEquals(
+            listOf("$.submission_id is not allowed"),
+            SchemaCheck.violations(contract.schema("method/prompt.submit", "params"), submit),
+        )
+        assertEquals(3L, dialect.executionGeneration(kotlinx.serialization.json.Json.parseToJsonElement("""{"execution_generation":3,"x":1}""")))
+        assertNull(dialect.executionGeneration(result("rpc/prompt.submit.json")))
+    }
+
+    @Test
+    fun gatewayReadySaysWhenASessionAuthorityAnswers() {
+        val ready = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"type":"gateway.ready","payload":{"replay_epoch":"ep","session_authority":true,"resumed_handshake":true}}""",
+        )
+        assertEquals(
+            GatewayNotification.Ready(GatewayHello(replayEpoch = "ep", sessionAuthority = true)),
+            dialect.decodeNotification("event", ready),
+        )
+    }
+
     /** The phone and watch modules talk to the gateway only through the root package. */
     @Test
     fun appModulesNeverImportADialect() {

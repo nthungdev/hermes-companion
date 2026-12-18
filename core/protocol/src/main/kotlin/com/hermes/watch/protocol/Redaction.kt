@@ -45,6 +45,12 @@ open class GatewayException(
      * The gateway is outside [SupportedGateway]: an unknown protocol, an older version or a new major
      * version. Never a reason to fall back to HTTP/SSE or to retry with other credentials.
      */
+    /**
+     * The gateway answered the request with a JSON-RPC error ([rpcCode]): it received the request and
+     * did not act on it. The connection is fine, and a prompt it refused was not admitted.
+     */
+    class Refused(val rpcCode: Int, message: String) : GatewayException(message)
+
     class Unsupported(val compatibility: GatewayCompatibility.Unsupported) : GatewayException(compatibility.message) {
         val serverVersion: String? get() = compatibility.serverVersion
         val protocol: String? get() = compatibility.protocol

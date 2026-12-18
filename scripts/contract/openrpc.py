@@ -77,6 +77,16 @@ WATCHED_V1 = [
     "notification/error",
     "notification/request.cancel",
 ]
+# A gateway with a session authority checks session verbs against these canonical shapes instead of
+# the `methods` ones (tui_gateway/ws.py routes them to the authority).
+WATCHED_AUTHORITY = [
+    "canonical/session.create",
+    "canonical/session.resume",
+    "canonical/session.list",
+    "canonical/session.events.since",
+    "canonical/session.interrupt",
+    "canonical/prompt.submit",
+]
 
 
 def log(kind: str, message: str) -> None:
@@ -169,7 +179,7 @@ def pin(ref: str) -> None:
     raw = fetch_contract(ref)
     contract = json.loads(raw)
     watched = {}
-    for key in WATCHED_APP + WATCHED_V1:
+    for key in WATCHED_APP + WATCHED_V1 + WATCHED_AUTHORITY:
         schema = watched_schema(contract, key)
         if schema is None:
             sys.exit(f"{key} is not in the contract at {ref}")

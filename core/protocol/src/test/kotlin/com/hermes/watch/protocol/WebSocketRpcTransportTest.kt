@@ -274,7 +274,7 @@ class WebSocketRpcTransportTest {
         }
         gateway.routes["GET /api/sessions/s1/messages"] = { request ->
             assertEquals("Bearer secret-token-123", request.getHeader("Authorization"))
-            MockResponse().setBody("""{"data":[{"role":"assistant","content":"Recovered reply"}]}""")
+            MockResponse().setBody("""{"messages":[{"role":"assistant","content":"Recovered reply"}]}""")
         }
         assertTrue(client.connect(config()).isSuccess)
 
@@ -283,6 +283,29 @@ class WebSocketRpcTransportTest {
             SessionTranscript.Available(listOf(TranscriptMessage(TranscriptMessage.Speaker.HERMES, "Recovered reply"))),
             client.getTranscript("s1"),
         )
+    }
+
+    @Test
+    fun readsTheDashboardTranscriptShapeAndRefusesTheApiServerOne() = runBlocking {
+        gateway.routes["GET /api/sessions/sess-fixture-1/messages"] = {
+            MockResponse().setBody(com.hermes.watch.protocol.contract.ContractFixtures("v1").text("http/dashboard-session-messages.json"))
+        }
+        gateway.routes["GET /api/sessions/api-shape/messages"] = {
+            MockResponse().setBody("""{"object":"list","data":[{"role":"assistant","content":"Wrong host"}]}""")
+        }
+        assertTrue(client.connect(config()).isSuccess)
+
+        assertEquals(
+            SessionTranscript.Available(
+                listOf(
+                    TranscriptMessage(TranscriptMessage.Speaker.USER, "What is on my calendar today?"),
+                    TranscriptMessage(TranscriptMessage.Speaker.HERMES, "You have two meetings."),
+                ),
+            ),
+            client.getTranscript("sess-fixture-1"),
+        )
+        val refused = runCatching { client.getTranscript("api-shape") }.exceptionOrNull()
+        assertEquals("Invalid session transcript", refused?.message)
     }
 
     @Test
@@ -568,6 +591,134 @@ class WebSocketRpcTransportTest {
         assertEquals("s1", gateway.awaitMethod("session.interrupt")["params"]!!.jsonObject["session_id"]!!.jsonPrimitive.content)
         val cancelled = client.activeTurn.awaitFirst { it?.phase == TurnPhase.CANCELLED }!!
         assertEquals("t1", cancelled.turnId)
+    }
+
+    /** The owner's gateway has a session authority, which refused today's prompt.submit with 4001. */
+    @Test
+    fun sessionAuthorityGetsResumeSubmissionIdAndGeneration() = runBlocking {
+        gateway.sessionAuthority = true
+        var prompts = 0
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            prompts++
+            gateway.reply(ws, frame, """{"admission_id":"adm-$prompts","status":"accepted","execution_generation":9}""")
+            gateway.turnEvent(ws, prompts.toLong(), "message.start", turn = "t$prompts")
+        }
+        gateway.rpcHandlers["session.interrupt"] = { ws, frame -> gateway.reply(ws, frame, """{"execution_generation":9}""") }
+        client.connect(config()).getOrThrow()
+
+        assertEquals("t1", client.submitPrompt("s1", "hi"))
+        assertEquals("t2", client.submitPrompt("s1", "again"))
+        client.cancelTurn("s1")
+
+        val methods = gateway.log.mapNotNull { it["method"]?.jsonPrimitive?.contentOrNull }.drop(2)
+        assertEquals(listOf("session.resume", "prompt.submit", "prompt.submit", "session.interrupt"), methods)
+        val submissions = gateway.log.filter { it["method"]?.jsonPrimitive?.contentOrNull == "prompt.submit" }
+            .map { it["params"]!!.jsonObject["submission_id"]!!.jsonPrimitive.content }
+        assertEquals(2, submissions.toSet().size)
+        assertTrue(submissions.all { it.isNotBlank() })
+        val interrupt = gateway.awaitMethod("session.interrupt")["params"]!!.jsonObject
+        assertEquals(9L, interrupt["execution_generation"]!!.jsonPrimitive.long)
+        assertEquals(true, gateway.awaitMethod("session.resume")["params"]!!.jsonObject["omit_messages"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun replayOnAnAuthoritySubscribesAndReadsOnceMore() = runBlocking {
+        gateway.sessionAuthority = true
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[]}""")
+        }
+        client.connect(config()).getOrThrow()
+
+        client.resumeSession("s1")
+
+        val methods = gateway.log.mapNotNull { it["method"]?.jsonPrimitive?.contentOrNull }.drop(2)
+        assertEquals(listOf("session.events.since", "session.resume", "session.events.since"), methods)
+    }
+
+    /** A dialect with no subscription must not make the replay read again, let alone forever. */
+    @Test
+    fun replayWithoutASubscribeCallReadsOnce() = runBlocking {
+        gateway.sessionAuthority = true
+        gateway.rpcHandlers["session.events.since"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"events":[],"latest_seq":0,"truncated":false,"count":0,"epoch":"ep-1","open_requests":[]}""")
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+        val noSubscribe = object : GatewayDialect by com.hermes.watch.protocol.gateway.v1.V1Dialect {
+            override fun subscribe(sessionId: String): RpcCall? = null
+        }
+        val listener = object : com.hermes.watch.protocol.transport.TransportListener {
+            override fun onEvent(event: TurnEvent) = Unit
+            override fun onStateChanged(state: ConnectionState) = Unit
+        }
+        val transport = com.hermes.watch.protocol.transport.WebSocketRpcTransport(
+            config(), testHttpClient(), scope, listener, testTimings,
+            com.hermes.watch.protocol.transport.ClientIdentity(), com.hermes.watch.protocol.transport.TransportLimits(), noSubscribe,
+        )
+        try {
+            transport.connect()
+            transport.resumeSession("s1")
+            assertEquals(1, gateway.log.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.events.since" })
+        } finally {
+            transport.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun refusedPromptResumesTheSessionAgainNextTime() = runBlocking {
+        gateway.sessionAuthority = true
+        var prompts = 0
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            if (++prompts == 1) {
+                ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":4001,"message":"invalid_params","data":{"reason":"invalid_params","fields":{"submission_id":"required"}}}}""")
+            } else {
+                gateway.reply(ws, frame, """{"admission_id":"adm-2","status":"accepted","execution_generation":4}""")
+                gateway.turnEvent(ws, 1, "message.start")
+            }
+        }
+        client.connect(config()).getOrThrow()
+
+        val refused = runCatching { client.submitPrompt("s1", "hi") }.exceptionOrNull()
+        assertTrue(refused is GatewayException.Refused)
+        assertEquals("RPC error 4001: invalid_params (submission_id)", refused!!.message)
+        assertEquals("t1", client.submitPrompt("s1", "again"))
+
+        assertEquals(2, gateway.log.count { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+    }
+
+    @Test
+    fun sessionCreatedOnTheSocketNeedsNoResume() = runBlocking {
+        gateway.sessionAuthority = true
+        gateway.rpcHandlers["session.create"] = { ws, frame ->
+            gateway.subscribeAll("s9")
+            gateway.reply(ws, frame, """{"session_id":"s9","execution_generation":2}""")
+        }
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, """{"admission_id":"adm-1","status":"accepted","execution_generation":3}""")
+            gateway.turnEvent(ws, 1, "message.start", session = "s9")
+        }
+        client.connect(config()).getOrThrow()
+
+        assertEquals("t1", client.submitPrompt(client.createSession("x"), "hi"))
+
+        assertTrue(gateway.log.none { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
+    }
+
+    @Test
+    fun gatewayWithoutAnAuthorityGetsTheOlderShapes() = runBlocking {
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, FakeGateway.PROMPT_ACCEPTED)
+            gateway.turnEvent(ws, 1, "message.start")
+        }
+        gateway.rpcHandlers["session.interrupt"] = { ws, frame -> gateway.reply(ws, frame, """{"status":"interrupted"}""") }
+        client.connect(config()).getOrThrow()
+
+        client.submitPrompt("s1", "hi")
+        client.cancelTurn("s1")
+
+        assertFalse("submission_id" in gateway.awaitMethod("prompt.submit")["params"]!!.jsonObject)
+        assertFalse("execution_generation" in gateway.awaitMethod("session.interrupt")["params"]!!.jsonObject)
+        assertTrue(gateway.log.none { it["method"]?.jsonPrimitive?.contentOrNull == "session.resume" })
     }
 
     @Test
