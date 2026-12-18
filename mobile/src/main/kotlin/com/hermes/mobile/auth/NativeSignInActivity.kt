@@ -27,7 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.hermes.mobile.ui.HermesMobileTheme
+import com.hermes.mobile.ui.theme.AppearanceHost
+import com.hermes.mobile.ui.theme.HermesAppTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -85,7 +86,7 @@ class NativeSignInActivity : ComponentActivity() {
         }
 
         setContent {
-            HermesMobileTheme {
+            HermesAppTheme(application as? AppearanceHost) {
                 val state by manager.progress.collectAsStateWithLifecycle()
                 val error by localError.collectAsStateWithLifecycle()
                 SignInContent(

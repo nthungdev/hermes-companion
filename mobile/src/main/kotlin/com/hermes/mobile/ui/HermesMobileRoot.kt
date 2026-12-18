@@ -1,5 +1,6 @@
 package com.hermes.mobile.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -19,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +33,10 @@ import com.hermes.mobile.launch.PendingLaunch
 import com.hermes.mobile.launch.LaunchRequests
 import com.hermes.mobile.notifications.NotificationChat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import com.hermes.mobile.data.AppearanceRepository
+import com.hermes.mobile.ui.settings.AppearanceScreen
+import com.hermes.mobile.ui.theme.AppearanceSettings
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -48,6 +54,7 @@ internal fun HermesMobileRoot(
     companionViewModel: CompanionViewModel,
     chatViewModel: ChatViewModel,
     sessionsViewModel: SessionsViewModel,
+    appearance: AppearanceRepository? = null,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
     incomingHandoffRequested: Boolean = false,
@@ -65,6 +72,8 @@ internal fun HermesMobileRoot(
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(MobileTab.CHAT) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var chatOpenCount by remember { mutableIntStateOf(0) }
     // One-shot requests for the chat screen. It resets each to 0 after acting, so a tab switch does not repeat them.
     var composerFocusRequest by remember { mutableIntStateOf(0) }
@@ -166,6 +175,28 @@ internal fun HermesMobileRoot(
                         companionViewModel.clearQrError()
                         showQrScanner = false
                     },
+                )
+            }
+        }
+        return
+    }
+
+    if (showAppearance && appearance != null) {
+        val settings by appearance.settings.collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+        BackHandler { showAppearance = false }
+        Scaffold { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                AppearanceScreen(
+                    settings = settings,
+                    onModeChange = { scope.launch { appearance.setMode(it) } },
+                    onColorsChange = { scope.launch { appearance.setColors(it) } },
+                    onPureBlackChange = { scope.launch { appearance.setPureBlack(it) } },
+                    onChatTextSizeChange = { scope.launch { appearance.setChatTextSize(it) } },
+                    onBack = { showAppearance = false },
                 )
             }
         }
@@ -286,6 +317,7 @@ internal fun HermesMobileRoot(
                         }
                     },
                     onSignOutOfHermes = companionViewModel::signOutOfHermes,
+                    onOpenAppearance = { showAppearance = true },
                 )
             }
         }

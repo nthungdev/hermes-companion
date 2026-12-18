@@ -21,6 +21,8 @@ import com.hermes.mobile.auth.OkHttpGatewayAuthFlows
 import com.hermes.mobile.auth.OkHttpGatewayLogout
 import com.hermes.mobile.auth.OkHttpNativeAuthApi
 import com.hermes.mobile.auth.WorkManagerKeepAliveScheduler
+import com.hermes.mobile.data.AppearanceRepository
+import com.hermes.mobile.data.DataStoreAppearanceRepository
 import com.hermes.mobile.data.DataStoreMobileConfigRepository
 import com.hermes.mobile.data.DemoHermesGatewayClient
 import com.hermes.mobile.data.MobileConfigRepository
@@ -39,6 +41,8 @@ import com.hermes.mobile.shortcuts.ShortcutPublisher
 import com.hermes.mobile.widget.HermesWidget
 import com.hermes.mobile.widget.SurfaceSync
 import com.hermes.mobile.ui.chat.ChatViewModel
+import com.hermes.mobile.ui.theme.AppearanceHost
+import com.hermes.mobile.ui.theme.AppearanceSettings
 import com.hermes.mobile.sync.PlayServicesWatchSyncGateway
 import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.mobile.voice.AndroidMobileSpeechInput
@@ -54,10 +58,19 @@ import com.hermes.watch.protocol.transport.ClientIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 private val Context.mobileDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes_mobile")
+private val Context.appearanceDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes_appearance")
 
 class MobileContainer(private val context: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -70,6 +83,13 @@ class MobileContainer(private val context: Context) {
                 roomHistory.deleteProfile(id)
             },
         ) { MobileTinkAead.create(context) }
+    }
+
+    val appearance: AppearanceRepository by lazy { DataStoreAppearanceRepository(context.appearanceDataStore) }
+
+    /** Null until the first read, so the splash screen can wait for it and the first frame has the right theme. */
+    val appearanceSettings: StateFlow<AppearanceSettings?> by lazy {
+        appearance.settings.stateIn(appScope, SharingStarted.Eagerly, null)
     }
 
     private val nativeGrantStore: NativeGrantRepository by lazy {
@@ -211,11 +231,22 @@ class MobileContainer(private val context: Context) {
         )
     }
 
-    fun startSurfaceSync() = surfaceSync.start()
+    fun startSurfaceSync() {
+        surfaceSync.start()
+        // The widget draws with the chosen accent, so redraw it when the colors change.
+        appearance.settings
+            .map { it.colors }
+            .distinctUntilChanged()
+            .drop(1)
+            .onEach { runCatching { HermesWidget().updateAll(context) } }
+            .launchIn(appScope)
+    }
 }
 
-class HermesMobileApp : Application(), NativeSignInHost, NativeGrantKeepAliveHost, Configuration.Provider {
+class HermesMobileApp : Application(), NativeSignInHost, NativeGrantKeepAliveHost, Configuration.Provider, AppearanceHost {
     val container: MobileContainer by lazy { MobileContainer(this) }
+
+    override val appearanceSettings: StateFlow<AppearanceSettings?> get() = container.appearanceSettings
 
     override val nativeSignInManager: NativeSignInManager get() = container.nativeSignIn
 

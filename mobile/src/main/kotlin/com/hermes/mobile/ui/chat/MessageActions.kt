@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hermes.mobile.ui.theme.forChat
 import com.hermes.mobile.ui.markdown.HermesMarkdownText
 
 internal object MessageSystemActions {
@@ -168,7 +169,7 @@ internal fun RichMessageBubble(
                 if (isUser) {
                     Text(
                         text = text,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.forChat(),
                         modifier = Modifier.padding(end = 6.dp),
                     )
                 } else {

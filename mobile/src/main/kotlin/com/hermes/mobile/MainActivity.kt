@@ -4,14 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,7 +23,7 @@ import com.hermes.mobile.launch.PendingLaunch
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.HermesMobileRoot
-import com.hermes.mobile.ui.HermesMobileTheme
+import com.hermes.mobile.ui.theme.HermesAppTheme
 import com.hermes.mobile.ui.sessions.SessionsViewModel
 
 class MainActivity : ComponentActivity() {
@@ -42,15 +40,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Hold the splash until the Appearance settings are read, so the first frame has the chosen theme.
+        installSplashScreen().setKeepOnScreenCondition { container.appearanceSettings.value == null }
         super.onCreate(savedInstanceState)
         window.decorView.filterTouchesWhenObscured = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window.setHideOverlayWindows(true)
         }
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             incomingConfigureUri = extractConfigureUri(intent)
             incomingHandoffRequested = isHandoffUri(intent)
@@ -59,7 +55,7 @@ class MainActivity : ComponentActivity() {
         }
         takeLaunchRequest()
         setContent {
-            HermesMobileTheme {
+            HermesAppTheme(application as HermesMobileApp) {
                 val pendingHandoff by container.handoffCoordinator.pending.collectAsStateWithLifecycle()
                 val companionVm = viewModel {
                     CompanionViewModel(
@@ -80,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 HermesMobileRoot(
                     companionViewModel = companionVm,
                     chatViewModel = container.chatViewModel,
+                    appearance = container.appearance,
                     sessionsViewModel = sessionsVm,
                     incomingConfigureUri = incomingConfigureUri,
                     onIncomingConfigureHandled = { incomingConfigureUri = null },
