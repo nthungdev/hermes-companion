@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +43,7 @@ import com.hermes.mobile.R
 import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.launch.LaunchRoutes
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 
 /**
@@ -80,10 +82,14 @@ internal fun LiveWidgetContent(states: Flow<WidgetState>, initial: WidgetState) 
     WidgetContent(liveWidgetState(states, initial))
 }
 
-/** The latest of [initial] and the states that follow it, collected for as long as the session lasts. */
+/**
+ * The latest of [initial] and the states that follow it, collected for as long as the session lasts.
+ * A failed read ends the collection and keeps the last state; the next widget update starts again.
+ */
 @Composable
 internal fun liveWidgetState(states: Flow<WidgetState>, initial: WidgetState): WidgetState {
-    val state by states.collectAsState(initial)
+    val safe = remember(states) { states.catch { } }
+    val state by safe.collectAsState(initial)
     return state
 }
 

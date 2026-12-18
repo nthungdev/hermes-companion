@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -39,6 +40,33 @@ class LiveWidgetContentTest {
         runCurrent()
 
         assertEquals("Second reply", shown.last())
+        composition.dispose()
+        recomposer.cancel()
+        recomposing.cancel()
+    }
+
+    @Test
+    fun aFailingStateFlowKeepsTheLastStateInsteadOfFailingTheSession() = runTest {
+        val clock = BroadcastFrameClock()
+        val recomposer = Recomposer(coroutineContext + clock)
+        val recomposing = launch(clock) { recomposer.runRecomposeAndApplyChanges() }
+        val first = reply("First reply", 1L)
+        val states = kotlinx.coroutines.flow.flow<WidgetState> {
+            emit(reply("Second reply", 2L))
+            error("database unavailable")
+        }
+        val shown = mutableListOf<String>()
+        val composition = Composition(NoNodes, recomposer)
+        composition.setContent {
+            shown += (liveWidgetState(states, first) as WidgetState.Reply).preview
+        }
+        runCurrent()
+        clock.sendFrame(0L)
+        runCurrent()
+
+        assertEquals("Second reply", shown.last())
+        // An exception from the flow would have stopped the recompose loop.
+        assertTrue(recomposing.isActive)
         composition.dispose()
         recomposer.cancel()
         recomposing.cancel()
