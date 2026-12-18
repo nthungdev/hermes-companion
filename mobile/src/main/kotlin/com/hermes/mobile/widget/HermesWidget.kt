@@ -51,8 +51,13 @@ class HermesWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val container = (context.applicationContext as HermesMobileApp).container
         val state = WidgetStateMapper.states(container.configStore.settings, container.history, container.configStore::readToken).first()
+        val colors = widgetColorProviders(container.appearance.settings.first())
         provideContent {
-            GlanceTheme { WidgetContent(state) }
+            if (colors == null) {
+                GlanceTheme { WidgetContent(state) }
+            } else {
+                GlanceTheme(colors = colors) { WidgetContent(state) }
+            }
         }
     }
 
