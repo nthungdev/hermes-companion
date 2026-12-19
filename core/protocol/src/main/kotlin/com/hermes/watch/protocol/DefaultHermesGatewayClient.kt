@@ -141,7 +141,7 @@ class DefaultHermesGatewayClient(
         (announced as? GatewayCompatibility.Unsupported)?.let { throw it.toException() }
         val dialect = GatewayDialects.select(announced)
         var opened: GatewayTransport? = null
-        val connected = openTransport(config, dialect, listener) { transport ->
+        val connected = openTransport(config, dialect, status?.authFlows.orEmpty(), listener) { transport ->
             opened = transport
             install(transport)
         }
@@ -181,10 +181,16 @@ class DefaultHermesGatewayClient(
     private suspend fun openTransport(
         config: GatewayConfig,
         dialect: GatewayDialect,
+        authFlows: Set<String>,
         listener: TransportListener? = null,
         install: (GatewayTransport) -> Unit,
     ): ConnectionState.Connected {
         if (config.forceMode != TransportMode.HTTP_SSE) {
+            // A gateway with native sign-in refuses the static token on /api/ws, so it is not sent once the
+            // profile's native sign-in has ended; the user is asked to sign in again instead.
+            if (config.nativeSignInEnded && config.credentials == null && GatewayFeatures.AUTH_FLOW_NATIVE_PKCE in authFlows) {
+                throw AuthRequiredException(NATIVE_SIGN_IN_ENDED)
+            }
             val wsListener = listener ?: BoundListener()
             val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits, dialect)
             (wsListener as? BoundListener)?.bound = ws
@@ -338,6 +344,9 @@ class DefaultHermesGatewayClient(
     private fun requireTransport(): GatewayTransport = transport ?: throw IllegalStateException("Not connected")
 
     companion object {
+        /** The connect error when the static token is held back after the profile's native sign-in ended. */
+        const val NATIVE_SIGN_IN_ENDED = "Session ended. Sign in again."
+
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
