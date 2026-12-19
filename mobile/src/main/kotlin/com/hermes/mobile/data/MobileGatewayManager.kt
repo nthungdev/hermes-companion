@@ -257,8 +257,8 @@ class MobileGatewayManager(
 
     /** The first refresh can end the session even if it was valid when connect started. */
     private fun sessionEndedOr(bound: ProfileClient, error: Throwable, signInEnded: Boolean): Throwable {
-        if (error is AuthRequiredException) return AuthRequiredException(SESSION_ENDED.reason)
-        if (!signInEnded || error !is GatewayException || !error.authFailed) return error
+        if (error !is GatewayException || !error.authFailed) return error
+        if (!signInEnded && error !is AuthRequiredException) return error
         sessionEndedGeneration.value = bound.generation
         return AuthRequiredException(SESSION_ENDED.reason)
     }
