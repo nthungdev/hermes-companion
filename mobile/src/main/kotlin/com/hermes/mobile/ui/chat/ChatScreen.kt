@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import com.hermes.mobile.data.MobileGatewayManager
 import com.hermes.mobile.ui.MobileShortcuts
 import com.hermes.mobile.ui.adaptive.ReadableWidth
 import com.hermes.mobile.ui.adaptive.readableWidth
@@ -174,6 +175,7 @@ fun ChatScreen(
     tabletopHinge: Rect? = null,
 ) {
     val context = LocalContext.current
+    val sessionEnded = (state.connectionState as? ConnectionState.Failed)?.authRequired == true
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -465,7 +467,7 @@ fun ChatScreen(
             }
         }
 
-        if (state.showingCached || state.offline) {
+        if (!sessionEnded && (state.showingCached || state.offline)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -515,7 +517,7 @@ fun ChatScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (state.connectionState is ConnectionState.Failed ||
+                        if (state.connectionState is ConnectionState.Failed && !sessionEnded ||
                             (state.connectionState is ConnectionState.Disconnected && !state.isDemoMode)
                         ) {
                             OutlinedButton(onClick = onOpenSetup) {
@@ -695,7 +697,8 @@ fun ChatScreen(
                 }
             }
 
-            state.errorMessage?.let { error ->
+            val message = if (sessionEnded) MobileGatewayManager.SESSION_ENDED.reason else state.errorMessage
+            message?.let { error ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier
@@ -715,7 +718,9 @@ fun ChatScreen(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
                         )
-                        if (state.lastFailedPrompt != null) {
+                        if (sessionEnded) {
+                            TextButton(onClick = onOpenSetup) { Text("Sign in") }
+                        } else if (state.lastFailedPrompt != null) {
                             TextButton(onClick = onRetryLast) {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.size(4.dp))
@@ -944,7 +949,9 @@ private fun LiveTurnCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                if (!live.interrupted) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
                 val phaseLabel = when (live.phase) {
                     TurnPhase.THINKING -> "Thinking"
                     TurnPhase.RUNNING_TOOL -> "Running tool"
@@ -1123,7 +1130,11 @@ internal fun buildConnectionSubtitle(connectionState: ConnectionState, demoMode:
             "$modeName ($approvalNote)$versionNote"
         }
         is ConnectionState.Reconnecting -> "Reconnecting (attempt ${connectionState.attempt})..."
-        is ConnectionState.Failed -> "Connection failed: ${connectionState.reason}"
+        is ConnectionState.Failed -> if (connectionState.authRequired) {
+            MobileGatewayManager.SESSION_ENDED.reason
+        } else {
+            "Connection failed: ${connectionState.reason}"
+        }
     }
 }
 

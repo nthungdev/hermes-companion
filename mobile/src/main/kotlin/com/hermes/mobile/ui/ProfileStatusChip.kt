@@ -61,6 +61,7 @@ internal enum class ConnectionWord(val label: String) {
     RECONNECTING("Reconnecting"),
     OFFLINE("Not connected"),
     FAILED("Connection failed"),
+    SESSION_ENDED("Session ended"),
 }
 
 internal fun ConnectionState.word(): ConnectionWord = when (this) {
@@ -68,7 +69,7 @@ internal fun ConnectionState.word(): ConnectionWord = when (this) {
     ConnectionState.Connecting -> ConnectionWord.CONNECTING
     is ConnectionState.Reconnecting -> ConnectionWord.RECONNECTING
     ConnectionState.Disconnected -> ConnectionWord.OFFLINE
-    is ConnectionState.Failed -> ConnectionWord.FAILED
+    is ConnectionState.Failed -> if (authRequired) ConnectionWord.SESSION_ENDED else ConnectionWord.FAILED
 }
 
 /**
@@ -186,6 +187,6 @@ private fun ConnectionWord.iconAndColor(): Pair<ImageVector, Color> {
         ConnectionWord.CONNECTED -> Icons.Filled.CloudDone to status.done.text
         ConnectionWord.CONNECTING, ConnectionWord.RECONNECTING -> Icons.Filled.Sync to status.running.text
         ConnectionWord.OFFLINE -> Icons.Filled.CloudOff to MaterialTheme.colorScheme.onSurfaceVariant
-        ConnectionWord.FAILED -> Icons.Filled.ErrorOutline to status.failed.text
+        ConnectionWord.FAILED, ConnectionWord.SESSION_ENDED -> Icons.Filled.ErrorOutline to status.failed.text
     }
 }

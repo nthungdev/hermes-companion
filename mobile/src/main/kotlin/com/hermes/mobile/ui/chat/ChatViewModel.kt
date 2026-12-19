@@ -18,6 +18,7 @@ import com.hermes.mobile.data.history.UnfinishedTurn
 import com.hermes.mobile.data.history.reconcileHistory
 import com.hermes.mobile.data.runForProfile
 import com.hermes.mobile.data.MobileGateway
+import com.hermes.mobile.data.MobileGatewayManager
 import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
@@ -228,6 +229,9 @@ class ChatViewModel internal constructor(
                 _state.update {
                     it.copy(
                         connectionState = connection,
+                        errorMessage = it.errorMessage.takeUnless { message ->
+                            connected && message == MobileGatewayManager.SESSION_ENDED.reason
+                        },
                         offline = if (connected) it.offline else it.sessionId != null && it.showingCached,
                         liveTurn = if (history == null || it.liveTurn?.turnId == null) it.liveTurn else {
                             when {
@@ -238,7 +242,11 @@ class ChatViewModel internal constructor(
                         },
                     )
                 }
-                if (!connected && cancelSubmittedTurn != null &&
+                if (connection is ConnectionState.Failed && connection.authRequired && current.liveTurn?.turnId == null &&
+                    current.submitting
+                ) {
+                    failActiveTurn(connection.reason)
+                } else if (!connected && cancelSubmittedTurn != null &&
                     (connection is ConnectionState.Disconnected || connection is ConnectionState.Failed) &&
                     !gateway.isConnected()
                 ) {
