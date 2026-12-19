@@ -58,6 +58,13 @@ class InMemoryNativeGrantStore : NativeGrantRepository {
         combined.value++
     }
 
+    override suspend fun delete(profileId: String) {
+        grants.value = grants.value - profileId
+        required.value = required.value - profileId
+        history.value = history.value - profileId
+        combined.value++
+    }
+
     override suspend fun hasGrantHistory(profileId: String): Boolean =
         profileId in history.value || profileId in required.value || profileId in grants.value
 }

@@ -50,12 +50,15 @@ interface NativeGrantRepository {
     /** Drops the profile's grant and marks it as needing a new sign-in. */
     suspend fun markSignInRequired(profileId: String)
 
-    /** Drops the profile's grant and any mark: sign-out, or the profile was deleted. */
+    /** Drops the profile's grant and any mark on sign-out. The grant history stays. */
     suspend fun clear(profileId: String)
+
+    /** Drops everything about a deleted profile, its grant history included, so a reused id starts clean. */
+    suspend fun delete(profileId: String)
 
     /**
      * Whether the profile ever signed in with a native grant, even if the grant is gone now. [save]
-     * records it and nothing clears it, so it outlives a sign-out and a gateway that ended the session.
+     * records it and only [delete] removes it, so it outlives a sign-out and a gateway that ended the session.
      */
     suspend fun hasGrantHistory(profileId: String): Boolean
 }
@@ -134,6 +137,14 @@ class DataStoreNativeGrantStore(
         }
     }
 
+    override suspend fun delete(profileId: String) {
+        store.edit { prefs ->
+            writeGrants(prefs, grants(prefs) - profileId)
+            writeRequired(prefs, required(prefs) - profileId)
+            writeHistory(prefs, history(prefs) - profileId)
+        }
+    }
+
     // Grants and sign-in-required marks written before the history key existed count as history too.
     override suspend fun hasGrantHistory(profileId: String): Boolean {
         val prefs = store.data.first()
@@ -146,7 +157,11 @@ class DataStoreNativeGrantStore(
         }.orEmpty()
 
     private fun writeHistory(prefs: androidx.datastore.preferences.core.MutablePreferences, ids: Set<String>) {
-        prefs[GRANT_HISTORY] = json.encodeToString(ListSerializer(String.serializer()), ids.sorted())
+        if (ids.isEmpty()) {
+            prefs.remove(GRANT_HISTORY)
+        } else {
+            prefs[GRANT_HISTORY] = json.encodeToString(ListSerializer(String.serializer()), ids.sorted())
+        }
     }
 
     private fun grants(prefs: Preferences): Map<String, String> =

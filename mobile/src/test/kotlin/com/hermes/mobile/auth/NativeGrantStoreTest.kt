@@ -152,4 +152,22 @@ class NativeGrantStoreTest {
 
         assertTrue(store.hasGrantHistory("p1"))
     }
+
+    @Test
+    fun deletingAProfileDropsItsGrantHistory() = runTest {
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(temporaryFolder.root, "grants.preferences_pb")
+        }
+        val key = aead()
+        val store = DataStoreNativeGrantStore(dataStore) { key }
+        store.save("p1", "https://gw.example", fakeTokens())
+        store.save("p2", "https://gw.example", fakeTokens())
+
+        store.delete("p1")
+
+        // A profile created later under the same id starts without history, so it may use its static key.
+        assertFalse(store.hasGrantHistory("p1"))
+        assertNull(store.read("p1"))
+        assertTrue(store.hasGrantHistory("p2"))
+    }
 }
