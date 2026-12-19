@@ -203,13 +203,16 @@ class MobileGatewayManager(
             } else {
                 val url = profile.gatewayUrl?.takeIf { it.isNotBlank() }
                     ?: error("Configure a gateway URL in Settings first")
+                val grant = credentials.credentialsFor(profile.profileId, url)
                 GatewayConfig(
                     baseUrl = url,
                     // Kept with a grant too: the HTTP/SSE API server only takes a static API key.
                     token = configStore.readToken(profile.profileId),
                     ticketEndpoint = profile.ticketEndpoint,
                     model = settings.activeProfile?.modelOverride,
-                    credentials = credentials.credentialsFor(profile.profileId, url),
+                    credentials = grant,
+                    // Once a native sign-in ended, the client holds the static key back from /api/ws.
+                    nativeSignInEnded = grant == null && profile.profileId?.let { credentials.nativeSignInEnded(it) } == true,
                 )
             }
             check(configStore.settings.first().gatewayScope() == profile) { "The gateway profile changed" }
@@ -228,7 +231,8 @@ class MobileGatewayManager(
                 activeClient.value = updated
                 if (reconnect) updated.client.disconnect()
                 // Asked before the connect, so a refusal is relabelled as soon as connect returns.
-                val signInEnded = !profile.demo && profile.profileId?.let { credentials.signInRequired(it) } == true
+                val signInEnded = !profile.demo &&
+                    (config.nativeSignInEnded || profile.profileId?.let { credentials.signInRequired(it) } == true)
                 val connected = updated.client.connect(config).getOrElse { throw sessionEndedOr(updated, it, signInEnded) }
                 connectedConfig = config
                 connectedToken = config.token

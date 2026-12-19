@@ -36,6 +36,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 
 private class FakeNativeAuthController(
     var flows: Set<String> = setOf("password", GatewayAuthFlows.NATIVE_PKCE),
@@ -215,6 +217,31 @@ class NativeSignInProfileTest {
         rule.onNodeWithText("Session ended").assertIsDisplayed()
         rule.onNodeWithText("Sign in again").performClick()
         assertEquals(1, clicks)
+    }
+
+    /** Saves the Session ended card as rule B leaves it, under build/outputs/session-ended-screenshots. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun sessionEndedCardScreenshot() {
+        val example = GatewayProfile("p1", "Home", "https://hermes.example.com")
+        render(
+            CompanionUiState(
+                profiles = listOf(example),
+                editingProfileId = "p1",
+                url = example.gatewayUrl,
+                nativeSignIn = NativeSignInStatus.SignInRequired,
+                nativeSignInAvailable = true,
+            ),
+        )
+
+        val card = rule.onNodeWithTag("native-sign-in").performScrollTo()
+        card.assertIsDisplayed()
+        rule.onNodeWithText("Session ended").assertIsDisplayed()
+        com.hermes.mobile.testing.saveScreenshot(
+            "session-ended-screenshots",
+            "session-ended-card",
+            card.captureToImage().asAndroidBitmap(),
+        )
     }
 
     @Test

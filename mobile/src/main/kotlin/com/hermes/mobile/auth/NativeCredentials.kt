@@ -43,6 +43,13 @@ interface GatewayCredentialProvider {
     /** Whether the gateway ended the profile's native sign-in, so it must sign in again. */
     suspend fun signInRequired(profileId: String): Boolean = false
 
+    /**
+     * Whether the profile signed in with a native grant before and holds none now, because the gateway
+     * ended it or the user signed out. Such a profile sends no static API key to `/api/ws` on a gateway
+     * with native sign-in.
+     */
+    suspend fun nativeSignInEnded(profileId: String): Boolean = false
+
     companion object {
         val NONE: GatewayCredentialProvider = object : GatewayCredentialProvider {}
     }
@@ -84,6 +91,9 @@ class NativeCredentials(
 
     override suspend fun signInRequired(profileId: String): Boolean =
         store.statuses.first()[profileId] == NativeSignInStatus.SignInRequired
+
+    override suspend fun nativeSignInEnded(profileId: String): Boolean =
+        store.hasGrantHistory(profileId) && store.read(profileId) == null
 
     /** Stores a new grant from a finished sign-in. The next connect uses it. */
     suspend fun signedIn(profileId: String, gatewayUrl: String, tokens: NativeTokens) {
