@@ -103,6 +103,10 @@ class DefaultHermesGatewayClient(
 
     private class Gate(val compatibility: GatewayCompatibility, val authFlows: Set<String>)
 
+    override fun wakeReconnect() {
+        transport?.wakeReconnect()
+    }
+
     override suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected> = connectMutex.withLock {
         closeTransport()
         this.config = config

@@ -46,6 +46,9 @@ interface HermesGatewayClient {
      */
     suspend fun connect(config: GatewayConfig): Result<ConnectionState.Connected>
 
+    /** Ends only the current reconnect delay. A pending handshake or replay continues unchanged. */
+    fun wakeReconnect() = Unit
+
     suspend fun disconnect()
 
     /**
