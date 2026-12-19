@@ -29,7 +29,7 @@ jobs:
       # Set to warn to annotate drift and pass instead.
       CONTRACT_DRIFT_MODE: fail
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Test the drift check
         run: python3 -m unittest discover -s scripts/contract -v
