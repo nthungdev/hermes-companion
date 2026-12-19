@@ -79,7 +79,7 @@ class MobileContainer(private val context: Context) {
         DataStoreMobileConfigRepository(
             context.mobileDataStore,
             onProfileRemoved = { id ->
-                nativeCredentials.forget(id)
+                nativeCredentials.forget(id, keepHistory = false)
                 roomHistory.deleteProfile(id)
             },
         ) { MobileTinkAead.create(context) }

@@ -109,6 +109,13 @@ data class GatewayConfig(
      * [GatewayUrls.DEFAULT_TICKET_PATH] when [ticketEndpoint] is blank.
      */
     val credentials: CredentialSource? = null,
+    /**
+     * The profile signed in with a native grant before and has none now: the gateway ended it, or the
+     * user signed out. When the gateway lists `native_pkce`, the static [token] is never sent to `/api/ws`
+     * or its ticket endpoint then, because a gated gateway refuses it: the connect fails with
+     * [AuthRequiredException] at once. HTTP/SSE ([TransportMode.HTTP_SSE]) keeps using [token].
+     */
+    val nativeSignInEnded: Boolean = false,
 ) {
     /** The source the transports use: [credentials], or [token] as a [StaticToken]. */
     fun credentialSource(): CredentialSource = credentials ?: StaticToken(token)
@@ -117,7 +124,7 @@ data class GatewayConfig(
     override fun toString(): String =
         "GatewayConfig(baseUrl=$baseUrl, token=${if (token.isNullOrEmpty()) "null" else Redaction.MASK}, " +
             "ticketEndpoint=$ticketEndpoint, model=$model, forceMode=$forceMode, " +
-            "credentials=${credentials?.javaClass?.simpleName ?: "none"})"
+            "credentials=${credentials?.javaClass?.simpleName ?: "none"}, nativeSignInEnded=$nativeSignInEnded)"
 }
 
 enum class TransportMode { WEBSOCKET_RPC, HTTP_SSE }

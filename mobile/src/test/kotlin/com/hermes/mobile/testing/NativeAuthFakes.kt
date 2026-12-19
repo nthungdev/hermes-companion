@@ -27,6 +27,7 @@ fun fakeTokens(suffix: String = "1", expiresAtEpochMs: Long = 4_000_000_000_000L
 class InMemoryNativeGrantStore : NativeGrantRepository {
     val grants = MutableStateFlow<Map<String, StoredGrant>>(emptyMap())
     val required = MutableStateFlow<Set<String>>(emptySet())
+    val history = MutableStateFlow<Set<String>>(emptySet())
     private val combined = MutableStateFlow(0)
 
     override val statuses: Flow<Map<String, NativeSignInStatus>> = combined.map { snapshot() }
@@ -41,6 +42,7 @@ class InMemoryNativeGrantStore : NativeGrantRepository {
     override suspend fun save(profileId: String, gatewayUrl: String, tokens: NativeTokens) {
         grants.value = grants.value + (profileId to StoredGrant(gatewayUrl, tokens))
         required.value = required.value - profileId
+        history.value = history.value + profileId
         combined.value++
     }
 
@@ -55,6 +57,16 @@ class InMemoryNativeGrantStore : NativeGrantRepository {
         required.value = required.value - profileId
         combined.value++
     }
+
+    override suspend fun delete(profileId: String) {
+        grants.value = grants.value - profileId
+        required.value = required.value - profileId
+        history.value = history.value - profileId
+        combined.value++
+    }
+
+    override suspend fun hasGrantHistory(profileId: String): Boolean =
+        profileId in history.value || profileId in required.value || profileId in grants.value
 }
 
 /** Real PKCE and authorize URL from core; the exchange is scripted. */

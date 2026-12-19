@@ -7,6 +7,7 @@ import com.hermes.watch.protocol.auth.NativeGrant
 import com.hermes.watch.protocol.auth.TokenRefresher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -105,5 +106,17 @@ class NativeCredentialsTest {
 
         assertNotSame(old, fresh)
         assertEquals("fake-access-2", fresh!!.accessToken())
+    }
+
+    @Test
+    fun signOutKeepsTheGrantHistoryAndProfileDeletionDropsIt() = runTest {
+        store.save("signed-out", "https://gw.example", fakeTokens())
+        store.save("deleted", "https://gw.example", fakeTokens())
+
+        credentials.forget("signed-out")
+        credentials.forget("deleted", keepHistory = false)
+
+        assertTrue(credentials.hasNativeGrantHistory("signed-out"))
+        assertFalse(credentials.hasNativeGrantHistory("deleted"))
     }
 }

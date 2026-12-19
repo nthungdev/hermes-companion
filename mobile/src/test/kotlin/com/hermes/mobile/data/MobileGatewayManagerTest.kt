@@ -10,6 +10,7 @@ import com.hermes.watch.protocol.auth.TokenRefresher
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.DefaultHermesGatewayClient
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.HealthResult
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -75,6 +77,82 @@ class MobileGatewayManagerTest {
         } finally {
             managerScope.cancel()
         }
+    }
+
+    /** The config the manager hands the client, and the state it shows, for a profile's grant [setup]. */
+    private suspend fun kotlinx.coroutines.test.TestScope.connectWith(
+        setup: suspend (InMemoryNativeGrantStore, String) -> Unit,
+        refuse: Boolean,
+    ): Triple<GatewayConfig, ConnectionState, Throwable?> {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://hermes.example.com"),
+            initialToken = "fake-api-key",
+        )
+        val profileId = MobileSettingsState.DEFAULT_PROFILE_ID
+        val grants = InMemoryNativeGrantStore()
+        setup(grants, profileId)
+        val credentials = NativeCredentials(grants, refresherFor = { TokenRefresher { fakeTokens("r") } })
+        val realClient = ControllableGatewayClient()
+        if (refuse) realClient.connectFailure = AuthRequiredException(DefaultHermesGatewayClient.NATIVE_SIGN_IN_ENDED)
+        val managerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val manager = MobileGatewayManager(
+                store, realClient, { realClient }, ControllableGatewayClient(), managerScope, credentials,
+            )
+            advanceUntilIdle()
+            val error = manager.ensureConnected().exceptionOrNull()
+            advanceUntilIdle()
+            return Triple(realClient.lastConfig!!, manager.connectionState.value, error)
+        } finally {
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun afterASignOutTheStaticKeyIsHeldBackAndTheSessionEndedShows() = runTest {
+        val (config, state, error) = connectWith({ grants, id ->
+            grants.save(id, "https://hermes.example.com", fakeTokens())
+            grants.clear(id)
+        }, refuse = true)
+
+        assertTrue(config.nativeSignInEnded)
+        assertNull(config.credentials)
+        assertEquals(MobileGatewayManager.SESSION_ENDED, state)
+        assertEquals(MobileGatewayManager.SESSION_ENDED.reason, error!!.message)
+    }
+
+    @Test
+    fun afterTheGatewayEndedTheSessionTheStaticKeyIsHeldBack() = runTest {
+        val (config, state, _) = connectWith({ grants, id ->
+            grants.save(id, "https://hermes.example.com", fakeTokens())
+            grants.markSignInRequired(id)
+        }, refuse = true)
+
+        assertTrue(config.nativeSignInEnded)
+        assertEquals(MobileGatewayManager.SESSION_ENDED, state)
+    }
+
+    @Test
+    fun aProfileThatNeverSignedInKeepsTheStaticKey() = runTest {
+        val (config, state, error) = connectWith({ _, _ -> }, refuse = false)
+
+        assertFalse(config.nativeSignInEnded)
+        assertEquals("fake-api-key", config.token)
+        assertNull(error)
+        assertTrue(state is ConnectionState.Connected)
+    }
+
+    @Test
+    fun aLiveGrantIsUnchanged() = runTest {
+        val (config, _, error) = connectWith({ grants, id ->
+            grants.save(id, "https://hermes.example.com", fakeTokens())
+        }, refuse = false)
+
+        assertFalse(config.nativeSignInEnded)
+        assertTrue(config.credentials is NativeGrant)
+        // The static key stays in the config for the HTTP/SSE API host.
+        assertEquals("fake-api-key", config.token)
+        assertNull(error)
     }
 
     @Test

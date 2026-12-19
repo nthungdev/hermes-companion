@@ -120,4 +120,54 @@ class NativeGrantStoreTest {
 
         assertNull(store.read("p1"))
     }
+
+    @Test
+    fun grantHistoryOutlivesSignOutAndTheGatewayEndingTheSession() = runTest {
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(temporaryFolder.root, "grants.preferences_pb")
+        }
+        val key = aead()
+        val store = DataStoreNativeGrantStore(dataStore) { key }
+
+        assertFalse(store.hasGrantHistory("p1"))
+        store.save("p1", "https://gw.example", fakeTokens())
+        store.markSignInRequired("p1")
+        assertTrue(store.hasGrantHistory("p1"))
+
+        store.clear("p1")
+        assertNull(store.read("p1"))
+        assertTrue("a sign-out keeps the history", store.hasGrantHistory("p1"))
+        assertFalse(store.hasGrantHistory("p2"))
+        val raw = dataStore.data.first()[stringPreferencesKey("mobile_native_grant_history_v1")]!!
+        assertFalse("the history holds no token", raw.contains("fake-access") || raw.contains("fake-refresh"))
+    }
+
+    @Test
+    fun aSignInRequiredMarkFromBeforeTheHistoryKeyCountsAsHistory() = runTest {
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(temporaryFolder.root, "grants.preferences_pb")
+        }
+        dataStore.edit { it[stringPreferencesKey("mobile_native_sign_in_required_v1")] = "[\"p1\"]" }
+        val store = DataStoreNativeGrantStore(dataStore) { aead() }
+
+        assertTrue(store.hasGrantHistory("p1"))
+    }
+
+    @Test
+    fun deletingAProfileDropsItsGrantHistory() = runTest {
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(temporaryFolder.root, "grants.preferences_pb")
+        }
+        val key = aead()
+        val store = DataStoreNativeGrantStore(dataStore) { key }
+        store.save("p1", "https://gw.example", fakeTokens())
+        store.save("p2", "https://gw.example", fakeTokens())
+
+        store.delete("p1")
+
+        // A profile created later under the same id starts without history, so it may use its static key.
+        assertFalse(store.hasGrantHistory("p1"))
+        assertNull(store.read("p1"))
+        assertTrue(store.hasGrantHistory("p2"))
+    }
 }

@@ -50,8 +50,17 @@ interface NativeGrantRepository {
     /** Drops the profile's grant and marks it as needing a new sign-in. */
     suspend fun markSignInRequired(profileId: String)
 
-    /** Drops the profile's grant and any mark: sign-out, or the profile was deleted. */
+    /** Drops the profile's grant and any mark on sign-out. The grant history stays. */
     suspend fun clear(profileId: String)
+
+    /** Drops everything about a deleted profile, its grant history included, so a reused id starts clean. */
+    suspend fun delete(profileId: String)
+
+    /**
+     * Whether the profile ever signed in with a native grant, even if the grant is gone now. [save]
+     * records it and only [delete] removes it, so it outlives a sign-out and a gateway that ended the session.
+     */
+    suspend fun hasGrantHistory(profileId: String): Boolean
 }
 
 fun Map<String, NativeSignInStatus>.statusFor(profileId: String?): NativeSignInStatus =
@@ -110,6 +119,7 @@ class DataStoreNativeGrantStore(
         store.edit { prefs ->
             writeGrants(prefs, grants(prefs) + (profileId to ciphertext))
             writeRequired(prefs, required(prefs) - profileId)
+            writeHistory(prefs, history(prefs) + profileId)
         }
     }
 
@@ -124,6 +134,33 @@ class DataStoreNativeGrantStore(
         store.edit { prefs ->
             writeGrants(prefs, grants(prefs) - profileId)
             writeRequired(prefs, required(prefs) - profileId)
+        }
+    }
+
+    override suspend fun delete(profileId: String) {
+        store.edit { prefs ->
+            writeGrants(prefs, grants(prefs) - profileId)
+            writeRequired(prefs, required(prefs) - profileId)
+            writeHistory(prefs, history(prefs) - profileId)
+        }
+    }
+
+    // Grants and sign-in-required marks written before the history key existed count as history too.
+    override suspend fun hasGrantHistory(profileId: String): Boolean {
+        val prefs = store.data.first()
+        return profileId in history(prefs) || profileId in required(prefs) || profileId in grants(prefs)
+    }
+
+    private fun history(prefs: Preferences): Set<String> =
+        prefs[GRANT_HISTORY]?.let { raw ->
+            runCatching { json.decodeFromString(ListSerializer(String.serializer()), raw).toSet() }.getOrNull()
+        }.orEmpty()
+
+    private fun writeHistory(prefs: androidx.datastore.preferences.core.MutablePreferences, ids: Set<String>) {
+        if (ids.isEmpty()) {
+            prefs.remove(GRANT_HISTORY)
+        } else {
+            prefs[GRANT_HISTORY] = json.encodeToString(ListSerializer(String.serializer()), ids.sorted())
         }
     }
 
@@ -177,6 +214,9 @@ class DataStoreNativeGrantStore(
     private companion object {
         val GRANTS = stringPreferencesKey("mobile_native_grants_v1")
         val SIGN_IN_REQUIRED = stringPreferencesKey("mobile_native_sign_in_required_v1")
+
+        /** Profile ids that ever saved a grant. Kept on sign-out; holds no token. */
+        val GRANT_HISTORY = stringPreferencesKey("mobile_native_grant_history_v1")
 
         fun associatedData(profileId: String): ByteArray =
             "hermes-mobile/native-grant/v1/$profileId".toByteArray(Charsets.UTF_8)

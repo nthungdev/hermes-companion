@@ -43,6 +43,12 @@ interface GatewayCredentialProvider {
     /** Whether the gateway ended the profile's native sign-in, so it must sign in again. */
     suspend fun signInRequired(profileId: String): Boolean = false
 
+    /**
+     * Whether the profile ever signed in with a native grant. With no grant now, the gateway ended it or the
+     * user signed out, and the profile sends no static API key to `/api/ws` on a gateway with native sign-in.
+     */
+    suspend fun hasNativeGrantHistory(profileId: String): Boolean = false
+
     companion object {
         val NONE: GatewayCredentialProvider = object : GatewayCredentialProvider {}
     }
@@ -85,6 +91,8 @@ class NativeCredentials(
     override suspend fun signInRequired(profileId: String): Boolean =
         store.statuses.first()[profileId] == NativeSignInStatus.SignInRequired
 
+    override suspend fun hasNativeGrantHistory(profileId: String): Boolean = store.hasGrantHistory(profileId)
+
     /** Stores a new grant from a finished sign-in. The next connect uses it. */
     suspend fun signedIn(profileId: String, gatewayUrl: String, tokens: NativeTokens) {
         mutex.withLock {
@@ -94,7 +102,8 @@ class NativeCredentials(
     }
 
     /**
-     * Forgets the profile's grant locally: sign-out, or the profile was deleted. Returns the grant it
+     * Forgets the profile's grant locally: sign-out, or the profile was deleted ([keepHistory] false, which
+     * also drops its grant history so a reused profile id starts clean). Returns the grant it
      * held, the in-memory tokens first because they may be newer than [store], so the caller can ask
      * the gateway to revoke it. Null when the profile had no grant.
      *
@@ -103,10 +112,10 @@ class NativeCredentials(
      * grant. The caller may then revoke the pre-rotation pair, which is enough: the gateway's
      * renewed tokens share their login's `sid`, and logout revokes the whole chain.
      */
-    suspend fun forget(profileId: String): StoredGrant? = mutex.withLock {
+    suspend fun forget(profileId: String, keepHistory: Boolean = true): StoredGrant? = mutex.withLock {
         val cached = cache.remove(profileId)
         val stored = store.read(profileId)
-        store.clear(profileId)
+        if (keepHistory) store.clear(profileId) else store.delete(profileId)
         val held = cached?.grant?.current
         when {
             cached != null && held != null -> StoredGrant(cached.gatewayUrl, held)
