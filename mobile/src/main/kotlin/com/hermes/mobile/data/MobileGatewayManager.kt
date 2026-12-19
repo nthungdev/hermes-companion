@@ -211,8 +211,9 @@ class MobileGatewayManager(
                     ticketEndpoint = profile.ticketEndpoint,
                     model = settings.activeProfile?.modelOverride,
                     credentials = grant,
-                    // Once a native sign-in ended, the client holds the static key back from /api/ws.
-                    nativeSignInEnded = grant == null && profile.profileId?.let { credentials.nativeSignInEnded(it) } == true,
+                    // Once a native sign-in ended, the client holds the static key back from /api/ws. Decided from
+                    // the grant resolved above plus the history, so the two cannot disagree.
+                    nativeSignInEnded = grant == null && profile.profileId?.let { credentials.hasNativeGrantHistory(it) } == true,
                 )
             }
             check(configStore.settings.first().gatewayScope() == profile) { "The gateway profile changed" }
