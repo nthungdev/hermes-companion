@@ -31,6 +31,7 @@ import com.hermes.mobile.voice.MobileSpeechOutput
 import com.hermes.mobile.voice.ReadAloudState
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.Redaction
@@ -242,11 +243,7 @@ class ChatViewModel internal constructor(
                         },
                     )
                 }
-                if (connection is ConnectionState.Failed && connection.authRequired && current.liveTurn?.turnId == null &&
-                    current.submitting
-                ) {
-                    failActiveTurn(connection.reason)
-                } else if (!connected && cancelSubmittedTurn != null &&
+                if (!connected && cancelSubmittedTurn != null &&
                     (connection is ConnectionState.Disconnected || connection is ConnectionState.Failed) &&
                     !gateway.isConnected()
                 ) {
@@ -621,7 +618,8 @@ class ChatViewModel internal constructor(
             } catch (e: Exception) {
                 ensureActive()
                 // A refusal is the gateway's answer: it did not admit the prompt, and the socket is fine.
-                val mayHaveSubmitted = pendingEvents != null && e !is GatewayException.Refused
+                val mayHaveSubmitted = pendingEvents != null && e !is GatewayException.Refused &&
+                    e !is AuthRequiredException
                 pendingEvents = null
                 val reason = e.message ?: "Could not send prompt"
                 if (history != null && mayHaveSubmitted && scope?.cacheId != null) {

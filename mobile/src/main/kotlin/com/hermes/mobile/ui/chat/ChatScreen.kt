@@ -467,13 +467,13 @@ fun ChatScreen(
             }
         }
 
-        if (!sessionEnded && (state.showingCached || state.offline)) {
+        if (state.showingCached || (state.offline && !sessionEnded)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CachedHistoryNotice(offline = state.offline)
-                if (state.offline) {
+                CachedHistoryNotice(offline = state.offline && !sessionEnded)
+                if (state.offline && !sessionEnded) {
                     Spacer(Modifier.weight(1f))
                     OutlinedButton(onClick = onRetrySync) { Text("Retry") }
                 }
@@ -566,6 +566,7 @@ fun ChatScreen(
                     state.liveTurn?.let { live ->
                         item(key = "live-turn") {
                             LiveTurnCard(
+                                sessionEnded = sessionEnded,
                                 live = live,
                                 onCopyCode = { code -> copyMessageText("Code snippet", code) },
                                 onLinkBlocked = { showNotice("Only http and https links can open in the browser") },
@@ -935,6 +936,7 @@ private fun MessageBubble(
 
 @Composable
 private fun LiveTurnCard(
+    sessionEnded: Boolean,
     live: LiveTurnUi,
     onCopyCode: (String) -> Unit,
     onLinkBlocked: (String) -> Unit,
@@ -949,7 +951,7 @@ private fun LiveTurnCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!live.interrupted) {
+                if (!sessionEnded) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 }
                 val phaseLabel = when (live.phase) {
