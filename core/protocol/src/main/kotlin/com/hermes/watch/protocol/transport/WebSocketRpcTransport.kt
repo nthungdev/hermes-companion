@@ -31,7 +31,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -616,13 +615,26 @@ class WebSocketRpcTransport internal constructor(
         }
     }
 
+    @Volatile private var reconnectWake: CompletableDeferred<Unit>? = null
+
+    override fun wakeReconnect() {
+        reconnectWake?.complete(Unit)
+    }
+
     private suspend fun reconnectLoop(initialError: String) {
         var lastError: String? = initialError
         var attempt = 0
         while (scope.isActive && !closedByUser && attempt < timings.maxReconnectAttempts) {
             attempt++
-            listener.onStateChanged(ConnectionState.Reconnecting(attempt, lastError))
-            delay(timings.backoffDelay(attempt))
+            // Publish the signal first so a send triggered by Reconnecting cannot miss it.
+            val wake = CompletableDeferred<Unit>()
+            reconnectWake = wake
+            try {
+                listener.onStateChanged(ConnectionState.Reconnecting(attempt, lastError))
+                withTimeoutOrNull(timings.backoffDelay(attempt)) { wake.await() }
+            } finally {
+                reconnectWake = null
+            }
             if (closedByUser) return
             try {
                 val turn = synchronized(emitLock) { inFlight }

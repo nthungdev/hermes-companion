@@ -18,6 +18,7 @@ import com.hermes.mobile.data.history.UnfinishedTurn
 import com.hermes.mobile.data.history.reconcileHistory
 import com.hermes.mobile.data.runForProfile
 import com.hermes.mobile.data.MobileGateway
+import com.hermes.mobile.data.MobileGatewayManager
 import com.hermes.mobile.sync.WatchSyncGateway
 import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
@@ -30,6 +31,7 @@ import com.hermes.mobile.voice.MobileSpeechOutput
 import com.hermes.mobile.voice.ReadAloudState
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.Redaction
@@ -228,6 +230,9 @@ class ChatViewModel internal constructor(
                 _state.update {
                     it.copy(
                         connectionState = connection,
+                        errorMessage = it.errorMessage.takeUnless { message ->
+                            connected && message == MobileGatewayManager.SESSION_ENDED.reason
+                        },
                         offline = if (connected) it.offline else it.sessionId != null && it.showingCached,
                         liveTurn = if (history == null || it.liveTurn?.turnId == null) it.liveTurn else {
                             when {
@@ -613,7 +618,8 @@ class ChatViewModel internal constructor(
             } catch (e: Exception) {
                 ensureActive()
                 // A refusal is the gateway's answer: it did not admit the prompt, and the socket is fine.
-                val mayHaveSubmitted = pendingEvents != null && e !is GatewayException.Refused
+                val mayHaveSubmitted = pendingEvents != null && e !is GatewayException.Refused &&
+                    e !is AuthRequiredException
                 pendingEvents = null
                 val reason = e.message ?: "Could not send prompt"
                 if (history != null && mayHaveSubmitted && scope?.cacheId != null) {

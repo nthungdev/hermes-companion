@@ -8,7 +8,10 @@ import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.TestClient
 import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.awaitFirst
 import com.hermes.watch.protocol.testHttpClient
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -18,6 +21,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.MockResponse
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -175,6 +180,33 @@ class NativeSignInContractTest {
         val auths = gateway.httpLog.filter { it.path == "/api/auth/ws-ticket" }.map { it.headers["Authorization"] }
         assertEquals(listOf("Bearer fake-access-1", "Bearer fake-access-2"), auths)
         assertEquals("/api/ws?ticket=fake-ticket-1", gateway.upgradeRequests.single().path)
+        assertTokensContained("fake-refresh-1", "fake-refresh-2")
+    }
+
+    @Test
+    fun reconnectRetriesTransientTicketFailureThenRotatesRejectedGrant() = runBlocking {
+        val route = "POST /api/auth/ws-ticket"
+        val ticket = gateway.routes.getValue(route)
+        val attempts = AtomicInteger()
+        gateway.routes[route] = { request ->
+            if (attempts.incrementAndGet() == 2) MockResponse().setResponseCode(503) else ticket(request)
+        }
+        val grant = grant(fake.mint())
+        test.client.connect(config(grant)).getOrThrow()
+        fake.ticketRejections.set(1)
+        val reconnecting = async(start = CoroutineStart.UNDISPATCHED) {
+            test.client.connectionState.awaitFirst { it is ConnectionState.Reconnecting }
+        }
+        gateway.sockets.remove().close(1000, "Restart")
+
+        reconnecting.await()
+        test.client.wakeReconnect()
+        test.client.connectionState.awaitFirst { it is ConnectionState.Connected }
+
+        assertEquals(4, attempts.get())
+        assertEquals(1, fake.refreshCalls.get())
+        assertEquals("fake-access-2", grant.current?.accessToken)
+        assertEquals(2, gateway.upgradeRequests.size)
         assertTokensContained("fake-refresh-1", "fake-refresh-2")
     }
 

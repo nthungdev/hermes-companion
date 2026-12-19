@@ -29,6 +29,9 @@ interface GatewayTransport {
     /** Opens the connection and completes the handshake. Throws [com.hermes.watch.protocol.GatewayException]. */
     suspend fun connect(): ConnectionState.Connected
 
+    /** Ends only the current reconnect delay. A pending handshake or replay continues unchanged. */
+    fun wakeReconnect() = Unit
+
     suspend fun close()
 
     suspend fun describeRuntime(): RuntimeInfo

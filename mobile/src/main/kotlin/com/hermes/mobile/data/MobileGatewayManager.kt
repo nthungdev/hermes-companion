@@ -124,7 +124,7 @@ class MobileGatewayManager(
     override val connectionState: StateFlow<ConnectionState> =
         activeClient.flatMapLatest { bound ->
             bound?.client?.connectionState?.combine(sessionEndedGeneration) { state, ended ->
-                if (state is ConnectionState.Failed && ended == bound.generation) SESSION_ENDED else state
+                if (state is ConnectionState.Failed && (state.authRequired || ended == bound.generation)) SESSION_ENDED else state
             } ?: flowOf(ConnectionState.Disconnected)
         }.stateIn(scope, SharingStarted.Eagerly, ConnectionState.Disconnected)
 
@@ -177,7 +177,7 @@ class MobileGatewayManager(
     }
 
     override suspend fun ensureConnected(): Result<ConnectionState.Connected> =
-        connectionResult { connect() }
+        connectionResult { connect(wakeReconnect = true) }
 
     override suspend fun reconnectActiveProfile(): Result<ConnectionState.Connected> =
         connectionResult { connect(reconnect = true) }
@@ -192,7 +192,10 @@ class MobileGatewayManager(
         Result.failure(e)
     }
 
-    private suspend fun connect(reconnect: Boolean = false): Pair<HermesGatewayClient, ConnectionState.Connected> {
+    private suspend fun connect(
+        reconnect: Boolean = false,
+        wakeReconnect: Boolean = false,
+    ): Pair<HermesGatewayClient, ConnectionState.Connected> {
         val expected = currentCoroutineContext()[GatewayProfileScope]
         val client = connectMutex.withLock {
             val settings = configStore.settings.first()
@@ -239,24 +242,23 @@ class MobileGatewayManager(
                 connectedToken = config.token
                 return updated.client to connected
             }
+            if (wakeReconnect && state is ConnectionState.Reconnecting) bound.client.wakeReconnect()
             bound
         }
         // An open WebSocket handles its own reconnect and replay. Wait outside the connection lock.
         val connected = client.client.connectionState.first {
             it is ConnectionState.Connected || it is ConnectionState.Failed || it is ConnectionState.Disconnected
         }
-        check(connected is ConnectionState.Connected) { "The gateway is disconnected" }
         check(activeClient.value?.client === client.client) { "The gateway profile changed" }
+        if (connected is ConnectionState.Failed && connected.authRequired) throw AuthRequiredException(SESSION_ENDED.reason)
+        check(connected is ConnectionState.Connected) { "The gateway is disconnected" }
         return client.client to connected
     }
 
-    /**
-     * A profile whose native sign-in the gateway ended still connects with its static API key, if it
-     * has one, and the gateway refuses that key on `/api/ws`. The refusal then says the session ended,
-     * not how to configure a ticket endpoint.
-     */
+    /** The first refresh can end the session even if it was valid when connect started. */
     private fun sessionEndedOr(bound: ProfileClient, error: Throwable, signInEnded: Boolean): Throwable {
-        if (!signInEnded || error !is GatewayException || !error.authFailed) return error
+        if (error !is GatewayException || !error.authFailed) return error
+        if (!signInEnded && error !is AuthRequiredException) return error
         sessionEndedGeneration.value = bound.generation
         return AuthRequiredException(SESSION_ENDED.reason)
     }
