@@ -1,6 +1,6 @@
 # Architecture
 
-Hermes Watch is a three-module Gradle project containing a standalone Wear OS app (`:app`), an Android phone companion (`:mobile`), and a shared Kotlin gateway client (`:core:protocol`).
+The Gradle project in `android/` contains a standalone Wear OS app (`:app`), an Android phone companion (`:mobile`), and a shared Kotlin gateway client (`:core:protocol`).
 
 ```mermaid
 flowchart LR

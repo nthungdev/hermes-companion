@@ -2,20 +2,20 @@
   <img src="docs/assets/app-icon-512.png" alt="Hermes Watch app icon" width="128" height="128" />
 </p>
 
-<h1 align="center">Hermes Watch</h1>
+<h1 align="center">Hermes Companion</h1>
 
 <p align="center">
   Standalone Wear OS client and Android phone companion for a self-hosted <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>.
 </p>
 
 <p align="center">
-  <a href="https://github.com/nthungdev/hermes-watch/actions/workflows/android.yml"><img src="https://github.com/nthungdev/hermes-watch/actions/workflows/android.yml/badge.svg" alt="Android CI" /></a>
+  <a href="https://github.com/nthungdev/hermes-companion/actions/workflows/android.yml"><img src="https://github.com/nthungdev/hermes-companion/actions/workflows/android.yml/badge.svg" alt="Android CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0" /></a>
   <img src="https://img.shields.io/badge/Wear_OS-4%2B_(API_33)-4C148C" alt="Wear OS 4+ (API 33)" />
   <img src="https://img.shields.io/badge/Android-8.0%2B_(API_26)-4C148C" alt="Android 8.0+ (API 26)" />
 </p>
 
-Hermes Watch lets you talk to your self-hosted Hermes Agent from your wrist or phone. Tap once, speak, and hear the reply streamed back. When Hermes requests permission to run a sensitive tool, you can inspect the arguments and approve or decline directly from the watch or phone. The watch connects straight to your gateway over Wi-Fi or LTE without needing the phone nearby.
+Hermes Companion lets you talk to your self-hosted Hermes Agent from your wrist or phone. Tap once, speak, and hear the reply streamed back. When Hermes requests permission to run a sensitive tool, you can inspect the arguments and approve or decline directly from the watch or phone. The watch connects straight to your gateway over Wi-Fi or LTE without needing the phone nearby.
 
 ## Features
 
@@ -48,6 +48,13 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 ```
 
 ### Build and test
+
+For a new checkout, clone the full repository.
+
+```sh
+git clone https://github.com/nthungdev/hermes-companion.git
+cd hermes-companion
+```
 
 Open `android/` in Android Studio or run these commands at the repository root.
 

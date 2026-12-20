@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a feature or improvement for Hermes Watch
+description: Suggest a feature or improvement for Hermes Companion
 labels: ["enhancement"]
 body:
   - type: dropdown
