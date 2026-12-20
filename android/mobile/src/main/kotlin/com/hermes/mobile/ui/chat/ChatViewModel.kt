@@ -617,12 +617,16 @@ class ChatViewModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 ensureActive()
-                // A refusal is the gateway's answer: it did not admit the prompt, and the socket is fine.
-                val mayHaveSubmitted = pendingEvents != null && e !is GatewayException.Refused &&
+                // A refusal or pre-turn cancellation is the gateway's answer: no turn started and the socket is fine.
+                val mayHaveSubmitted = pendingEvents != null &&
+                    e !is GatewayException.Refused &&
+                    e !is GatewayException.PromptCancelled &&
                     e !is AuthRequiredException
                 pendingEvents = null
                 val reason = e.message ?: "Could not send prompt"
-                if (history != null && mayHaveSubmitted && scope?.cacheId != null) {
+                if (e is GatewayException.PromptCancelled) {
+                    endActiveTurn(reason, TurnResult.Cancelled, sendCancel = false)
+                } else if (history != null && mayHaveSubmitted && scope?.cacheId != null) {
                     _state.update {
                         it.copy(
                             submitting = false,
