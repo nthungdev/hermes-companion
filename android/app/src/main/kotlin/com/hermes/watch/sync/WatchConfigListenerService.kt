@@ -30,25 +30,29 @@ internal class WatchConfigSyncHandler(
         val payload = when (val result = WatchSyncContract.checkConfig(data)) {
             is WatchSyncContract.ConfigDecodeResult.Accepted -> result.payload
             is WatchSyncContract.ConfigDecodeResult.Rejected -> {
-                val ack = WatchSyncContract.encodeAck(
-                    WatchSyncContract.ConfigAckPayload(accepted = false, reason = result.reason),
-                )
-                sendAck(sourceNodeId, WatchSyncContract.CONFIG_ACK_PATH, ack)
+                sendRejectionAck(sourceNodeId, result.reason)
                 return false
             }
         }
         if (payload.isNativeGrant) {
-            val ack = WatchSyncContract.encodeAck(
-                WatchSyncContract.ConfigAckPayload(
-                    accepted = false,
-                    reason = "Watch does not support native sign-in grants yet",
-                ),
-            )
-            sendAck(sourceNodeId, WatchSyncContract.CONFIG_ACK_PATH, ack)
+            sendRejectionAck(sourceNodeId, "Watch does not support native sign-in grants yet")
             return false
         }
         onAccepted(sourceNodeId, payload)
         return true
+    }
+
+    private suspend fun sendRejectionAck(sourceNodeId: String, reason: String) {
+        val ack = WatchSyncContract.encodeAck(
+            WatchSyncContract.ConfigAckPayload(accepted = false, reason = reason),
+        )
+        try {
+            sendAck(sourceNodeId, WatchSyncContract.CONFIG_ACK_PATH, ack)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort ack back to the companion phone.
+        }
     }
 }
 
