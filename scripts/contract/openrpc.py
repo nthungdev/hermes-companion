@@ -12,7 +12,7 @@ Subcommands:
   pin    Download the contract at --ref (a tag) and rewrite the pinned file.
   drift  Compare the pinned file with the contract at --ref, or the latest release when omitted.
          A watched name that is missing upstream or whose schema changed is drift. A change that
-         only adds optional properties is reported as compatible and is not drift.
+         only adds optional properties or the supported prompt cancellation status is compatible.
 
 Drift mode (--mode, or the CONTRACT_DRIFT_MODE environment variable):
 
@@ -26,6 +26,7 @@ GitHub outage cannot fail the build. Only the Python standard library is used.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -175,6 +176,21 @@ def without_added_optionals(new, old):
     return new
 
 
+def adds_prompt_cancellation(key: str, old: dict, new: dict) -> bool:
+    """V1Dialect handles the 1.0.8 cancellation before message.start. Check the whole method."""
+    if key != "method/prompt.submit":
+        return False
+    expected = copy.deepcopy(old)
+    try:
+        statuses = expected["result"]["properties"]["status"]["anyOf"][0]["enum"]
+    except (KeyError, IndexError, TypeError):
+        return False
+    if statuses != ["streaming", "queued", "steered", "redirected"]:
+        return False
+    statuses.append("cancelled")
+    return digest(new) == digest(expected)
+
+
 def pin(ref: str) -> None:
     raw = fetch_contract(ref)
     contract = json.loads(raw)
@@ -231,8 +247,12 @@ def drift(ref: str | None, mode: str, source_file: str | None) -> int:
         elif digest(schema) != entry["sha256"]:
             changed = [part for part in schema if digest(schema[part]) != digest(entry.get(part))]
             parts = " and ".join(changed)
-            if all(digest(without_added_optionals(schema[p], entry.get(p))) == digest(entry.get(p)) for p in changed):
+            old = {part: entry.get(part) for part in schema}
+            normalized = without_added_optionals(schema, old)
+            if digest(normalized) == digest(old):
                 additive.append(f"{key} ({use}) added optional fields to its {parts} schema")
+            elif adds_prompt_cancellation(key, old, normalized):
+                additive.append(f"{key} ({use}) now supports the cancelled result status")
             else:
                 problems.append(f"{key} ({use}) changed its {parts} schema")
 
