@@ -13,7 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 /**
- * Reads the recorded contract under `src/test/resources/contract/<dialect>/`: the pinned OpenRPC
+ * Reads the recorded contract under `contract/<dialect>/`: the pinned OpenRPC
  * subset written by `scripts/contract/openrpc.py pin`, and the fixtures beside it.
  */
 internal class ContractFixtures(private val dialect: String) {

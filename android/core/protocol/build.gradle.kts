@@ -25,3 +25,9 @@ tasks.register("testDebugUnitTest") {
     description = "Runs the JVM unit tests (alias for test)."
     dependsOn(tasks.named("test"))
 }
+
+tasks.processTestResources {
+    from(rootProject.file("../contract")) {
+        into("contract")
+    }
+}
