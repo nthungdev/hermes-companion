@@ -7,7 +7,7 @@ fun requiredVersionProp(name: String): String =
     providers.gradleProperty(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: throw GradleException(
             "Gradle property $name is not set for ${project.path}. " +
-                "It is defined in the root gradle.properties; build from the repository root or pass -P$name=<value>.",
+                "Check android/gradle.properties or pass -P$name=<value>.",
         )
 
 android {
