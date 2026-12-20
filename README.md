@@ -49,10 +49,12 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 
 ### Build and test
 
+Open `android/` in Android Studio or run these commands at the repository root.
+
 ```sh
-./gradlew testDebugUnitTest   # unit, MockWebServer, and Robolectric Compose UI tests
-./gradlew assembleDebug       # debug APKs for :app and :mobile
-./gradlew lintDebug           # Android lint checks
+./android/gradlew -p android testDebugUnitTest   # unit, MockWebServer, and Robolectric Compose UI tests
+./android/gradlew -p android assembleDebug       # debug APKs for :app and :mobile
+./android/gradlew -p android lintDebug           # Android lint checks
 ```
 
 ### Install on a Wear OS watch
@@ -74,9 +76,11 @@ See [docs/setup.md](docs/setup.md) for manual ADB setup, QR deep links, phone co
 
 | Path | Contents |
 | :--- | :--- |
-| [app/](app/README.md) | Wear OS app, Compose screens, voice and TTS, settings, Tile, complication, and launch security rules |
-| `mobile/` | Android phone companion, gateway profiles, QR setup, watch sync, Room chat history, Glance widget, Quick Settings tile, and shortcuts |
-| `core/protocol/` | `HermesGatewayClient`, WebSocket JSON-RPC (`hermes-gateway-v1`) and HTTP/SSE transports, `TurnAssembler`, DTOs, and `MockWebServer` tests |
+| [android/app/](android/app/README.md) | Wear OS app, Compose screens, voice and TTS, settings, Tile, complication, and launch security rules |
+| `android/mobile/` | Android phone companion, gateway profiles, QR setup, watch sync, Room chat history, Glance widget, Quick Settings tile, and shortcuts |
+| `android/core/protocol/` | `HermesGatewayClient`, WebSocket JSON-RPC (`hermes-gateway-v1`) and HTTP/SSE transports, `TurnAssembler`, DTOs, and `MockWebServer` tests |
+| [contract/](contract/README.md) | Shared gateway schemas and fixtures for protocol tests and drift checks |
+| `apple/ios/`, `apple/watchos/`, `apple/macos/` | Reserved directories with README files only |
 | `scripts/` | Wireless ADB watch installer (`install-watch.sh`) and release config verification (`check-release-config.sh`) |
 
 ## Documentation
@@ -85,7 +89,7 @@ See [docs/setup.md](docs/setup.md) for manual ADB setup, QR deep links, phone co
 - [Architecture](docs/architecture.md) - module structure, WebSocket JSON-RPC and HTTP/SSE transports, Wear OS Data Layer sync, and Room chat history
 - [Live smoke test](docs/smoke-test.md) - manual checks against a real Hermes 1.0.x gateway before moving the gateway image
 - [Release builds and signing](docs/release-and-signing.md) - keystore setup, fail-closed signing, R8 keep rules, and HTTPS network security policy
-- [Wear OS app internals](app/README.md) - `ConfigureActivity` security model, `LaunchGuard` extras, and round-screen screenshot tests
+- [Wear OS app internals](android/app/README.md) - `ConfigureActivity` security model, `LaunchGuard` extras, and round-screen screenshot tests
 
 ## Contributing and security
 

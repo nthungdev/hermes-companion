@@ -1,17 +1,20 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 
 fun requiredVersionProp(name: String): String =
     providers.gradleProperty(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: throw GradleException(
             "Gradle property $name is not set for ${project.path}. " +
-                "It is defined in the root gradle.properties; build from the repository root or pass -P$name=<value>.",
+                "Check android/gradle.properties or pass -P$name=<value>.",
         )
 
 android {
-    namespace = "com.hermes.watch"
+    namespace = "com.hermes.mobile"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -20,7 +23,7 @@ android {
 
     defaultConfig {
         applicationId = "app.hungnguyen.hermes"
-        minSdk = 33
+        minSdk = 26
         targetSdk = 36
         versionCode = requiredVersionProp("VERSION_CODE").let { raw ->
             raw.toIntOrNull()?.takeIf { it > 0 }
@@ -108,6 +111,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     testOptions {
@@ -117,40 +121,59 @@ android {
     }
 }
 
+// A static shortcut cannot use manifest placeholders, so the target package comes from a generated
+// string resource. It follows the applicationId of each variant, including any suffix.
+androidComponents {
+    onVariants { variant ->
+        variant.resValues.put(
+            variant.makeResValueKey("string", "shortcut_target_package"),
+            com.android.build.api.variant.ResValue(variant.applicationId.get(), null),
+        )
+    }
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
 dependencies {
     implementation(project(":core:protocol"))
+    implementation(libs.room.runtime)
+    ksp(libs.room.compiler)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.service)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.play.services.wearable)
+    implementation(libs.tink.android)
+    implementation(libs.androidx.browser)
+    implementation(libs.work.runtime.ktx)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material3.adaptive)
+    implementation(libs.compose.material3.adaptive.navigation.suite)
+    implementation(libs.compose.material3.adaptive.layout)
+    implementation(libs.compose.material3.adaptive.navigation)
+    implementation(libs.androidx.window)
     implementation(libs.compose.material.icons.core)
-    implementation(libs.wear.compose.material3)
-    implementation(libs.wear.compose.foundation)
-    implementation(libs.wear.compose.navigation)
-    implementation(libs.wear.compose.ui.tooling)
-    implementation(libs.wear.input)
-    implementation(libs.wear.remote.interactions)
-    implementation(libs.play.services.wearable)
-
-    implementation(libs.wear.tiles)
-    implementation(libs.wear.protolayout)
-    implementation(libs.wear.protolayout.material3)
-    implementation(libs.wear.protolayout.expression)
-    implementation(libs.wear.complications.data.source.ktx)
-    implementation(libs.androidx.concurrent.futures.ktx)
-    implementation(libs.guava)
-
-    implementation(libs.tink.android)
+    implementation(libs.compose.material.icons.extended)
+    implementation(libs.markdown.renderer.m3)
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.material3)
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
+    implementation(libs.zxing.core)
 
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
@@ -161,7 +184,9 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.androidx.window.testing)
+    testImplementation(libs.work.testing)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
-    testImplementation(libs.wear.tiles.testing)
 }

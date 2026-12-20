@@ -1,12 +1,12 @@
 # Hermes Watch Wear OS app (`:app`)
 
-Standalone Wear OS client for a self-hosted Hermes Agent. For build prerequisites, watch installation, Tiles, and Demo mode usage, see [docs/setup.md](../docs/setup.md).
+Standalone Wear OS client for a self-hosted Hermes Agent. For build prerequisites, watch installation, Tiles, and Demo mode usage, see [docs/setup.md](../../docs/setup.md).
 
 ## Configuration validation (`ConfigIntentParser`)
 
 `ConfigureActivity` accepts `com.hermes.watch.CONFIGURE` intents and `hermes-watch://configure` deep links with `url`, `token`, and optional `ticket_endpoint` and `model` parameters. `ConfigIntentParser` enforces:
 
-- **Schemes and hosts:** Only `http` and `https`. Plain `http` is accepted only for `localhost`, `127.0.0.0/8`, `10.0.0.0/8` (including the emulator host `10.0.2.2`), `172.16.0.0/12`, `192.168.0.0/16`, the Tailscale range `100.64.0.0/10`, and `*.ts.net`. Every other host requires `https`. Release builds also enforce HTTPS-only traffic via `network_security_config.xml` (see [docs/release-and-signing.md](../docs/release-and-signing.md)).
+- **Schemes and hosts:** Only `http` and `https`. Plain `http` is accepted only for `localhost`, `127.0.0.0/8`, `10.0.0.0/8` (including the emulator host `10.0.2.2`), `172.16.0.0/12`, `192.168.0.0/16`, the Tailscale range `100.64.0.0/10`, and `*.ts.net`. Every other host requires `https`. Release builds also enforce HTTPS-only traffic via `network_security_config.xml` (see [docs/release-and-signing.md](../../docs/release-and-signing.md)).
 - **Length bounds:** URL at most 2048 characters, token at most 1024 printable ASCII characters, model at most 128 characters.
 - **Token storage:** The token is encrypted with Tink AES-256-GCM using a keyset wrapped by Android Keystore. The app never logs or displays the token.
 
@@ -31,4 +31,4 @@ Enabling **Settings > Demo mode** and restarting causes `AppContainer.createGate
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` runs JVM unit tests and Robolectric tests (SDK 35). Round-screen layout tests run at 408x408 px (`w204dp-h204dp-round-xhdpi`) and 456x456 px (`w228dp-h228dp-round-xhdpi`), writing screenshots to `app/build/screenshots/`.
+`./android/gradlew -p android :app:testDebugUnitTest` runs JVM unit tests and Robolectric tests (SDK 35). Round-screen layout tests run at 408x408 px (`w204dp-h204dp-round-xhdpi`) and 456x456 px (`w228dp-h228dp-round-xhdpi`), writing screenshots to `android/app/build/screenshots/`.

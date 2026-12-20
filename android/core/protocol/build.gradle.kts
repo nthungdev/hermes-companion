@@ -25,3 +25,13 @@ tasks.register("testDebugUnitTest") {
     description = "Runs the JVM unit tests (alias for test)."
     dependsOn(tasks.named("test"))
 }
+
+tasks.processTestResources {
+    val fixtures = rootProject.file("../contract")
+    from(providers.provider {
+        check(fixtures.isDirectory) { "Missing contract fixtures at $fixtures. Check out contract/ alongside android/." }
+        fixtures
+    }) {
+        into("contract")
+    }
+}

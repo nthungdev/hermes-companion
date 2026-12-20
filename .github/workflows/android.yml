@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - "**.md"
+      - "apple/**"
       - "docs/**"
       - "LICENSE"
       - ".gitignore"
@@ -12,6 +13,7 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - "**.md"
+      - "apple/**"
       - "docs/**"
       - "LICENSE"
       - ".gitignore"
@@ -35,6 +37,7 @@ jobs:
       - uses: ./.github/actions/setup-android-env
 
       - name: Run unit and Robolectric tests
+        working-directory: android
         run: ./gradlew testDebugUnitTest --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
 
       - name: Upload test reports
@@ -42,7 +45,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports
-          path: "**/build/reports/tests/"
+          path: "android/**/build/reports/tests/"
 
   build-app:
     name: Assemble watch APKs
@@ -60,8 +63,8 @@ jobs:
         env:
           FORCE_RELEASE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build-release') }}
         run: |
-          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|\.github/workflows/android\.yml|core/.*(\.gradle\.kts|\.pro|AndroidManifest\.xml)|app/(build\.gradle\.kts|.*\.pro|src/.*/AndroidManifest\.xml))$'
-          if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -Eq "$release_pattern"; then
+          release_pattern='^(\.github/workflows/android\.yml|android/(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/.*|core/.*(\.gradle\.kts|\.pro|AndroidManifest\.xml)|app/(build\.gradle\.kts|.*\.pro|src/.*/AndroidManifest\.xml)))$'
+          if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -E "$release_pattern" > /dev/null; then
             echo "tasks=:app:assembleDebug :app:assembleRelease -PallowDebugSigning=true" >> "$GITHUB_OUTPUT"
           else
             echo "tasks=:app:assembleDebug" >> "$GITHUB_OUTPUT"
@@ -69,13 +72,15 @@ jobs:
 
       # CI has no release keystore, so release APKs are debug-signed. Do not distribute them.
       - name: Assemble watch APKs
+        working-directory: android
         run: ./gradlew ${{ steps.tasks.outputs.tasks }} --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
 
       - name: Upload APKs
         uses: actions/upload-artifact@v7
         with:
           name: hermes-watch-apks
-          path: app/build/outputs/apk/**/*.apk
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
           compression-level: 0
 
   build-mobile:
@@ -94,8 +99,8 @@ jobs:
         env:
           FORCE_RELEASE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build-release') }}
         run: |
-          release_pattern='^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/libs\.versions\.toml|\.github/workflows/android\.yml|core/.*(\.gradle\.kts|\.pro|AndroidManifest\.xml)|mobile/(build\.gradle\.kts|.*\.pro|src/.*/AndroidManifest\.xml))$'
-          if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -Eq "$release_pattern"; then
+          release_pattern='^(\.github/workflows/android\.yml|android/(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/.*|core/.*(\.gradle\.kts|\.pro|AndroidManifest\.xml)|mobile/(build\.gradle\.kts|.*\.pro|src/.*/AndroidManifest\.xml)))$'
+          if [ "$FORCE_RELEASE" = "true" ] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || git diff --name-only HEAD^1 HEAD | grep -E "$release_pattern" > /dev/null; then
             echo "tasks=:mobile:assembleDebug :mobile:assembleRelease -PallowDebugSigning=true" >> "$GITHUB_OUTPUT"
           else
             echo "tasks=:mobile:assembleDebug" >> "$GITHUB_OUTPUT"
@@ -103,7 +108,16 @@ jobs:
 
       # CI has no release keystore, so release APKs are debug-signed. Do not distribute them.
       - name: Assemble mobile APKs
+        working-directory: android
         run: ./gradlew ${{ steps.tasks.outputs.tasks }} --stacktrace --no-watch-fs --console=plain -Pkotlin.incremental=false
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: hermes-mobile-apks
+          path: android/mobile/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          compression-level: 0
 
   release-config:
     name: Release signing config checks

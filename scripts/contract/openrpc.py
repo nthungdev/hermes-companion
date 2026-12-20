@@ -3,7 +3,7 @@
 
 The app talks to `/api/ws` with the `hermes-gateway-v1` JSON-RPC contract. Upstream publishes it as
 `apps/shared/src/gateway-contract.openrpc.json` in NousResearch/hermes-agent. The pinned copy in
-`core/protocol/src/test/resources/contract/v1/openrpc-pinned.json` holds every name in the contract
+`contract/v1/openrpc-pinned.json` holds every name in the contract
 and the resolved schema of each watched name: the names the app uses, and the names the `v1` dialect
 will use. The JVM test `ContractFixturesTest` validates the recorded fixtures against those schemas.
 
@@ -37,7 +37,7 @@ from pathlib import Path
 REPO = "NousResearch/hermes-agent"
 CONTRACT_PATH = "apps/shared/src/gateway-contract.openrpc.json"
 ROOT = Path(__file__).resolve().parents[2]
-PINNED = ROOT / "core/protocol/src/test/resources/contract/v1/openrpc-pinned.json"
+PINNED = ROOT / "contract/v1/openrpc-pinned.json"
 
 # Contract sections, keyed by the short prefix used in watched names.
 SECTIONS = {

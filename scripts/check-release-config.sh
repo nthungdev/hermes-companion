@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression checks for release build configuration. Run from any directory.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../android" || exit 1
 
 fail=0
 expect_failure() { # <description> <expected message fragment> <gradle args...>

@@ -20,7 +20,7 @@ flowchart LR
 
 | Module / Path | Responsibility |
 | :--- | :--- |
-| `:app` | Standalone Wear OS client: Compose for Wear OS screens, speech input and TTS output, tool approval cards, Tink token storage, Wear Tile, and watch face complication. See [app/README.md](../app/README.md) for watch-specific configuration and launch security rules. |
+| `:app` | Standalone Wear OS client: Compose for Wear OS screens, speech input and TTS output, tool approval cards, Tink token storage, Wear Tile, and watch face complication. See [android/app/README.md](../android/app/README.md) for watch-specific configuration and launch security rules. |
 | `:mobile` | Android phone companion: multi-profile gateway setup, QR scanner, watch config and quick-prompt sync, session handoff, Markdown chat with Room history, voice input and TTS, turn foreground service and approval notifications, Glance widget, Quick Settings tile, and app shortcuts. |
 | `:core:protocol` | Pure Kotlin/JVM library holding `HermesGatewayClient`, WebSocket JSON-RPC and HTTP/SSE transports, `TurnAssembler`, `WatchSyncContract`, DTOs, URL redaction, and `MockWebServer` tests. |
 | `scripts/` | Developer tooling: wireless ADB watch installer (`install-watch.sh`) and release configuration regression checks (`check-release-config.sh`). |
@@ -40,7 +40,7 @@ flowchart LR
 
 ### Upstream contract compatibility
 
-- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../core/protocol/src/test/resources/contract/README.md)).
+- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../contract/README.md)).
 - The HTTP/SSE endpoints and event names match the Hermes API server. Use the API server URL for that integration. See [Gateway hosts and credentials](setup.md#gateway-hosts-and-credentials) for which token goes to which host.
 - In WebSocket mode, every method, notification and server request the client uses is in the [1.0.3 OpenRPC contract](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/apps/shared/src/gateway-contract.openrpc.json), and its request params validate against it.
 - 1.0.3 takes no session title in `session.create` and no per-prompt model in `prompt.submit`, so over WebSocket the server titles sessions and a model override in the app has no effect. `runtime.describe` reports no version or model list.
@@ -66,4 +66,4 @@ The phone companion stores the 50 most recently used or updated sessions per gat
 - **Profile isolation:** Deleting a profile in Settings removes its saved history. Changing a profile's gateway URL creates a fresh cache and clears the previous gateway's saved token. Credentials remain in the Tink-backed profile store.
 - **Interrupted turns:** If a turn stops mid-reply, Chat marks the partial text as interrupted. On restart, it requests missed WebSocket events using the saved sequence number and replay epoch. If replay is unavailable, it fetches the session transcript and preserves the interrupted text if no finished reply exists. The gateway numbers every event of a session, including ones the app does not show, so the transport passes those on as `TurnEvent.Progress` and only a real jump in the numbering counts as missed events.
 - **Surface flows:** `ChatHistoryReader` exposes profile-scoped session summaries and the latest completed reply for the Glance widget and other surfaces.
-- **Schema migrations:** Room exports schemas to [mobile/schemas](../mobile/schemas). For any database schema change, increment the Room database version, add and test a migration from the previous version, and commit the new JSON schema snapshot alongside existing snapshots.
+- **Schema migrations:** Room exports schemas to [android/mobile/schemas](../android/mobile/schemas). For any database schema change, increment the Room database version, add and test a migration from the previous version, and commit the new JSON schema snapshot alongside existing snapshots.

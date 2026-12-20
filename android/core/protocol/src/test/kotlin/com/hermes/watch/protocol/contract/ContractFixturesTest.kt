@@ -40,7 +40,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Checks the recorded 1.0.3 contract in `src/test/resources/contract/v1/` against itself and against
+ * Checks the recorded 1.0.3 contract in `contract/v1/` against itself and against
  * the app: every fixture matches the pinned OpenRPC schema, every route the app calls has a fixture
  * from upstream source, and the HTTP fixtures decode through the HTTP transport.
  *
@@ -187,7 +187,8 @@ class ContractFixturesTest {
     fun fixturesHoldNoSecretsOrHostnames() {
         val dir = generateSequence(File("").absoluteFile) { it.parentFile }
             .first { File(it, "settings.gradle.kts").exists() }
-            .resolve("core/protocol/src/test/resources/contract")
+            .resolve("../contract")
+        check(dir.isDirectory) { "Missing contract fixtures at $dir" }
         val forbidden = listOf(
             Regex("https?://"), Regex("\\beyJ[A-Za-z0-9_-]{10,}"), Regex("\\bsk-[A-Za-z0-9]{8,}"),
             Regex("(?i)bearer\\s+[A-Za-z0-9._-]{8,}"),

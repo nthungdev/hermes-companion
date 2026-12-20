@@ -16,16 +16,18 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 
 ## Build and test
 
-Run Gradle tasks from the repository root:
+Open `android/` in Android Studio. For an existing checkout, move the SDK path file to `android/local.properties` or export `ANDROID_HOME`. Keep the sibling `contract/` directory in the checkout for the protocol tests.
+
+Run these commands from the repository root.
 
 ```sh
-./gradlew testDebugUnitTest   # :core:protocol tests plus Robolectric unit and Compose UI tests for :app and :mobile
-./gradlew assembleDebug       # debug APKs for :app and :mobile
-./gradlew assembleRelease     # R8-minified release APKs (requires signing properties or -PallowDebugSigning=true)
-./gradlew lintDebug           # Android lint checks
+./android/gradlew -p android testDebugUnitTest   # :core:protocol tests plus Robolectric unit and Compose UI tests for :app and :mobile
+./android/gradlew -p android assembleDebug       # debug APKs for :app and :mobile
+./android/gradlew -p android assembleRelease     # R8-minified release APKs (requires signing properties or -PallowDebugSigning=true)
+./android/gradlew -p android lintDebug           # Android lint checks
 ```
 
-CI runs `testDebugUnitTest`, `assembleDebug assembleRelease -PallowDebugSigning=true`, and `./scripts/check-release-config.sh` on every pull request (see [.github/workflows/android.yml](../.github/workflows/android.yml)). See [release-and-signing.md](release-and-signing.md) for release signing details.
+Android CI runs tests, debug builds and signing checks. It also builds debug-signed release APKs for build configuration changes or the `build-release` label (see [.github/workflows/android.yml](../.github/workflows/android.yml)). See [release-and-signing.md](release-and-signing.md) for release signing details.
 
 ## Gateway hosts and credentials
 
@@ -67,7 +69,7 @@ scripts/install-watch.sh --connect 192.168.1.50:41235
 Supported flags:
 
 - `--release`: build and install the release APK instead of debug.
-- `--no-build`: skip `./gradlew` and install the existing APK.
+- `--no-build`: skip `./android/gradlew -p android` and install the existing APK.
 - `--ticket-endpoint <path-or-url>`: configure a single-use WebSocket ticket endpoint, normally `/api/auth/ws-ticket`. Required for the dashboard gateway.
 - `--model <id>`: set a model override.
 
@@ -87,14 +89,14 @@ Optional extras are `ticket_endpoint` (a base-relative path such as `/api/auth/w
 hermes-watch://configure?url=https%3A%2F%2Fhermes-api.example.ts.net&token=...
 ```
 
-`UrlPolicy` accepts plain `http://` only for private hosts (`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `*.ts.net`) in all builds, while the release `network_security_config.xml` blocks cleartext traffic so release installs require HTTPS (debug builds permit cleartext for those private hosts). See [app/README.md](../app/README.md) for the full `ConfigIntentParser` validation and confirmation rules.
+`UrlPolicy` accepts plain `http://` only for private hosts (`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `*.ts.net`) in all builds, while the release `network_security_config.xml` blocks cleartext traffic so release installs require HTTPS (debug builds permit cleartext for those private hosts). See [android/app/README.md](../android/app/README.md) for the full `ConfigIntentParser` validation and confirmation rules.
 
 ## Install the phone companion
 
 The phone companion (`:mobile`, minSdk 26) installs alongside the watch app:
 
 ```sh
-./gradlew :mobile:installDebug
+./android/gradlew -p android :mobile:installDebug
 ```
 
 When both `:app` and `:mobile` are signed with the same key and share `applicationId` (`app.hungnguyen.hermes`), the phone companion can push gateway profiles, quick prompts, and session handoffs to the watch over the Wear OS Data Layer.
