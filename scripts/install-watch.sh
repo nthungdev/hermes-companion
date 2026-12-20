@@ -12,7 +12,7 @@
 #   HERMES_TOKEN=... scripts/install-watch.sh --connect 192.168.1.50:41235 --url https://hermes-api.example.ts.net
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../android" && pwd)"
 PACKAGE="com.hermes.watch"
 ACTION="com.hermes.watch.CONFIGURE"
 

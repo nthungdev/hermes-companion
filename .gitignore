@@ -1,4 +1,4 @@
-# Gradle files
+# Match Gradle output in android/ and all nested modules
 .gradle/
 build/
 .kotlin/
@@ -37,7 +37,5 @@ google-services.json
 # Android Profiling
 *.hprof
 
-.idea/
 .DS_Store
-*.apk
 __pycache__/
