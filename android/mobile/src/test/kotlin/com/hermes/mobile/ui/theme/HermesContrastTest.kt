@@ -3,6 +3,8 @@ package com.hermes.mobile.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.hermes.mobile.ui.ConnectionWord
+import com.hermes.mobile.ui.statusIconColor
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -119,6 +121,21 @@ class HermesContrastTest {
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun profileStatusChipIconsPassContrastOnChipSurface() {
+        val failures = variants.flatMap { variant ->
+            val dark = !variant.name.endsWith(" light")
+            val status = HermesStatusColors.forMode(dark)
+            val ground = variant.scheme.surfaceContainerHigh
+            ConnectionWord.entries.mapNotNull { word ->
+                val fg = statusIconColor(word, status, dark, variant.scheme.onSurfaceVariant)
+                val ratio = contrast(fg, ground)
+                if (ratio < 3.0) "${variant.name}: $word icon is ${"%.2f".format(ratio)}:1" else null
+            }
+        }
+        assertTrue("Profile status chip icon below 3:1:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
     @Test
