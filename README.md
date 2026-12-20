@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/app-icon-512.png" alt="Hermes Watch app icon" width="128" height="128" />
+  <img src="docs/assets/app-icon-512.png" alt="Hermes Companion app icon" width="128" height="128" />
 </p>
 
 <h1 align="center">Hermes Companion</h1>
