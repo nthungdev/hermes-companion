@@ -27,7 +27,11 @@ tasks.register("testDebugUnitTest") {
 }
 
 tasks.processTestResources {
-    from(rootProject.file("../contract")) {
+    val fixtures = rootProject.file("../contract")
+    from(providers.provider {
+        check(fixtures.isDirectory) { "Missing contract fixtures at $fixtures. Check out contract/ alongside android/." }
+        fixtures
+    }) {
         into("contract")
     }
 }
