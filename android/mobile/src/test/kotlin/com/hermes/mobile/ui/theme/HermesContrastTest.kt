@@ -3,6 +3,8 @@ package com.hermes.mobile.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.hermes.mobile.ui.ConnectionWord
+import com.hermes.mobile.ui.statusIconColor
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,13 +16,13 @@ class HermesContrastTest {
         return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
     }
 
-    private data class Variant(val name: String, val scheme: ColorScheme)
+    private data class Variant(val name: String, val dark: Boolean, val scheme: ColorScheme)
 
     private val variants: List<Variant> = AccentPreset.entries.flatMap { preset ->
         listOf(
-            Variant("${preset.name} light", hermesColorScheme(preset, dark = false)),
-            Variant("${preset.name} dark", hermesColorScheme(preset, dark = true)),
-            Variant("${preset.name} dark pure black", hermesColorScheme(preset, dark = true, pureBlack = true)),
+            Variant("${preset.name} light", dark = false, hermesColorScheme(preset, dark = false)),
+            Variant("${preset.name} dark", dark = true, hermesColorScheme(preset, dark = true)),
+            Variant("${preset.name} dark pure black", dark = true, hermesColorScheme(preset, dark = true, pureBlack = true)),
         )
     }
 
@@ -119,6 +121,20 @@ class HermesContrastTest {
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun profileStatusChipIconsPassContrastOnChipSurface() {
+        val failures = variants.flatMap { variant ->
+            val status = HermesStatusColors.forMode(variant.dark)
+            val ground = variant.scheme.surfaceContainerHigh
+            ConnectionWord.entries.mapNotNull { word ->
+                val fg = statusIconColor(word, status, variant.dark, variant.scheme.onSurfaceVariant)
+                val ratio = contrast(fg, ground)
+                if (ratio < 3.0) "${variant.name}: $word icon is ${"%.2f".format(ratio)}:1" else null
+            }
+        }
+        assertTrue("Profile status chip icon below 3:1:\n" + failures.joinToString("\n"), failures.isEmpty())
     }
 
     @Test

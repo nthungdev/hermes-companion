@@ -39,7 +39,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hermes.mobile.data.GatewayProfile
+import com.hermes.mobile.ui.theme.HermesStatusColors
 import com.hermes.mobile.ui.theme.HermesTheme
+import com.hermes.mobile.ui.theme.LocalHermesDarkTheme
 import com.hermes.watch.protocol.ConnectionState
 
 /** What the top bar knows about the active profile and its connection. */
@@ -180,13 +182,30 @@ private fun StatusChip(profileName: String, word: ConnectionWord) {
     }
 }
 
+internal fun statusIconColor(word: ConnectionWord, status: HermesStatusColors, dark: Boolean, fallback: Color): Color {
+    // In dark mode, status.*.text is near-black (meant for status.*.fill backgrounds) while fill is the
+    // bright accent suitable for drawing directly on surfaceContainerHigh.
+    return when (word) {
+        ConnectionWord.CONNECTED -> if (dark) status.done.fill else status.done.text
+        ConnectionWord.CONNECTING, ConnectionWord.RECONNECTING -> if (dark) status.running.fill else status.running.text
+        ConnectionWord.OFFLINE -> fallback
+        ConnectionWord.FAILED, ConnectionWord.SESSION_ENDED -> if (dark) status.failed.fill else status.failed.text
+    }
+}
+
 @Composable
 private fun ConnectionWord.iconAndColor(): Pair<ImageVector, Color> {
-    val status = HermesTheme.statusColors
-    return when (this) {
-        ConnectionWord.CONNECTED -> Icons.Filled.CloudDone to status.done.text
-        ConnectionWord.CONNECTING, ConnectionWord.RECONNECTING -> Icons.Filled.Sync to status.running.text
-        ConnectionWord.OFFLINE -> Icons.Filled.CloudOff to MaterialTheme.colorScheme.onSurfaceVariant
-        ConnectionWord.FAILED, ConnectionWord.SESSION_ENDED -> Icons.Filled.ErrorOutline to status.failed.text
+    val icon = when (this) {
+        ConnectionWord.CONNECTED -> Icons.Filled.CloudDone
+        ConnectionWord.CONNECTING, ConnectionWord.RECONNECTING -> Icons.Filled.Sync
+        ConnectionWord.OFFLINE -> Icons.Filled.CloudOff
+        ConnectionWord.FAILED, ConnectionWord.SESSION_ENDED -> Icons.Filled.ErrorOutline
     }
+    val tint = statusIconColor(
+        word = this,
+        status = HermesTheme.statusColors,
+        dark = LocalHermesDarkTheme.current,
+        fallback = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    return icon to tint
 }
