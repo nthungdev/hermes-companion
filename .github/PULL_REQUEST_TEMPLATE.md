@@ -10,13 +10,13 @@
 
 <!-- Describe how you verified this change (devices, emulators, or tests run). -->
 
-- [ ] `./gradlew testDebugUnitTest`
-- [ ] `./gradlew lintDebug`
-- [ ] `./gradlew assembleDebug assembleRelease -PallowDebugSigning=true`
+- [ ] `./android/gradlew -p android testDebugUnitTest`
+- [ ] `./android/gradlew -p android lintDebug`
+- [ ] `./android/gradlew -p android assembleDebug assembleRelease -PallowDebugSigning=true`
 - [ ] `./scripts/check-release-config.sh` (if build or signing configuration changed)
 
 ## Checklist
 
 - [ ] No keystores, tokens, or personal hostnames are committed
-- [ ] Room schema version, migration, test, and exported JSON under `mobile/schemas/` updated (if `ChatHistoryDatabase` changed)
+- [ ] Room schema version, migration, test, and exported JSON under `android/mobile/schemas/` updated (if `ChatHistoryDatabase` changed)
 - [ ] Documentation updated where behavior or setup changed

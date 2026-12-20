@@ -1,12 +1,12 @@
 # Live smoke test for a Hermes 1.0.x gateway
 
-Run this by hand on the phone companion before moving the gateway image to a new Hermes version, and after any change to the WebSocket dialect (`core/protocol/.../gateway/v1`). The unit tests play recorded 1.0.3 frames. This check is the only one that talks to a real gateway.
+Run this by hand on the phone companion before moving the gateway image to a new Hermes version, and after any change to the WebSocket dialect (`android/core/protocol/.../gateway/v1`). The unit tests play recorded 1.0.3 frames. This check is the only one that talks to a real gateway.
 
 The gateway image stays on 1.0.3 until this test passes with the D2 build. Then it can move to 1.0.5, and you run the test again on 1.0.5.
 
 ## Before you start
 
-- Install a debug build of this branch on the phone: `./gradlew :mobile:installDebug`.
+- Install a debug build of this branch on the phone: `./android/gradlew -p android :mobile:installDebug`.
 - Use a gateway profile for the dashboard gateway, the host that serves `/api/ws` (see [Gateway hosts and credentials](setup.md#gateway-hosts-and-credentials)). The API server host has no `/api/ws`, so it tests only the HTTP fallback.
 - On the gateway, set tool approvals to manual, so the agent asks before it runs a terminal command.
 - Optional: follow the app log with `adb logcat | grep -i hermes`. The app redacts tokens and tickets from its log.
