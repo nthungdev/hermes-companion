@@ -174,4 +174,25 @@ class WatchConfigListenerServiceTest {
         assertFalse(ack!!.accepted)
         assertEquals("Watch does not support native sign-in grants yet", ack.reason)
     }
+
+    @Test
+    fun swallowsNonCancellationAckFailureWithoutLaunchingConfig() = runTest {
+        val accepted = mutableListOf<WatchSyncContract.ConfigSyncPayload>()
+        val handler = WatchConfigSyncHandler(
+            isPairedNode = { true },
+            sendAck = { _, _, _ -> throw IllegalStateException("node disconnected") },
+            onAccepted = { _, payload -> accepted += payload },
+        )
+
+        val native = WatchSyncContract.ConfigSyncPayload(
+            url = "https://gateway.example.test",
+            token = "access-token",
+            authKind = WatchSyncContract.AUTH_KIND_NATIVE,
+            refreshToken = "refresh-token",
+            expiresAt = 1_800_000_000_000L,
+        )
+        assertFalse(handler.handle("trusted-phone", WatchSyncContract.encodeConfig(native)))
+        assertFalse(handler.handle("trusted-phone", "not-json".toByteArray()))
+        assertTrue(accepted.isEmpty())
+    }
 }
