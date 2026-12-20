@@ -107,6 +107,58 @@ class V1TurnFixturesTest {
     }
 
     @Test
+    fun cancelledSubmissionUnderSessionAuthorityAllowsNextPromptWithFreshSubmissionId() = runBlocking {
+        gateway.serveStatus("1.0.8")
+        gateway.sessionAuthority = true
+        var prompts = 0
+        val submissionIds = Collections.synchronizedList(mutableListOf<String>())
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            prompts++
+            frame["params"]?.jsonObject?.get("submission_id")?.jsonPrimitive?.content?.let { submissionIds += it }
+            if (prompts == 1) {
+                gateway.reply(ws, frame, result("compat/prompt.submit-cancelled.json"))
+            } else {
+                gateway.reply(ws, frame, """{"admission_id":"adm-2","status":"accepted","execution_generation":2}""")
+                gateway.turnEvent(ws, 1, "message.start", session = "sess-fixture-1", turn = "turn-authority-2")
+            }
+        }
+        connectAndCollect()
+
+        val failure = runCatching { client.submitPrompt("sess-fixture-1", "Hello") }.exceptionOrNull()
+        assertEquals(GatewayException::class.java, failure?.javaClass)
+        assertEquals("The gateway cancelled the prompt before starting a turn", failure?.message)
+
+        assertEquals("turn-authority-2", client.submitPrompt("sess-fixture-1", "Try again"))
+        assertEquals(2, submissionIds.size)
+        assertEquals(2, submissionIds.toSet().size)
+    }
+
+    @Test
+    fun cancelledInFlightTurnAllowsNextPromptOn103() = runBlocking {
+        val tail = startTurn("rpc/turn-cancel.jsonl")
+        val interruptResult = tail.first { "result" in it }
+        gateway.rpcHandlers["session.interrupt"] = { ws, frame ->
+            gateway.reply(ws, frame, interruptResult["result"].toString())
+            ws.play(tail - interruptResult)
+        }
+        connectAndCollect()
+
+        assertEquals("turn-fixture-2", client.submitPrompt("sess-fixture-1", "Reply to the email"))
+        client.activeTurn.awaitFirst { it?.pendingApproval?.requestId == "apr-fixture-2" }
+        client.cancelTurn("sess-fixture-1")
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.CANCELLED }
+
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, result("rpc/prompt.submit.json"))
+            gateway.turnEvent(ws, 25, "message.start", session = "sess-fixture-1", turn = "turn-fixture-next")
+            gateway.turnEvent(ws, 26, "message.complete", """{"text":"Next reply","status":"complete"}""", session = "sess-fixture-1", turn = "turn-fixture-next")
+        }
+        assertEquals("turn-fixture-next", client.submitPrompt("sess-fixture-1", "Follow up"))
+        val done = client.activeTurn.awaitFirst { it?.turnId == "turn-fixture-next" && it.phase == TurnPhase.COMPLETED }!!
+        assertEquals("Next reply", done.text)
+    }
+
+    @Test
     fun chatTurnWithToolsAndAnApprovalDecodesIntoTurnEvents() = runBlocking {
         val tail = startTurn("rpc/turn-chat.jsonl")
         connectAndCollect()

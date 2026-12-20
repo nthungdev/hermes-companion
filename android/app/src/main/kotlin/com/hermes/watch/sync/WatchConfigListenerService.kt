@@ -16,6 +16,47 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
+ * Decodes gateway config sync payloads from the phone companion, forwards accepted static-token
+ * configs to the launcher callback, and emits an ack payload for rejections. Extracted so JVM tests
+ * can exercise validation without Play Services.
+ */
+internal class WatchConfigSyncHandler(
+    private val isPairedNode: suspend (String) -> Boolean,
+    private val sendAck: suspend (nodeId: String, path: String, payload: ByteArray) -> Unit,
+    private val onAccepted: suspend (sourceNodeId: String, payload: WatchSyncContract.ConfigSyncPayload) -> Unit,
+) {
+    suspend fun handle(sourceNodeId: String, data: ByteArray): Boolean {
+        if (sourceNodeId.isBlank() || !isPairedNode(sourceNodeId)) return false
+        val payload = when (val result = WatchSyncContract.checkConfig(data)) {
+            is WatchSyncContract.ConfigDecodeResult.Accepted -> result.payload
+            is WatchSyncContract.ConfigDecodeResult.Rejected -> {
+                sendRejectionAck(sourceNodeId, result.reason)
+                return false
+            }
+        }
+        if (payload.isNativeGrant) {
+            sendRejectionAck(sourceNodeId, "Watch does not support native sign-in grants yet")
+            return false
+        }
+        onAccepted(sourceNodeId, payload)
+        return true
+    }
+
+    private suspend fun sendRejectionAck(sourceNodeId: String, reason: String) {
+        val ack = WatchSyncContract.encodeAck(
+            WatchSyncContract.ConfigAckPayload(accepted = false, reason = reason),
+        )
+        try {
+            sendAck(sourceNodeId, WatchSyncContract.CONFIG_ACK_PATH, ack)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort ack back to the companion phone.
+        }
+    }
+}
+
+/**
  * Decodes quick-prompts sync payloads from the phone companion, updates [QuickPromptsRepository],
  * and emits an ack payload. Extracted so JVM tests can exercise it without Play Services.
  */
@@ -73,41 +114,36 @@ class WatchConfigListenerService : WearableListenerService() {
 
     private fun handleConfigSync(messageEvent: MessageEvent) {
         val container = applicationContext.appContainer
+        val messageClient = Wearable.getMessageClient(this)
+        val handler = WatchConfigSyncHandler(
+            isPairedNode = { nodeId ->
+                val paired = container.pairedNodeVerifier.isPairedNode(nodeId)
+                if (!paired) Log.w(TAG, "Rejected config sync from unverified node")
+                paired
+            },
+            sendAck = { nodeId, path, bytes -> messageClient.sendMessage(nodeId, path, bytes) },
+            onAccepted = { sourceNodeId, payload ->
+                val intent = Intent(this@WatchConfigListenerService, ConfigureActivity::class.java).apply {
+                    action = ConfigIntentParser.ACTION_CONFIGURE
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(ConfigIntentParser.EXTRA_URL, payload.url)
+                    payload.token?.let { putExtra(ConfigIntentParser.EXTRA_TOKEN, it) }
+                    payload.ticketEndpoint?.let { putExtra(ConfigIntentParser.EXTRA_TICKET_ENDPOINT, it) }
+                    payload.model?.let { putExtra(ConfigIntentParser.EXTRA_MODEL, it) }
+                    payload.profileId?.let { putExtra(ConfigureActivity.EXTRA_PROFILE_ID, it) }
+                    putExtra(ConfigureActivity.EXTRA_FROM_COMPANION, true)
+                    putExtra(ConfigureActivity.EXTRA_SOURCE_NODE_ID, sourceNodeId)
+                    putExtra(MainActivity.EXTRA_LAUNCH_TOKEN, container.launchGuard.token)
+                }
+                try {
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to launch ConfigureActivity for config sync", e)
+                }
+            },
+        )
         container.appScope.launch {
-            if (!container.pairedNodeVerifier.isPairedNode(messageEvent.sourceNodeId)) {
-                Log.w(TAG, "Rejected config sync from unverified node")
-                return@launch
-            }
-            val payload = WatchSyncContract.decodeConfig(messageEvent.data)
-            if (payload == null) {
-                val ack = WatchSyncContract.encodeAck(
-                    WatchSyncContract.ConfigAckPayload(accepted = false, reason = "Invalid payload"),
-                )
-                Wearable.getMessageClient(this@WatchConfigListenerService).sendMessage(
-                    messageEvent.sourceNodeId,
-                    WatchSyncContract.CONFIG_ACK_PATH,
-                    ack,
-                )
-                return@launch
-            }
-
-            val intent = Intent(this@WatchConfigListenerService, ConfigureActivity::class.java).apply {
-                action = ConfigIntentParser.ACTION_CONFIGURE
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra(ConfigIntentParser.EXTRA_URL, payload.url)
-                payload.token?.let { putExtra(ConfigIntentParser.EXTRA_TOKEN, it) }
-                payload.ticketEndpoint?.let { putExtra(ConfigIntentParser.EXTRA_TICKET_ENDPOINT, it) }
-                payload.model?.let { putExtra(ConfigIntentParser.EXTRA_MODEL, it) }
-                payload.profileId?.let { putExtra(ConfigureActivity.EXTRA_PROFILE_ID, it) }
-                putExtra(ConfigureActivity.EXTRA_FROM_COMPANION, true)
-                putExtra(ConfigureActivity.EXTRA_SOURCE_NODE_ID, messageEvent.sourceNodeId)
-                putExtra(MainActivity.EXTRA_LAUNCH_TOKEN, container.launchGuard.token)
-            }
-            try {
-                startActivity(intent)
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to launch ConfigureActivity for config sync", e)
-            }
+            handler.handle(messageEvent.sourceNodeId, messageEvent.data)
         }
     }
 
