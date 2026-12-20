@@ -99,7 +99,7 @@ class V1TurnFixturesTest {
         }
         connectAndCollect()
         val failure = runCatching { client.submitPrompt("sess-fixture-1", "Hello") }.exceptionOrNull()
-        assertEquals(GatewayException::class.java, failure?.javaClass)
+        assertEquals(GatewayException.PromptCancelled::class.java, failure?.javaClass)
         assertEquals("The gateway cancelled the prompt before starting a turn", failure?.message)
 
         startTurn("rpc/turn-cancel.jsonl")
@@ -125,7 +125,7 @@ class V1TurnFixturesTest {
         connectAndCollect()
 
         val failure = runCatching { client.submitPrompt("sess-fixture-1", "Hello") }.exceptionOrNull()
-        assertEquals(GatewayException::class.java, failure?.javaClass)
+        assertEquals(GatewayException.PromptCancelled::class.java, failure?.javaClass)
         assertEquals("The gateway cancelled the prompt before starting a turn", failure?.message)
 
         assertEquals("turn-authority-2", client.submitPrompt("sess-fixture-1", "Try again"))

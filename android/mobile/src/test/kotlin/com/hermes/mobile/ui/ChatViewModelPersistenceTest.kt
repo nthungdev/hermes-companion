@@ -875,6 +875,71 @@ class ChatViewModelPersistenceTest {
         }
     }
 
+    /** Hermes 1.0.8 cancelled prompt.submit before starting a turn: stay online, do not interrupt, allow next send. */
+    @Test
+    fun promptCancelledBeforeTurnStaysOnlineWithoutCancelOrRetryAndAllowsNextSend() = runTest {
+        val reason = "The gateway cancelled the prompt before starting a turn"
+        val delegate = FakeMobileGateway(submitFailure = GatewayException.PromptCancelled(reason))
+        val gateway = ReplayGateway(canResume = true, delegate = delegate)
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("resume goal")
+
+                val cancelled = vm.state.first { it.errorMessage != null }
+                assertEquals(reason, cancelled.errorMessage)
+                assertFalse(cancelled.offline)
+                assertFalse(cancelled.showingCached)
+                assertFalse(cancelled.submitting)
+                assertNull(cancelled.liveTurn)
+                assertNull(cancelled.lastFailedPrompt)
+                assertTrue(delegate.cancelledSessions.isEmpty())
+
+                // Next prompt submits normally once the cancellation is settled.
+                delegate.submitFailure = null
+                vm.sendPrompt("try again")
+                val nextTurn = vm.state.first { it.liveTurn?.turnId == "turn-1" }
+                assertFalse(nextTurn.offline)
+                assertNull(nextTurn.errorMessage)
+                gateway.emit(TurnEvent.TurnCompleted("session-1", "turn-1", "ok", seq = 1L, replayEpoch = "ep-1"))
+                val done = vm.state.first { it.liveTurn == null && it.messages.lastOrNull()?.text == "ok" }
+                assertEquals(1, delegate.submittedPrompts.size)
+                assertEquals("try again", delegate.submittedPrompts.single().second)
+                assertFalse(done.offline)
+                assertTrue(delegate.cancelledSessions.isEmpty())
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    /** A plain GatewayException after submit may have started a turn: keep unknown-submission recovery and never replay. */
+    @Test
+    fun unknownPromptSubmissionFailureStillMarksOfflineWithoutReplay() = runTest {
+        val reason = "The gateway accepted the prompt but started no turn"
+        val delegate = FakeMobileGateway(submitFailure = GatewayException(reason))
+        val gateway = ReplayGateway(canResume = true, delegate = delegate)
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("maybe submitted")
+
+                val failed = vm.state.first { it.errorMessage != null }
+                assertEquals(reason, failed.errorMessage)
+                assertTrue(failed.offline)
+                assertEquals(true, failed.liveTurn?.interrupted)
+                assertNull(failed.lastFailedPrompt)
+                assertTrue(delegate.submittedPrompts.isEmpty())
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
     @Test
     fun eventsTheAppDoesNotShowKeepTheStreamLiveThroughALongTurn() = runTest {
         // The numbering of contract/v1/rpc/turn-long.jsonl: the gateway numbers session.info,

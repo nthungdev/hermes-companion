@@ -51,6 +51,13 @@ open class GatewayException(
      */
     class Refused(val rpcCode: Int, message: String) : GatewayException(message)
 
+    /**
+     * The gateway answered `prompt.submit` with `status = "cancelled"` before starting a turn. The
+     * connection is fine, no turn started, and the caller must not mark the session offline or send
+     * `session.interrupt`.
+     */
+    class PromptCancelled(message: String) : GatewayException(message)
+
     class Unsupported(val compatibility: GatewayCompatibility.Unsupported) : GatewayException(compatibility.message) {
         val serverVersion: String? get() = compatibility.serverVersion
         val protocol: String? get() = compatibility.protocol

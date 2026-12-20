@@ -46,7 +46,8 @@ internal interface GatewayDialect {
 
     /**
      * The new turn's id, or null when the result has none and the id arrives in the first turn event
-     * instead. Throws [GatewayException] for malformed results or a cancellation before the turn starts.
+     * instead. Throws [GatewayException.PromptCancelled] for a cancellation before the turn starts,
+     * or [GatewayException] for malformed results.
      */
     fun decodeTurnId(result: JsonElement?): String?
 
