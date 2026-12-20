@@ -36,7 +36,9 @@ One gap remains, on the HTTP side: `/api/sessions` sends `last_active` and the a
 
 ## Drift check
 
-`.github/workflows/contract-drift.yml` runs `scripts/contract/openrpc.py drift` on each PR, on `main` and every Monday. The script compares the pinned contract with the latest upstream release. A watched name that is gone, or whose schema changed in any way other than new optional properties, is drift.
+`.github/workflows/contract-drift.yml` runs `scripts/contract/openrpc.py drift` on each PR, on `main` and every Monday. The script compares the pinned contract with the latest upstream release. The check fails if a watched name disappears or its schema changes. It accepts new optional properties and one reviewed result change.
+
+Hermes 1.0.8 adds `cancelled` to `method/prompt.submit` result statuses. [The gateway](https://github.com/NousResearch/hermes-agent/blob/v1.0.8/tui_gateway/methods_prompt.py#L850-L854) can return this result before a turn starts when it cannot resume a goal. Neither app sends `goal_resume`. If the shared client receives `v1/compat/prompt.submit-cancelled.json`, it reports cancellation without waiting for `message.start`. The drift check compares the entire method against the 1.0.3 schema with only that status appended after it removes new optional properties. Any other status change still fails, as does a change to a required parameter. The canonical method keeps its own result schema.
 
 The `CONTRACT_DRIFT_MODE` variable in that workflow sets what drift does:
 
@@ -49,7 +51,7 @@ Run it locally:
 
 ```sh
 python3 scripts/contract/openrpc.py drift                 # against the latest release
-python3 scripts/contract/openrpc.py drift --ref v1.0.6 --mode fail
+python3 scripts/contract/openrpc.py drift --ref v1.0.8 --mode fail
 python3 -m unittest discover -s scripts/contract          # the script's own tests
 ```
 

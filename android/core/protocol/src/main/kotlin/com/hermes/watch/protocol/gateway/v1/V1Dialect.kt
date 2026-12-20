@@ -103,7 +103,11 @@ internal object V1Dialect : GatewayDialect {
     )
 
     override fun decodeTurnId(result: JsonElement?): String? {
-        decodeResult(V1Names.PROMPT_SUBMIT, PromptSubmitResult.serializer(), result)
+        val submission = decodeResult(V1Names.PROMPT_SUBMIT, PromptSubmitResult.serializer(), result)
+        // Hermes 1.0.8 can cancel a goal resume before emitting message.start.
+        if (submission.status == "cancelled") {
+            throw GatewayException("The gateway cancelled the prompt before starting a turn")
+        }
         return null
     }
 

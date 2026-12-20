@@ -3,6 +3,7 @@ package com.hermes.watch.protocol.contract
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.FakeGateway
 import com.hermes.watch.protocol.GatewayConfig
+import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.TestClient
 import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TurnEvent
@@ -88,6 +89,21 @@ class V1TurnFixturesTest {
         is TurnEvent.ApprovalResolved -> "resolved ${e.requestId} ${e.decision}"
         is TurnEvent.TurnCompleted -> "complete ${e.finalText}"
         is TurnEvent.TurnFailed -> "failed ${e.message} cancelled=${e.cancelled}"
+    }
+
+    @Test
+    fun cancelledSubmissionStartsNoTurnAndAllowsTheNextPrompt() = runBlocking {
+        gateway.serveStatus("1.0.8")
+        gateway.rpcHandlers["prompt.submit"] = { ws, frame ->
+            gateway.reply(ws, frame, result("compat/prompt.submit-cancelled.json"))
+        }
+        connectAndCollect()
+        val failure = runCatching { client.submitPrompt("sess-fixture-1", "Hello") }.exceptionOrNull()
+        assertEquals(GatewayException::class.java, failure?.javaClass)
+        assertEquals("The gateway cancelled the prompt before starting a turn", failure?.message)
+
+        startTurn("rpc/turn-cancel.jsonl")
+        assertEquals("turn-fixture-2", client.submitPrompt("sess-fixture-1", "Try again"))
     }
 
     @Test
