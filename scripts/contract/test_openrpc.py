@@ -85,5 +85,61 @@ class DriftTest(unittest.TestCase):
         self.assertEqual(1, self.run_drift(params, "fail")[0])
 
 
+class PromptSubmitTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.source = Path(directory.name) / "gateway.json"
+        pinned = json.loads(openrpc.PINNED.read_text())
+        key = "method/prompt.submit"
+        entry = pinned["watched"][key]
+        pinned["watched"] = {key: entry}
+        fixture = openrpc.PINNED.parent / "compat/prompt.submit-cancelled.json"
+        self.addCleanup(setattr, openrpc, "PINNED", openrpc.PINNED)
+        openrpc.PINNED = Path(directory.name) / "pin.json"
+        openrpc.PINNED.write_text(json.dumps(pinned))
+
+        self.params = entry["params"]
+        self.result = entry["result"]
+        self.statuses = self.result["properties"]["status"]["anyOf"][0]["enum"]
+        self.statuses.append(json.loads(fixture.read_text())["result"]["status"])
+        self.params["properties"]["goal_resume"] = {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}
+        self.gateway = {
+            "info": pinned["info"],
+            "methods": [{"name": "prompt.submit", "params": [{"schema": self.params}],
+                         "result": {"schema": self.result}}],
+        }
+
+    def check_drift(self):
+        self.source.write_text(json.dumps(self.gateway))
+        with contextlib.redirect_stdout(io.StringIO()):
+            return openrpc.drift("test", "fail", str(self.source))
+
+    def test_cancelled_and_optional_params_are_compatible(self):
+        self.assertEqual(0, self.check_drift())
+
+    def test_unknown_status_fails(self):
+        self.statuses.append("paused")
+        self.assertEqual(1, self.check_drift())
+
+    def test_removed_status_fails(self):
+        self.statuses.remove("queued")
+        self.assertEqual(1, self.check_drift())
+
+    def test_cancelled_does_not_mask_required_params(self):
+        self.params["required"].append("goal_resume")
+        self.assertEqual(1, self.check_drift())
+
+    def test_cancelled_does_not_mask_result_changes(self):
+        self.result["properties"]["user_row_id"] = {"type": "string"}
+        self.assertEqual(1, self.check_drift())
+
+    def test_other_methods_do_not_inherit_cancellation(self):
+        old = json.loads(openrpc.PINNED.read_text())["watched"]["method/prompt.submit"]
+        self.assertFalse(openrpc.adds_prompt_cancellation(
+            "canonical/prompt.submit", {"result": old["result"]}, {"result": self.result},
+        ))
+
+
 if __name__ == "__main__":
     unittest.main()
