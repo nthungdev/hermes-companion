@@ -1,4 +1,4 @@
-# Contributing to Hermes Watch
+# Contributing to Hermes Companion
 
 Contributions are welcome. Before opening a pull request, read [docs/architecture.md](docs/architecture.md) and [docs/setup.md](docs/setup.md) to understand the module layout and local environment requirements.
 

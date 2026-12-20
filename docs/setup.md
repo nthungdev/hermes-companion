@@ -1,6 +1,6 @@
 # Setup and installation
 
-This guide covers building Hermes Watch from source, installing the Wear OS and phone apps, configuring a gateway connection, and enabling optional surfaces.
+Build and install the Hermes Companion apps for Wear OS and Android, then connect them to your gateway.
 
 ## Prerequisites
 
@@ -15,6 +15,13 @@ sdkmanager "platforms;android-37.1" "platform-tools"
 ```
 
 ## Build and test
+
+For a new checkout, clone the full repository.
+
+```sh
+git clone https://github.com/nthungdev/hermes-companion.git
+cd hermes-companion
+```
 
 Open `android/` in Android Studio. For an existing checkout, move the SDK path file to `android/local.properties` or export `ANDROID_HOME`. Keep the sibling `contract/` directory in the checkout for the protocol tests.
 
