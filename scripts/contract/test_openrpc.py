@@ -118,6 +118,15 @@ class PromptSubmitTest(unittest.TestCase):
     def test_cancelled_and_optional_params_are_compatible(self):
         self.assertEqual(0, self.check_drift())
 
+    def test_new_properties_inside_status_branch_are_drift(self):
+        branch = self.result["properties"]["status"]["anyOf"][0]
+        branch["properties"] = {"reason": {"type": "string"}}
+        with self.subTest(status="with cancellation"):
+            self.assertEqual(1, self.check_drift())
+        self.statuses.pop()
+        with self.subTest(status="original enum"):
+            self.assertEqual(1, self.check_drift())
+
     def test_unknown_status_fails(self):
         self.statuses.append("paused")
         self.assertEqual(1, self.check_drift())
