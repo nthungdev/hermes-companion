@@ -15,19 +15,20 @@ class FakeProjectOperations(
 
     override suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String> =
         if (!features.has(GatewayFeature.SESSION_CREATE_SCOPED)) GatewayOpResult.Unavailable
+        else if (!cwdExplicit) GatewayOpResult.Malformed
         else if (projects.none { it.id == projectId } || cwd.isBlank()) GatewayOpResult.Denied
         else GatewayOpResult.Ok("session-created-demo")
 
-    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<SessionMutationReceipt> =
+    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
         mutate(GatewayFeature.SESSION_RENAME, sessionId, expectedRevision, requestId, title = title)
 
-    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<SessionMutationReceipt> =
+    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
         mutate(GatewayFeature.SESSION_ARCHIVE, sessionId, expectedRevision, requestId, archived = archived)
 
-    private fun mutate(feature: GatewayFeature, id: String, revision: Long, requestId: String, title: String? = null, archived: Boolean? = null): GatewayOpResult<SessionMutationReceipt> {
+    private fun mutate(feature: GatewayFeature, id: String, revision: Long, requestId: String, title: String? = null, archived: Boolean? = null): GatewayOpResult<Unit> {
         if (!features.has(feature)) return GatewayOpResult.Unavailable
         if (id.isBlank() || requestId.isBlank()) return GatewayOpResult.Malformed
         if (revision != 1L) return GatewayOpResult.Conflict(1L)
-        return GatewayOpResult.Ok(SessionMutationReceipt(id, 2L, archived, title), SessionMutationReceipt(id, 2L, archived, title))
+        return GatewayOpResult.Ok(Unit, SessionMutationReceipt(id, 2L, archived, title))
     }
 }

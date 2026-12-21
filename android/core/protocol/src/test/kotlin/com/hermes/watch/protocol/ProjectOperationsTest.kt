@@ -15,4 +15,15 @@ class ProjectOperationsTest {
         assertEquals(GatewayOpResult.Conflict(1L), operations.rename("session-demo", "Title", 0L, "request-demo"))
         assertEquals(GatewayOpResult.Unavailable, operations.setArchived("session-demo", true, 1L, "request-demo"))
     }
+
+    @Test
+    fun scopedCreationRequiresExplicitCwdAndMutationsKeepReceiptOnlyInReceiptField() = runTest {
+        val operations = FakeProjectOperations(
+            GatewayFeatures(capabilities = setOf("session.create.scoped", "session.mutate.rename")),
+        )
+        assertEquals(GatewayOpResult.Malformed, operations.createScopedSession("project-demo", "/workspace/demo", false))
+        assertEquals(GatewayOpResult.Ok("session-created-demo"), operations.createScopedSession("project-demo", "/workspace/demo", true))
+        val renamed = operations.rename("session-demo", "Renamed", 1L, "request-demo")
+        assertEquals(GatewayOpResult.Ok(Unit, SessionMutationReceipt("session-demo", 2L, title = "Renamed")), renamed)
+    }
 }

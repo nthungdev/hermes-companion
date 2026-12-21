@@ -24,6 +24,6 @@ interface ProjectOperations {
     suspend fun listProjects(): GatewayOpResult<List<GatewayProject>>
     suspend fun projectSessions(projectId: String): GatewayOpResult<List<ProjectSession>>
     suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String>
-    suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<SessionMutationReceipt>
-    suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<SessionMutationReceipt>
+    suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit>
+    suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit>
 }
