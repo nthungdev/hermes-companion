@@ -38,6 +38,15 @@ internal interface GatewayDialect {
     /** The new session's id. Throws [GatewayException] when [result] is malformed or has none. */
     fun decodeCreatedSession(result: JsonElement?): String
 
+    fun listProjects(): RpcCall
+    fun decodeProjects(result: JsonElement?): List<GatewayProject>
+    fun projectSessions(projectId: String): RpcCall
+    fun decodeProjectSessions(result: JsonElement?): List<ProjectSession>
+    fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): RpcCall
+    fun decodeScopedSession(result: JsonElement?): String
+    fun mutateSession(sessionId: String, operation: String, payload: JsonObject, expectedRevision: Long, requestId: String): RpcCall
+    fun decodeMutation(result: JsonElement?, sessionId: String, operation: String, payload: JsonObject): SessionMutationReceipt
+
     /**
      * [submissionId] is set only on a gateway with a session authority, which requires one per prompt
      * as its idempotency key. An older dispatcher refuses the key.

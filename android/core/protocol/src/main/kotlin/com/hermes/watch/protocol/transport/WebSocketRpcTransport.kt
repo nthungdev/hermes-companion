@@ -8,10 +8,15 @@ import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayDialect
 import com.hermes.watch.protocol.GatewayDialects
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.GatewayFeature
+import com.hermes.watch.protocol.GatewayFeatures
+import com.hermes.watch.protocol.GatewayOpResult
+import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.GatewayUrls
+import com.hermes.watch.protocol.ProjectSession
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.ReplayCheckpoint
 import com.hermes.watch.protocol.RpcCall
@@ -28,6 +33,7 @@ import com.hermes.watch.protocol.dto.TicketResponse
 import com.hermes.watch.protocol.rpc.JsonRpcCodec
 import com.hermes.watch.protocol.rpc.RpcInbound
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -40,6 +46,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -419,10 +426,16 @@ class WebSocketRpcTransport internal constructor(
                 val id = (frame.id as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return
                 val pending = c.pending.remove(id) ?: return
                 if (frame.error != null) {
+                    val data = frame.error.data as? JsonObject
+                    val reason = (data?.get("reason") as? JsonPrimitive)?.contentOrNull
+                    val currentRevision = (data?.get("current_revision") as? JsonPrimitive)?.longOrNull
+                        ?: (data?.get("revision") as? JsonPrimitive)?.longOrNull
                     pending.result.completeExceptionally(
                         GatewayException.Refused(
                             frame.error.code,
                             "RPC error ${frame.error.code}: ${redact(frame.error.message)}" + refusedFields(frame.error.data),
+                            reason = reason?.let { redact(it) },
+                            currentRevision = currentRevision,
                         ),
                     )
                 } else {
@@ -962,6 +975,97 @@ class WebSocketRpcTransport internal constructor(
     override suspend fun cancelTurn(sessionId: String) {
         val generation = synchronized(emitLock) { executionGenerations.get(sessionId) }
         recordGeneration(sessionId, rawCall(current(), dialect.cancel(sessionId, generation), null))
+    }
+
+    override suspend fun listProjects(): GatewayOpResult<List<GatewayProject>> = projectOperation(
+        GatewayFeature.PROJECTS_LIST,
+        dialect::listProjects,
+        dialect::decodeProjects,
+    )
+
+    override suspend fun projectSessions(projectId: String): GatewayOpResult<List<ProjectSession>> {
+        if (projectId.isBlank()) return GatewayOpResult.Malformed
+        return projectOperation(
+            GatewayFeature.PROJECT_SESSIONS,
+            { dialect.projectSessions(projectId) },
+            dialect::decodeProjectSessions,
+        )
+    }
+
+    override suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String> {
+        if (projectId.isBlank() || cwd.isBlank() || !cwdExplicit) return GatewayOpResult.Malformed
+        return projectOperation(
+            GatewayFeature.SESSION_CREATE_SCOPED,
+            { dialect.createScopedSession(projectId, cwd, cwdExplicit) },
+            dialect::decodeScopedSession,
+        )
+    }
+
+    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+        mutateProjectSession(GatewayFeature.SESSION_RENAME, "rename", sessionId, expectedRevision, requestId, JsonObject(mapOf("title" to JsonPrimitive(title))))
+
+    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+        mutateProjectSession(GatewayFeature.SESSION_ARCHIVE, "archive", sessionId, expectedRevision, requestId, JsonObject(mapOf("archived" to JsonPrimitive(archived))))
+
+    private suspend fun mutateProjectSession(
+        feature: GatewayFeature,
+        operation: String,
+        sessionId: String,
+        expectedRevision: Long,
+        requestId: String,
+        payload: JsonObject,
+    ): GatewayOpResult<Unit> {
+        if (sessionId.isBlank() || expectedRevision < 0 || requestId.isBlank()) return GatewayOpResult.Malformed
+        if (operation == "rename" && (payload["title"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return GatewayOpResult.Malformed
+        if (!hasProjectFeature(feature)) return GatewayOpResult.Unavailable
+        return try {
+            if (!current().sessionAuthority) return GatewayOpResult.Unavailable
+            val receipt = call(current(), dialect.mutateSession(sessionId, operation, payload, expectedRevision, requestId)) {
+                dialect.decodeMutation(it, sessionId, operation, payload)
+            }
+            GatewayOpResult.Ok(Unit, receipt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mapProjectFailure(e)
+        }
+    }
+
+    private suspend fun <T> projectOperation(
+        feature: GatewayFeature,
+        rpc: () -> RpcCall,
+        decode: (JsonElement?) -> T,
+    ): GatewayOpResult<T> {
+        if (!hasProjectFeature(feature)) return GatewayOpResult.Unavailable
+        return try {
+            GatewayOpResult.Ok(call(current(), rpc(), decode))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mapProjectFailure(e)
+        }
+    }
+
+    private fun hasProjectFeature(feature: GatewayFeature): Boolean = when (feature) {
+        GatewayFeature.PROJECTS_LIST -> GatewayFeatures.CAPABILITY_PROJECTS_LIST in runtime.capabilities
+        GatewayFeature.PROJECT_SESSIONS -> GatewayFeatures.CAPABILITY_PROJECT_SESSIONS in runtime.capabilities
+        GatewayFeature.SESSION_CREATE_SCOPED -> GatewayFeatures.CAPABILITY_SESSION_CREATE_SCOPED in runtime.capabilities
+        GatewayFeature.SESSION_RENAME -> GatewayFeatures.CAPABILITY_SESSION_RENAME in runtime.capabilities
+        GatewayFeature.SESSION_ARCHIVE -> GatewayFeatures.CAPABILITY_SESSION_ARCHIVE in runtime.capabilities
+        else -> false
+    }
+
+    private fun <T> mapProjectFailure(error: Exception): GatewayOpResult<T> = when (error) {
+        is GatewayException.Malformed -> GatewayOpResult.Malformed
+        is GatewayException.Refused -> when {
+            error.rpcCode == -32601 || error.reason == "method_not_found" -> GatewayOpResult.Unavailable
+            error.rpcCode == 4003 || error.reason == "permission_denied" -> GatewayOpResult.Denied
+            error.rpcCode == 4001 || error.reason == "invalid_params" -> GatewayOpResult.Malformed
+            error.rpcCode == 409 || error.reason?.contains("revision", ignoreCase = true) == true ||
+                error.reason?.contains("conflict", ignoreCase = true) == true -> GatewayOpResult.Conflict(error.currentRevision)
+            else -> GatewayOpResult.Failed(redact(error.message ?: "Gateway operation failed"))
+        }
+        else -> GatewayOpResult.Failed(redact(error.message ?: "Gateway operation failed"))
     }
 
     private fun current(): Connection = conn?.takeIf { it.handshakeDone }

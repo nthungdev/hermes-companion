@@ -6,11 +6,14 @@ import com.hermes.watch.protocol.GatewayDialect
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
+import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.OpenRequest
+import com.hermes.watch.protocol.ProjectSession
 import com.hermes.watch.protocol.ReplayCheckpoint
 import com.hermes.watch.protocol.ReplayPage
 import com.hermes.watch.protocol.RpcCall
 import com.hermes.watch.protocol.RuntimeDescription
+import com.hermes.watch.protocol.SessionMutationReceipt
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.WireApproval
@@ -24,7 +27,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The Hermes 1.0.x gateway contract, as pinned in `contract/v1/openrpc-pinned.json`:
@@ -95,6 +101,138 @@ internal object V1Dialect : GatewayDialect {
 
     override fun decodeCreatedSession(result: JsonElement?): String =
         decodeResult(V1Names.SESSION_CREATE, SessionCreateResult.serializer(), result).sessionId
+
+    override fun listProjects() = RpcCall(V1Names.PROJECTS_LIST, JsonObject(emptyMap()))
+
+    override fun decodeProjects(result: JsonElement?): List<GatewayProject> {
+        val projects = (result as? JsonObject)?.get("projects") as? JsonArray
+            ?: throw malformed(V1Names.PROJECTS_LIST)
+        return projects.map { entry ->
+            val project = entry as? JsonObject ?: throw malformed(V1Names.PROJECTS_LIST)
+            val id = string(project, "id", V1Names.PROJECTS_LIST)
+            val name = string(project, "name", V1Names.PROJECTS_LIST)
+            val archivedValue = project["archived"]
+            val archived = when (archivedValue) {
+                null -> false
+                is JsonPrimitive -> archivedValue.booleanOrNull ?: throw malformed(V1Names.PROJECTS_LIST)
+                else -> throw malformed(V1Names.PROJECTS_LIST)
+            }
+            GatewayProject(id, name, optionalString(project, "primary_path", V1Names.PROJECTS_LIST))
+                .takeUnless { archived }
+        }.filterNotNull()
+    }
+
+    override fun projectSessions(projectId: String) = RpcCall(
+        V1Names.PROJECT_SESSIONS,
+        JsonObject(mapOf("project_id" to JsonPrimitive(projectId))),
+    )
+
+    override fun decodeProjectSessions(result: JsonElement?): List<ProjectSession> {
+        val response = result as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
+        val projectValue = response["project"]
+        if (projectValue == null || projectValue == JsonNull) return emptyList()
+        val project = projectValue as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
+        val rows = linkedMapOf<String, ProjectSession>()
+        fun addRows(array: JsonArray?) {
+            array.orEmpty().forEach { entry ->
+                val row = entry as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
+                val id = string(row, "id", V1Names.PROJECT_SESSIONS)
+                val updatedAt = optionalNumber(row, "last_active", V1Names.PROJECT_SESSIONS)
+                    ?: optionalNumber(row, "started_at", V1Names.PROJECT_SESSIONS)
+                rows[id] = ProjectSession(
+                    id = id,
+                    title = optionalString(row, "title", V1Names.PROJECT_SESSIONS),
+                    updatedAtEpochMs = updatedAt?.let { (it * 1000).toLong() },
+                    preview = optionalString(row, "preview", V1Names.PROJECT_SESSIONS),
+                )
+            }
+        }
+        addRows(project["previewSessions"] as? JsonArray)
+        addRows(project["shelfSessions"] as? JsonArray)
+        val repos = project["repos"] as? JsonArray
+        repos.orEmpty().forEach { repoEntry ->
+            val repo = repoEntry as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
+            val groups = repo["groups"] as? JsonArray
+            groups.orEmpty().forEach { groupEntry ->
+                val group = groupEntry as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
+                addRows(group["sessions"] as? JsonArray)
+            }
+        }
+        val ids = project["sessionIds"] as? JsonArray ?: JsonArray(emptyList())
+        ids.forEach { idValue ->
+            val id = (idValue as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank)
+                ?: throw malformed(V1Names.PROJECT_SESSIONS)
+            rows.putIfAbsent(id, ProjectSession(id, null, null, null))
+        }
+        return rows.values.toList()
+    }
+
+    override fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean) = RpcCall(
+        V1Names.SESSION_CREATE,
+        JsonObject(
+            mapOf(
+                "project_id" to JsonPrimitive(projectId),
+                "cwd" to JsonPrimitive(cwd),
+                "cwd_explicit" to JsonPrimitive(cwdExplicit),
+                "source" to JsonPrimitive("gui"),
+            ),
+        ),
+    )
+
+    override fun decodeScopedSession(result: JsonElement?): String {
+        val body = result as? JsonObject ?: throw malformed(V1Names.SESSION_CREATE)
+        return string(body, "session_id", V1Names.SESSION_CREATE)
+    }
+
+    override fun mutateSession(sessionId: String, operation: String, payload: JsonObject, expectedRevision: Long, requestId: String) = RpcCall(
+        V1Names.SESSION_MUTATE,
+        JsonObject(
+            mapOf(
+                "session_id" to JsonPrimitive(sessionId),
+                "request_id" to JsonPrimitive(requestId),
+                "expected_revision" to JsonPrimitive(expectedRevision),
+                "operation" to JsonPrimitive(operation),
+                "payload" to payload,
+            ),
+        ),
+    )
+
+    override fun decodeMutation(result: JsonElement?, sessionId: String, operation: String, payload: JsonObject): SessionMutationReceipt {
+        val body = result as? JsonObject ?: throw malformed(V1Names.SESSION_MUTATE)
+        val actualId = optionalString(body, "session_id", V1Names.SESSION_MUTATE)
+        val actualOperation = optionalString(body, "operation", V1Names.SESSION_MUTATE)
+        val revision = (body["revision"] as? JsonPrimitive)?.longOrNull
+        if (actualId != sessionId || actualOperation != operation || revision == null) throw malformed(V1Names.SESSION_MUTATE)
+        val title = optionalString(body, "title", V1Names.SESSION_MUTATE)
+        val archivedValue = body["archived"]
+        val archived = (archivedValue as? JsonPrimitive)?.booleanOrNull
+        if (operation == "rename" && title != (payload["title"] as? JsonPrimitive)?.content) throw malformed(V1Names.SESSION_MUTATE)
+        if (operation == "archive" && archived != (payload["archived"] as? JsonPrimitive)?.booleanOrNull) throw malformed(V1Names.SESSION_MUTATE)
+        return SessionMutationReceipt(
+            sessionId = actualId,
+            revision = revision,
+            archived = archived,
+            title = title,
+        )
+    }
+
+    private fun string(obj: JsonObject, key: String, method: String): String =
+        (obj[key] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank)
+            ?: throw malformed(method)
+
+    private fun optionalString(obj: JsonObject, key: String, method: String): String? = when (val value = obj[key]) {
+        null, JsonNull -> null
+        is JsonPrimitive -> value.takeIf(JsonPrimitive::isString)?.content ?: throw malformed(method)
+        else -> throw malformed(method)
+    }
+
+    private fun optionalNumber(obj: JsonObject, key: String, method: String): Double? = when (val value = obj[key]) {
+        null, JsonNull -> null
+        is JsonPrimitive -> value.contentOrNull?.toDoubleOrNull() ?: throw malformed(method)
+        else -> throw malformed(method)
+    }
+
+    private fun malformed(method: String) = GatewayException.Malformed("$method returned a malformed result")
 
     /** 1.0.3 rejects a per-prompt model, so [model] is not sent. */
     override fun submitPrompt(sessionId: String, text: String, model: String?, submissionId: String?) = RpcCall(

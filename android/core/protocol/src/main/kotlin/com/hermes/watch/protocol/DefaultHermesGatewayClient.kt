@@ -345,6 +345,24 @@ class DefaultHermesGatewayClient(
 
     override suspend fun cancelTurn(sessionId: String) = requireTransport().cancelTurn(sessionId)
 
+    override suspend fun listProjects(): GatewayOpResult<List<GatewayProject>> = projectOperation { it.listProjects() }
+
+    override suspend fun projectSessions(projectId: String): GatewayOpResult<List<ProjectSession>> =
+        projectOperation { it.projectSessions(projectId) }
+
+    override suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String> =
+        projectOperation { it.createScopedSession(projectId, cwd, cwdExplicit) }
+
+    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+        projectOperation { it.rename(sessionId, title, expectedRevision, requestId) }
+
+    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+        projectOperation { it.setArchived(sessionId, archived, expectedRevision, requestId) }
+
+    private suspend fun <T> projectOperation(
+        invoke: suspend (GatewayTransport) -> GatewayOpResult<T>,
+    ): GatewayOpResult<T> = transport?.let { invoke(it) } ?: GatewayOpResult.Failed("Not connected")
+
     private fun requireTransport(): GatewayTransport = transport ?: throw IllegalStateException("Not connected")
 
     companion object {
