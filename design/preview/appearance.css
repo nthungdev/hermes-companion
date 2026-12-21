@@ -1,0 +1,36 @@
+.appearance{display:flex;justify-content:center;align-items:center;gap:18px;font:14px var(--family-ui);margin:0 auto 6px;color:#242443;min-height:42px}
+.appearance label{display:flex;align-items:center;gap:6px}
+.appearance select{background:white;border:1px solid #c4c6de;border-radius:20px;padding:0 9px;font:inherit;color:inherit;min-height:36px;cursor:pointer}
+.appearance input{flex:none;width:18px;height:18px;accent-color:#3932c1}
+.appearance [type=color]{width:44px;height:36px;border:0;background:none;cursor:pointer;padding:0}
+.appearance [hidden],.embedded .appearance,body:has(article.watch) .appearance,.wire .appearance,body:has(#a.wire) .appearance{display:none}
+@media(max-width:480px){
+ .appearance{font-size:12px;gap:7px}
+ .appearance label{gap:2px}
+ .appearance [type=color]{width:32px}
+}
+.workspace:not(.embedded) main #a:not(.wire){height:clamp(480px,calc(100dvh - 192px),890px)}
+@media(max-width:759px){
+ .workspace:not(.embedded) main #a:not(.wire){height:calc(100dvh - 165px);min-height:355px}
+}
+body:not(.embedded,.wire) article:not(.watch){color-scheme:dark}
+:root[data-mode=light] body:not(.wire) article:not(.watch),:root[data-mode=light] #a select{color-scheme:light}
+#a:not(.wire) .destinations{background:var(--phone-panel)}
+#a:not(.wire) .destinations [aria-pressed=true]{background:var(--phone-selection)}
+#a:not(.wire) .suggestions button{color:var(--phone-secondary);border-color:var(--phone-secondary)}
+#a:not(.wire) .artifact pre{border-color:var(--line)}
+#a:not(.wire) .change{border:1px solid var(--line)}
+#a:not(.wire) .brief-link{color:var(--phone-action)}
+:root:not([data-mode=light]) #a:not(.wire) .brief-link{color:var(--phone-secondary)}
+#a:not(.wire) .prefs .portrait{border-color:var(--phone-secondary)}
+#a:not(.wire) .project-filter select{background:var(--phone-panel)}
+#a:not(.wire) .destinations b{background:var(--status-badge);color:var(--status-on-badge)}
+#a:not(.wire) dialog input{accent-color:var(--phone-action)}
+#a:not(.wire) .desk .stop{background:var(--phone-on-action)}
+article.watch{--good:var(--palette-mint)}
+body.wire article.watch{--good:#444}
+#a .routine-options{display:flex;flex-wrap:wrap;margin:6px 0;gap:8px}
+#a .routine-options button{font-size:14px;padding:0 14px;border-radius:22px;background:var(--panel);color:var(--ink)}
+#a .routines details p{font:14px/1.5 var(--family-ui);margin:12px 0}
+#a dialog select{background:var(--panel);border:1px solid var(--line);color:var(--ink);font:inherit;padding:8px;border-radius:10px}
+#a .routines details[open]{padding-bottom:10px}
