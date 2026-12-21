@@ -17,12 +17,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -268,7 +271,11 @@ fun Modifier.hermesSelectedFill(
     shape: Shape = RoundedCornerShape(14.dp),
 ): Modifier = if (selected) this.background(fill, shape) else this
 
-/** Draws a visible focus ring outside the element bounds without shifting layout. */
+/**
+ * Draws a visible focus ring outside the element bounds without shifting layout.
+ * [offset] is the transparent gap between the element edge and the inner edge of the stroke
+ * (matching CSS `outline-offset`), so the centered [Stroke] path sits at `offset + width / 2`.
+ */
 fun Modifier.hermesFocusRing(
     focused: Boolean,
     color: Color,
@@ -282,17 +289,47 @@ fun Modifier.hermesFocusRing(
         drawContent()
         val strokePx = width.toPx()
         val offsetPx = offset.toPx()
-        val outset = Size(size.width + offsetPx * 2f, size.height + offsetPx * 2f)
-        val outline = shape.createOutline(outset, layoutDirection, this)
-        translate(left = -offsetPx, top = -offsetPx) {
-            drawOutline(
-                outline = outline,
-                color = color,
-                style = Stroke(width = strokePx),
-            )
+        val centerOutsetPx = offsetPx + strokePx / 2f
+        when (val base = shape.createOutline(size, layoutDirection, this)) {
+            is Outline.Rounded -> {
+                val r = base.roundRect
+                val expanded = RoundRect(
+                    left = r.left - centerOutsetPx,
+                    top = r.top - centerOutsetPx,
+                    right = r.right + centerOutsetPx,
+                    bottom = r.bottom + centerOutsetPx,
+                    topLeftCornerRadius = expandCorner(r.topLeftCornerRadius, centerOutsetPx),
+                    topRightCornerRadius = expandCorner(r.topRightCornerRadius, centerOutsetPx),
+                    bottomRightCornerRadius = expandCorner(r.bottomRightCornerRadius, centerOutsetPx),
+                    bottomLeftCornerRadius = expandCorner(r.bottomLeftCornerRadius, centerOutsetPx),
+                )
+                drawOutline(
+                    outline = Outline.Rounded(expanded),
+                    color = color,
+                    style = Stroke(width = strokePx),
+                )
+            }
+            else -> {
+                val outset = Size(size.width + centerOutsetPx * 2f, size.height + centerOutsetPx * 2f)
+                val outline = shape.createOutline(outset, layoutDirection, this)
+                translate(left = -centerOutsetPx, top = -centerOutsetPx) {
+                    drawOutline(
+                        outline = outline,
+                        color = color,
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
         }
     }
 }
+
+private fun expandCorner(radius: CornerRadius, deltaPx: Float): CornerRadius =
+    if (radius.x > 0f || radius.y > 0f) {
+        CornerRadius((radius.x + deltaPx).coerceAtLeast(0f), (radius.y + deltaPx).coerceAtLeast(0f))
+    } else {
+        radius
+    }
 
 /** Renders a watch status role with a dot indicator and mandatory text label. */
 @Composable
