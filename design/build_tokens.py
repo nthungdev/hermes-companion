@@ -30,6 +30,8 @@ def compile_tokens(source):
     for group, entries in source.items():
         if group.startswith('$'):
             continue
+        if '$type' not in entries:
+            raise ValueError(f'Token group {group!r} is missing $type')
         for name, token in entries.items():
             if not name.startswith('$'):
                 tokens[f'{group}.{name}'] = (entries['$type'], token['$value'])
@@ -52,6 +54,9 @@ def compile_tokens(source):
         lines.append(f'  --{name}: {value};')
     lines.extend(['}', ':root[data-mode="light"] {'])
     for group, base in [('light', 'phone'), ('dayStatus', 'status')]:
+        for required in (group, base):
+            if required not in source:
+                raise ValueError(f'Missing required token group {required!r}')
         if source[group].keys() != source[base].keys():
             raise ValueError(f'{group} must cover all {base} roles')
         for key in source[group]:
