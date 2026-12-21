@@ -251,12 +251,6 @@ function addRoutine(title,schedule,brief=false){
  if(brief)add('Artwork',()=>{
    showSheet('Brief artwork',[['Display preference for this device. Changing the cover leaves the schedule untouched.']])
    dialog.append(coverPicker())
- const alertsRow=document.createElement('label')
- alertsRow.innerHTML='In-app alerts<input type="checkbox">'
- const toggle=alertsRow.querySelector('input')
- toggle.checked=alerts
- toggle.onchange=()=>{alerts=toggle.checked;if(!alerts)$('.notice').hidden=true}
- dialog.append(alertsRow)
  })
  add('Remove',()=>showSheet('Remove '+title+'?',[
    ['This only removes the sample schedule. Previous chats and open requests stay available.'],
