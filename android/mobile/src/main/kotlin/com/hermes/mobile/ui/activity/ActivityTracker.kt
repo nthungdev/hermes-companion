@@ -244,10 +244,8 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
                     request = existing.copy(
                         raw = request,
                         status = RequestStatus.OPEN,
-                        // A repeat starts over. A send still in flight belongs to the request it was claimed on.
-                        sending = false,
-                        pendingDecision = null,
-                        claim = null,
+                        // A repeat keeps the claim of a send still in flight, so no second reply can leave. The send
+                        // settles the request: accepted closes it, a confirmed failure leaves it open for one retry.
                         reconcile = false,
                         epoch = event.replayEpoch ?: existing.epoch,
                         generation = link.generation,

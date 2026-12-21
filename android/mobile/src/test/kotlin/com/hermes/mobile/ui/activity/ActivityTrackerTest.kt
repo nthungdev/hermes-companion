@@ -502,15 +502,18 @@ class ActivityTrackerTest {
     }
 
     @Test
-    fun repeatedRequestStartsANewClaimSoAnOldSendCannotCloseIt() {
+    fun repeatedRequestKeepsTheClaimOfASendStillInFlight() {
         openRequest()
         val token = claimToken()
         tracker.onEvent(resolved(null))
         tracker.onEvent(requested(seq = 6))
 
-        assertEquals(false, approval.sending)
-        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
+        assertEquals(true, approval.sending)
         assertEquals(RequestStatus.OPEN, approval.status)
+        assertEquals(0, tracker.state.value.actionableCount)
+        assertEquals(DecisionResult.AlreadyResolved, claimResult(ApprovalDecision.DECLINE))
+
+        assertEquals(RequestStatus.OPEN, tracker.settleFailed(key, token))
         assertEquals(1, tracker.state.value.actionableCount)
     }
 

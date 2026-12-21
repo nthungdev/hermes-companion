@@ -261,27 +261,135 @@ class ChatActivityTest {
         assertEquals(1, activity.state.value.actionableCount)
     }
 
-    @Test
-    fun delayedDecisionCannotCloseAReopenedRequestOnTheSameProfile() = runTest {
-        val gate = CompletableDeferred<Unit>()
-        send = { gate.await() }
-        val delayed = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
-        runCurrent()
-
-        // The socket drops mid-send and the gateway repeats the request on the new connection.
-        tracker.onEvent(TurnEvent.ApprovalResolved("s1", "t1", "r1", null))
-        tracker.onConnection(ConnectionState.Disconnected)
-        tracker.onConnection(ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, "e1", false, 1))
+    private fun repeatRequest(epoch: String = "e1", seq: Long = 6) {
         tracker.onEvent(
             TurnEvent.ApprovalRequested(
-                "s1", "t1", ApprovalRequest("r1", "s1", "t1", "calendar.update", "Move standup", "{}", true), 6, "e1",
+                "s1", "t1", ApprovalRequest("r1", "s1", "t1", "calendar.update", "Move standup", "{}", true), seq, epoch,
             ),
         )
+    }
+
+    private fun reconnect(epoch: String = "e2", generation: Long = 2) {
+        tracker.onConnection(ConnectionState.Disconnected)
+        tracker.onConnection(ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, epoch, false, generation))
+    }
+
+    @Test
+    fun repeatedOpenRequestDuringAnInFlightSendDoesNotAllowASecondReply() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        repeatRequest()
+
+        assertTrue(approval.sending)
+        assertEquals(0, activity.state.value.actionableCount)
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(1, sent.size)
+
         gate.complete(Unit)
-        delayed.await()
+        assertEquals(DecisionResult.Sent, first.await())
+        assertEquals(RequestStatus.DECIDED, approval.status)
+        assertEquals(ApprovalDecision.ALLOW_ONCE, approval.decision)
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(listOf("r1" to ApprovalDecision.ALLOW_ONCE), sent)
+    }
+
+    @Test
+    fun repeatAfterReconnectDuringAnInFlightSendDoesNotAllowASecondReply() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        reconnect()
+        repeatRequest(epoch = "e2", seq = 1)
+
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(1, sent.size)
+        gate.complete(Unit)
+        assertEquals(DecisionResult.Sent, first.await())
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun withdrawalAndRepeatDuringAnInFlightSendDoNotAllowASecondReply() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        tracker.onEvent(TurnEvent.ApprovalResolved("s1", "t1", "r1", null))
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+        repeatRequest()
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+
+        gate.complete(Unit)
+        first.await()
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun confirmedFailureAfterARepeatLeavesTheRequestOpenForOneRetry() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = {
+            gate.await()
+            throw IOException("closed")
+        }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+        reconnect()
+        repeatRequest(epoch = "e2", seq = 1)
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+
+        gate.complete(Unit)
+        assertEquals(UnavailableReason.SEND_FAILED, (first.await() as DecisionResult.Unavailable).reason)
 
         assertEquals(RequestStatus.OPEN, approval.status)
-        assertFalse(approval.sending)
         assertEquals(1, activity.state.value.actionableCount)
+        send = {}
+        assertEquals(DecisionResult.Sent, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(listOf("r1" to ApprovalDecision.ALLOW_ONCE, "r1" to ApprovalDecision.DECLINE), sent)
+    }
+
+    @Test
+    fun failureAfterTheConnectionDroppedStaysBlockedUntilTheGatewayRepeatsTheRequest() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = {
+            gate.await()
+            throw IOException("closed")
+        }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+        tracker.onConnection(ConnectionState.Disconnected)
+        gate.complete(Unit)
+        first.await()
+
+        assertEquals(DecisionResult.Unavailable(UnavailableReason.OFFLINE), activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        tracker.onConnection(ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, "e1", false, 1))
+        assertEquals(DecisionResult.Stale, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        repeatRequest()
+        send = {}
+        assertEquals(DecisionResult.Sent, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun explicitWithdrawalWithoutARepeatNeverAllowsARetry() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = {
+            gate.await()
+            throw IOException("closed")
+        }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+        tracker.onEvent(TurnEvent.ApprovalResolved("s1", "t1", "r1", null))
+        gate.complete(Unit)
+
+        assertEquals(DecisionResult.AlreadyResolved, first.await())
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        assertEquals(1, sent.size)
     }
 }
