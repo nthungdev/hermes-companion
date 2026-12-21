@@ -88,7 +88,15 @@ def check_contrast(values):
             pairs.extend((role, device + '.' + bg) for bg in backgrounds)
     ratios = []
     for fg, bg in pairs:
-        low, high = sorted(luminance(values[key]) for key in (fg, bg))
+        colors = []
+        for key in (fg, bg):
+            if key not in values:
+                raise ValueError(f'Missing contrast token {key!r}')
+            color = values[key]
+            if not isinstance(color, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+                raise ValueError(f'Contrast token {key!r} must be a 6-digit hex color, got {color!r}')
+            colors.append(color)
+        low, high = sorted(luminance(color) for color in colors)
         ratio = (high + .05) / (low + .05)
         if ratio < 4.5:
             raise ValueError(f'{fg} on {bg} has insufficient contrast at {ratio:.2f}')
