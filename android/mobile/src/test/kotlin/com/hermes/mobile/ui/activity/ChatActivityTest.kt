@@ -452,4 +452,21 @@ class ChatActivityTest {
         assertEquals(DecisionResult.Sent, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
         assertEquals(2, sent.size)
     }
+
+    @Test
+    fun cancellationAfterTheSendReturnedStillSettlesTheClaim() = runTest {
+        // The send returns normally, and the caller is cancelled before decide continues. Nothing suspends between the
+        // send returning and the claim settling, so the cancellation is only seen after the request is settled.
+        var caller: kotlinx.coroutines.Job? = null
+        send = { caller!!.cancel() }
+        val deferred = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        caller = deferred
+        runCurrent()
+
+        assertEquals(RequestStatus.DECIDED, approval.status)
+        assertEquals(ApprovalDecision.ALLOW_ONCE, approval.decision)
+        assertFalse(approval.sending)
+        assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(1, sent.size)
+    }
 }
