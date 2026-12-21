@@ -27,25 +27,55 @@ def parse_kotlin_colors(path):
     }
 
 
-def parse_data_class_dp(path, class_name):
-    text = path.read_text()
-    match = re.search(rf'data class {re.escape(class_name)}\((.*?)\)', text, re.S)
+def extract_constructor_body(text, class_name):
+    match = re.search(rf'data class {re.escape(class_name)}\s*\(', text)
     if not match:
-        raise ValueError(f'Missing data class {class_name} in {path}')
+        raise ValueError(f'Missing data class {class_name}')
+    start = match.end()
+    depth = 1
+    i = start
+    in_string = False
+    while i < len(text) and depth > 0:
+        ch = text[i]
+        if ch == '\\' and in_string:
+            i += 2
+            continue
+        if ch == '"':
+            in_string = not in_string
+        elif not in_string:
+            if ch == '/' and i + 1 < len(text):
+                nxt = text[i + 1]
+                if nxt == '/':
+                    newline = text.find('\n', i + 2)
+                    i = len(text) if newline == -1 else newline + 1
+                    continue
+                if nxt == '*':
+                    end_comment = text.find('*/', i + 2)
+                    i = len(text) if end_comment == -1 else end_comment + 2
+                    continue
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0:
+                    return text[start:i]
+        i += 1
+    raise ValueError(f'Unclosed constructor for data class {class_name}')
+
+
+def parse_data_class_dp(path, class_name):
+    body = extract_constructor_body(path.read_text(), class_name)
     return {
         name: int(value)
-        for name, value in re.findall(r'\bval\s+(\w+)\s*:\s*Dp\s*=\s*(\d+)\.dp', match.group(1))
+        for name, value in re.findall(r'\bval\s+(\w+)\s*:\s*Dp\s*=\s*(\d+)\.dp', body)
     }
 
 
 def parse_data_class_ms(path, class_name):
-    text = path.read_text()
-    match = re.search(rf'data class {re.escape(class_name)}\((.*?)\)', text, re.S)
-    if not match:
-        raise ValueError(f'Missing data class {class_name} in {path}')
+    body = extract_constructor_body(path.read_text(), class_name)
     return {
         name: int(value)
-        for name, value in re.findall(r'\bval\s+(\w+)Ms\s*:\s*Int\s*=\s*(\d+)', match.group(1))
+        for name, value in re.findall(r'\bval\s+(\w+)Ms\s*:\s*Int\s*=\s*(\d+)', body)
     }
 
 
