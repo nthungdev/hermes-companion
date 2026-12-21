@@ -32,6 +32,7 @@ import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnEventDelivery
 import com.hermes.watch.protocol.TurnPhase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -671,7 +672,12 @@ class ChatViewModelPersistenceTest {
                 ),
             ),
         )
-        val gateway = ReplayGateway(canResume = false, delegate = delegate)
+        val releaseTranscript = CompletableDeferred<Unit>()
+        val gateway = ReplayGateway(
+            canResume = false,
+            delegate = delegate,
+            onGetTranscript = { releaseTranscript.await() },
+        )
 
         withRepository { repository ->
             repository.saveChat(profile.id, targetSession, CachedHistory(cachedMessages))
@@ -691,8 +697,10 @@ class ChatViewModelPersistenceTest {
                 )
                 assertTrue(opened)
                 val cachedState = vm.state.first { it.sessionId == targetSession.id && it.messages.size == 2 }
+                assertTrue(cachedState.showingCached)
                 assertEquals(listOf("Check disk", "Cached reply"), cachedState.messages.map { it.text })
 
+                releaseTranscript.complete(Unit)
                 val refreshed = vm.state.first {
                     it.messages.lastOrNull()?.text == refreshedReply && !it.showingCached
                 }
@@ -985,6 +993,7 @@ class ChatViewModelPersistenceTest {
         transcripts: Map<String, SessionTranscript> = emptyMap(),
         private val delegate: FakeMobileGateway = FakeMobileGateway(transcripts = transcripts.toMutableMap()),
         private val onResume: suspend () -> Unit = {},
+        private val onGetTranscript: suspend () -> Unit = {},
     ) : MobileGateway by delegate {
         private val _deliveries = MutableSharedFlow<TurnEventDelivery>(extraBufferCapacity = 32)
         val resumeRequests = mutableListOf<Triple<String, String, TurnCursor?>>()
@@ -1009,6 +1018,7 @@ class ChatViewModelPersistenceTest {
 
         override suspend fun getTranscript(sessionId: String): SessionTranscript {
             transcriptRequests += sessionId
+            onGetTranscript()
             return delegate.getTranscript(sessionId)
         }
     }
