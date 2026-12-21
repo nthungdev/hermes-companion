@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hermes Companion · Wireframes</title>
+<style>
+*{box-sizing:border-box}
+body{max-width:1180px;margin:0 auto;padding:clamp(16px,4vw,50px);background:#f4f5f7;color:#191e37;font:16px/1.5 system-ui}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:14px}
+h1{font:clamp(32px,5vw,54px) Georgia,serif;letter-spacing:-1.6px;margin:36px 0 8px}
+h2{font-size:19px;margin:40px 0 16px}
+p{margin:0;color:#525669;max-width:68ch}
+a{color:#303ab1;text-underline-offset:4px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:20px}
+section a{color:inherit;text-decoration:none;border-top:1px solid #b1b5c6;padding-top:12px;display:flex;flex-direction:column}
+section a:hover b{text-decoration:underline}
+b{font-size:15px}
+section p{font-size:14px;padding:6px 0 16px}
+div{margin-top:auto;position:relative;overflow:hidden;aspect-ratio:390/844;border:1px solid #b1b5c6;border-radius:16px;background:white}
+.watch div{aspect-ratio:1;border-radius:50%}
+img{width:100%;display:block}
+</style>
+<header><strong>Hermes Companion</strong><a href="workspace.html">Open interactive prototype</a></header>
+<nav><a href="system.html">Design guide</a> · <a href="workspace.html?theme=light">Light</a> · <a href="workspace.html?theme=light&amp;seed=%23008978">Dynamic</a> · <a href="workspace.html?size=cover">Cover</a> · <a href="workspace.html?size=fold">Unfolded</a> · <a href="workspace.html?size=duo">iPhone Duo</a> · <a href="setup.html?view=wrist">Wear OS</a></nav>
+<h1>Hermes Companion flows</h1>
+<p>Open a screen to try the flow. Switch between cover and unfolded layouts without losing the current chat. Select Core only to preview the app without optional gateway methods.</p>
+<main></main>
+<script>
+const groups=[
+ ['Connect a gateway',[
+ ['welcome','Welcome','Try sample chats or start setup.'],
+ ['connect','Connection method','Choose a sample host or a QR code.'],
+ ['signin','Browser sign-in','Confirm the host before continuing.'],
+ ['scan','QR review','Review the scanned profile before saving.']]],
+ ['Manage a connection',[
+ ['gateways','Saved gateways','Inspect and switch profiles.'],
+ ['profile','Profile details','Check authentication and test connectivity.'],
+ ['expired','Sign in again','Recover an expired phone session.'],
+ ['unreachable','Unavailable gateway','Choose a different host after a failed test.']]],
+ ['Review a request',[
+ ['brief','Morning brief','Follow the proposed action into the request.'],
+ ['tasks','Tasks','Choose an item by what needs your attention.'],
+ ['approval','Review','Inspect the request. Decide once, then wait for the result.']]],
+ ['Recover a request',[
+ ['offline','Connection lost','Reconnect to check the open request. Keep any draft while the gateway checks.'],
+ ['withdrawn','Cancelled request','Inspect the original request without stale approval buttons.'],
+ ['unknown','Result unknown','Check for the original result without repeating the calendar update.'],
+ ['failed','Tool failure','Show the reason for failure and keep the original meeting time.']]],
+ ['Projects and activity',[
+ ['project','Project draft','Start a chat in Companion app. Tap the project name to see its folder.'],
+ ['details','Chat details','Rename a chat or archive it. Open its details again to restore it.'],
+ ['activity','Tool activity','Inspect the checks that finished before a reply stopped.'],
+ ['alert','In-app alert','Open the original request before deciding.']]],
+ ['Continue a conversation',[
+ ['history','Chat history','Search within the active gateway. Filter by project when available.'],
+ ['new','New chat','Start with a suggested question or your own draft.'],
+ ['add','Add to chat','Choose an attachment, skill or connection from the composer.'],
+ ['voice','Dictation','Edit a transcript before sending. Reopen the compact voice row.']]],
+ ['Manage devices and preferences',[
+ ['settings','Settings','Tap the avatar to adjust reading preferences or open a watch chat.'],
+ ['watch','Watch handoff','Continue the same conversation and inspect its notes.'],
+ ['http','HTTP only','Continue in text chat or try WebSocket to check approvals.'],
+ ['tasks&core','Core only','Keep local activity visible without a schedule listing.']]],
+ ['Set up Wear OS',[
+ ['pair','Paired devices','Check whether the selected profile can sync.'],
+ ['missing','Watch unavailable','Refresh the list of paired watches.'],
+ ['sync','Sync confirmation','Confirm the destination and gateway.'],
+ ['synced','Setup complete','Open the watch after confirmation.']]],
+ ['Use the watch',[
+ ['wrist','Watch home','Choose voice, a quick prompt or a pending request.'],
+ ['listening','Voice input','Finish or cancel a simulated voice prompt.'],
+ ['reply','Continue on phone','Open the walk conversation in the phone preview.'],
+ ['watchReview','Watch approval','Review details, decide and wait for the tool result.']]]
+]
+
+let n=0
+for(const [title,items] of groups){
+ const heading=document.createElement('h2')
+ heading.textContent=title
+ const group=document.createElement('section')
+ document.querySelector('main').append(heading,group)
+ for(const [view,name,description] of items){
+   const link=document.createElement('a')
+   const setup=['welcome','connect','signin','scan','gateways','profile','expired','unreachable','pair','missing','sync','synced','wrist','listening','reply','watchReview'].includes(view)
+   link.href=(setup?'setup':'workspace')+'.html?wire&size=cover&view='+view
+   if(['wrist','listening','reply','watchReview'].includes(view))link.className='watch'
+   link.innerHTML=`<b>${String(++n).padStart(2,'0')} · ${name}</b><p>${description}</p><div><img alt="" src="frames/${view.replace('&','-')}.png"></div>`
+   group.append(link)
+
+ }
+}
+</script>
+</html>
