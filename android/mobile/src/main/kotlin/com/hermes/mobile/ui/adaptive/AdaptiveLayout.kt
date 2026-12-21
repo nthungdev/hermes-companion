@@ -32,10 +32,48 @@ object ReadableWidth {
     val Chat: Dp = 760.dp
 }
 
+/** Where the single Chat/Tasks workspace navigation control renders. */
+enum class WorkspaceNavPlacement {
+    /** Centered in the workspace top bar (cover, compact phone, or tabletop posture). */
+    TOP_BAR,
+
+    /** Below the agent header inside the left history sidebar (unfolded, book, tablet). */
+    SIDEBAR,
+
+    /** Hidden while a docked soft keyboard occupies a short window in landscape. */
+    HIDDEN,
+}
+
 /**
- * The navigation for a window: a bar under 600dp, a rail from 600dp and a permanent drawer on wide expanded
- * windows from [WindowWidths.DRAWER]. A tabletop posture keeps the rail, because a bar would sit below the
- * hinge next to the composer.
+ * Selects the single placement of Chat/Tasks navigation for [info] and soft keyboard visibility.
+ * Two-pane layouts (medium width and wider, excluding tabletop) place navigation in the left sidebar.
+ * Compact and tabletop layouts place it once in the top bar. Short landscape windows hide it while a
+ * docked keyboard is visible so the composer and transcript keep usable height.
+ */
+fun workspaceNavPlacementFor(
+    info: WindowAdaptiveInfo,
+    imeVisible: Boolean = false,
+): WorkspaceNavPlacement {
+    val shortWindow = !info.windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+    if (imeVisible && shortWindow) return WorkspaceNavPlacement.HIDDEN
+    return if (chatPanesDirective(info).maxHorizontalPartitions > 1) {
+        WorkspaceNavPlacement.SIDEBAR
+    } else {
+        WorkspaceNavPlacement.TOP_BAR
+    }
+}
+
+/** Test tag identifying the active workspace navigation placement. */
+val WorkspaceNavPlacement.tag: String
+    get() = when (this) {
+        WorkspaceNavPlacement.TOP_BAR -> "workspace-nav-topbar"
+        WorkspaceNavPlacement.SIDEBAR -> "workspace-nav-sidebar"
+        WorkspaceNavPlacement.HIDDEN -> "workspace-nav-hidden"
+    }
+
+/**
+ * Legacy Material navigation-suite mapping retained for callers and tests migrating to
+ * [workspaceNavPlacementFor].
  */
 fun navigationTypeFor(info: WindowAdaptiveInfo): NavigationSuiteType {
     val size = info.windowSizeClass
@@ -48,9 +86,7 @@ fun navigationTypeFor(info: WindowAdaptiveInfo): NavigationSuiteType {
 }
 
 /**
- * The navigation while the keyboard is open. A phone hides it: the bar would sit between the composer and the
- * keyboard, and in landscape the rail is cut off while the keyboard leaves the chat almost no height. Windows
- * of medium height or more keep their navigation.
+ * Legacy keyboard navigation helper retained for callers migrating to [workspaceNavPlacementFor].
  */
 fun navigationTypeWhileTyping(type: NavigationSuiteType, info: WindowAdaptiveInfo, imeVisible: Boolean): NavigationSuiteType {
     if (!imeVisible) return type
