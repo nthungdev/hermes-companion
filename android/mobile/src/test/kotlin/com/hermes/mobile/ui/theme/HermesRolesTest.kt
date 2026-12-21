@@ -1,6 +1,7 @@
 package com.hermes.mobile.ui.theme
 
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
@@ -59,6 +60,89 @@ class HermesRolesTest {
             }
         }
         assertTrue("Role contrast below 4.5:1:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun allPresetsAndSimulatedDynamicSeedsPassRoleContrast() {
+        val presetRoles = AccentPreset.entries.flatMap { preset ->
+            listOf(
+                Triple("${preset.name} light", false, AppearanceSettings(mode = ThemeMode.LIGHT, colors = ColorSource.Preset(preset))),
+                Triple("${preset.name} dark", true, AppearanceSettings(mode = ThemeMode.DARK, colors = ColorSource.Preset(preset))),
+                Triple("${preset.name} pureBlack", true, AppearanceSettings(mode = ThemeMode.DARK, colors = ColorSource.Preset(preset), pureBlack = true)),
+            ).map { (name, dark, settings) ->
+                val scheme = hermesColorScheme(preset, dark = dark, pureBlack = settings.pureBlack)
+                name to resolveHermesRoles(scheme, settings, dark = dark, dynamicActive = false)
+            }
+        }
+        val dynamicDark = resolveHermesRoles(
+            scheme = darkColorScheme(
+                primary = Color(0xFF4FD8C4),
+                onPrimary = Color(0xFF003731),
+                background = Color(0xFF0E1513),
+                surfaceContainerLow = Color(0xFF161D1B),
+                surfaceContainer = Color(0xFF1A211F),
+                secondaryContainer = Color(0xFF2B4D47),
+                onSecondaryContainer = Color(0xFFD5F7F0),
+                onSurface = Color(0xFFDEE4E1),
+                onSurfaceVariant = Color(0xFFBFC9C5),
+                outlineVariant = Color(0xFF3F4946),
+            ),
+            settings = AppearanceSettings(mode = ThemeMode.DARK, colors = ColorSource.Dynamic),
+            dark = true,
+            dynamicActive = true,
+        )
+        val dynamicLight = resolveHermesRoles(
+            scheme = lightColorScheme(
+                primary = Color(0xFF9C4128),
+                onPrimary = Color(0xFFFFFFFF),
+                background = Color(0xFFFFF8F6),
+                surfaceContainerLow = Color(0xFFFFF1ED),
+                surfaceContainer = Color(0xFFFCEAE5),
+                secondaryContainer = Color(0xFFFFDBD1),
+                onSecondaryContainer = Color(0xFF3B0901),
+                onSurface = Color(0xFF231917),
+                onSurfaceVariant = Color(0xFF53433F),
+                outlineVariant = Color(0xFFD8C2BC),
+            ),
+            settings = AppearanceSettings(mode = ThemeMode.LIGHT, colors = ColorSource.Dynamic),
+            dark = false,
+            dynamicActive = true,
+        )
+        val all = presetRoles + listOf("Dynamic dark (#008978)" to dynamicDark, "Dynamic light (#A53F25)" to dynamicLight)
+        val textFailures = all.flatMap { (name, r) ->
+            val grounds = listOf("background" to r.background, "sidebar" to r.sidebar, "panel" to r.panel)
+            val pairs = grounds.flatMap { (gName, bg) ->
+                listOf(
+                    Triple("text on $gName", r.text, bg),
+                    Triple("secondary on $gName", r.secondary, bg),
+                ) + r.status.all.map { (kind, fg) ->
+                    Triple("${kind.name} on $gName", fg, bg)
+                }
+            } + listOf(
+                Triple("onAction on action", r.onAction, r.action),
+                Triple("onSelectedFill on selectedFill", r.onSelectedFill, r.selectedFill),
+                Triple("selectedSupporting on selectedFill", r.selectedSupporting, r.selectedFill),
+                Triple("onBadge on badge", r.status.onBadge, r.status.badge),
+            )
+            pairs.mapNotNull { (pair, fg, bg) ->
+                val ratio = contrast(fg, bg)
+                if (ratio < 4.5) "$name: $pair is ${"%.2f".format(ratio)}:1" else null
+            }
+        }
+        val focusFailures = all.flatMap { (name, r) ->
+            listOf("background" to r.background, "sidebar" to r.sidebar, "panel" to r.panel).mapNotNull { (gName, bg) ->
+                val ratio = contrast(r.focusRing, bg)
+                if (ratio < 3.0) "$name: focusRing on $gName is ${"%.2f".format(ratio)}:1" else null
+            }
+        }
+        assertTrue(
+            "Preset/dynamic text contrast below 4.5:1:\n" + textFailures.joinToString("\n"),
+            textFailures.isEmpty(),
+        )
+        assertTrue(
+            "Preset/dynamic focusRing contrast below 3:1:\n" + focusFailures.joinToString("\n"),
+            focusFailures.isEmpty(),
+        )
     }
 
     @Test
