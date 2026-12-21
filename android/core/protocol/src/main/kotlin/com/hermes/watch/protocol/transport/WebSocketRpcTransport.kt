@@ -10,6 +10,7 @@ import com.hermes.watch.protocol.GatewayDialects
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayFeature
 import com.hermes.watch.protocol.GatewayFeatures
+import com.hermes.watch.protocol.GatewayMutationResult
 import com.hermes.watch.protocol.GatewayOpResult
 import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.GatewayHello
@@ -1001,10 +1002,10 @@ class WebSocketRpcTransport internal constructor(
         )
     }
 
-    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutateProjectSession(GatewayFeature.SESSION_RENAME, "rename", sessionId, expectedRevision, requestId, JsonObject(mapOf("title" to JsonPrimitive(title))))
 
-    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutateProjectSession(GatewayFeature.SESSION_ARCHIVE, "archive", sessionId, expectedRevision, requestId, JsonObject(mapOf("archived" to JsonPrimitive(archived))))
 
     private suspend fun mutateProjectSession(
@@ -1014,21 +1015,30 @@ class WebSocketRpcTransport internal constructor(
         expectedRevision: Long,
         requestId: String,
         payload: JsonObject,
-    ): GatewayOpResult<Unit> {
-        if (sessionId.isBlank() || expectedRevision < 0 || requestId.isBlank()) return GatewayOpResult.Malformed
-        if (operation == "rename" && (payload["title"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return GatewayOpResult.Malformed
-        if (!hasProjectFeature(feature)) return GatewayOpResult.Unavailable
+    ): GatewayMutationResult {
+        if (sessionId.isBlank() || expectedRevision < 0 || requestId.isBlank()) return GatewayMutationResult.Malformed
+        if (operation == "rename" && (payload["title"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()) return GatewayMutationResult.Malformed
+        if (!hasProjectFeature(feature)) return GatewayMutationResult.Unavailable
         return try {
-            if (!current().sessionAuthority) return GatewayOpResult.Unavailable
+            if (!current().sessionAuthority) return GatewayMutationResult.Unavailable
             val receipt = call(current(), dialect.mutateSession(sessionId, operation, payload, expectedRevision, requestId)) {
                 dialect.decodeMutation(it, sessionId, operation, payload)
             }
-            GatewayOpResult.Ok(Unit, receipt)
+            GatewayMutationResult.Confirmed(receipt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mapProjectFailure(e)
+            mapProjectMutationFailure(e)
         }
+    }
+
+    private fun mapProjectMutationFailure(error: Exception): GatewayMutationResult = when (val result = mapProjectFailure<Nothing>(error)) {
+        GatewayOpResult.Unavailable -> GatewayMutationResult.Unavailable
+        GatewayOpResult.Denied -> GatewayMutationResult.Denied
+        GatewayOpResult.Malformed -> GatewayMutationResult.Malformed
+        is GatewayOpResult.Conflict -> GatewayMutationResult.Conflict(result.currentRevision)
+        is GatewayOpResult.Failed -> GatewayMutationResult.Failed(result.redactedMessage)
+        is GatewayOpResult.Ok -> error("Mutation failure mapper cannot produce success")
     }
 
     private suspend fun <T> projectOperation(

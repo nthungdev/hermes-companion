@@ -353,11 +353,11 @@ class DefaultHermesGatewayClient(
     override suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String> =
         projectOperation { it.createScopedSession(projectId, cwd, cwdExplicit) }
 
-    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
-        projectOperation { it.rename(sessionId, title, expectedRevision, requestId) }
+    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult =
+        transport?.rename(sessionId, title, expectedRevision, requestId) ?: GatewayMutationResult.Failed("Not connected")
 
-    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
-        projectOperation { it.setArchived(sessionId, archived, expectedRevision, requestId) }
+    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayMutationResult =
+        transport?.setArchived(sessionId, archived, expectedRevision, requestId) ?: GatewayMutationResult.Failed("Not connected")
 
     private suspend fun <T> projectOperation(
         invoke: suspend (GatewayTransport) -> GatewayOpResult<T>,
