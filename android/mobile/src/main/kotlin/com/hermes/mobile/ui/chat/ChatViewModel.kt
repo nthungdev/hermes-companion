@@ -24,6 +24,13 @@ import com.hermes.mobile.notifications.ChatDestination
 import com.hermes.mobile.notifications.ChatGateway
 import com.hermes.mobile.notifications.ChatTurnNotifications
 import com.hermes.mobile.notifications.TurnResult
+import com.hermes.mobile.ui.activity.ActivityState
+import com.hermes.mobile.ui.activity.ActivityTracker
+import com.hermes.mobile.ui.activity.ChatActivity
+import com.hermes.mobile.ui.activity.DecisionResult
+import com.hermes.mobile.ui.activity.PhoneActivity
+import com.hermes.mobile.ui.activity.RequestKey
+import com.hermes.mobile.ui.activity.UnavailableReason
 import com.hermes.mobile.voice.MobileSpeechErrorKind
 import com.hermes.mobile.voice.MobileSpeechEvent
 import com.hermes.mobile.voice.MobileSpeechInput
@@ -207,6 +214,18 @@ class ChatViewModel internal constructor(
     private var handoffJob: Job? = null
     private var resumedSessionId: String? = null
     private val ignoredTurnIds = mutableSetOf<String>()
+    private val activityTracker = ActivityTracker()
+
+    /** Activity this client observed and the one function that answers a request. Chat and Tasks share it. */
+    val activity: PhoneActivity = object : PhoneActivity {
+        override val state: StateFlow<ActivityState> get() = chatActivity.state
+
+        override suspend fun decide(key: RequestKey, decision: ApprovalDecision): DecisionResult =
+            decideWithChatState(key, decision)
+    }
+    private val chatActivity = ChatActivity(activityTracker) { request, decision ->
+        profile.runForProfile { gateway.respondToApproval(request, decision) }
+    }
 
     init {
         viewModelScope.launch {
@@ -226,6 +245,8 @@ class ChatViewModel internal constructor(
                 if (connectedState != null) lastReplayGeneration = connectedState.replayGeneration
                 val replayLost = connectedState?.replayReset == true || epochMismatch || generationChanged
                 if (replayLost && current.liveTurn != null) streamGap = true
+                activityTracker.onConnection(connection)
+                if (replayLost && current.liveTurn != null) current.sessionId?.let(activityTracker::interrupt)
                 previous = connection
                 _state.update {
                     it.copy(
@@ -295,6 +316,7 @@ class ChatViewModel internal constructor(
 
     private fun setProfile(scope: GatewayProfileScope) {
         discardChatWork()
+        activityTracker.switchProfile(scope.cacheId ?: RequestKey.LOCAL_PROFILE)
         eventsJob?.cancel()
         profile = scope
         profileReady = false
@@ -700,6 +722,7 @@ class ChatViewModel internal constructor(
 
         finishTurn(result)
         val sessionId = current.sessionId ?: return
+        activityTracker.endTurn(sessionId, live.turnId, cancelled = result == TurnResult.Cancelled)
         val scope = profile
         cancellation = viewModelScope.launch {
             pendingSubmission?.join()
@@ -738,49 +761,68 @@ class ChatViewModel internal constructor(
     }
 
     internal fun respondToApproval(requestId: String, decision: ApprovalDecision) {
+        val sessionId = _state.value.sessionId ?: return
         val pending = _state.value.liveTurn?.pendingApproval ?: return
         if (pending.requestId != requestId || !pending.actionable || _state.value.respondingApproval) return
 
+        // Mark the card busy now: the coroutine below may not start before the caller looks.
         _state.update { it.copy(respondingApproval = true, errorMessage = null) }
-        val scope = profile
-        approvalResponse = viewModelScope.launch {
-            try {
-                scope.runForProfile { gateway.respondToApproval(pending, decision) }
-                ensureActive()
-                resolvedApprovalIds.add(requestId)
-                _state.update { current ->
-                    val live = current.liveTurn
-                    if (live?.pendingApproval !== pending) {
-                        return@update current
-                    }
-                    current.copy(
-                        respondingApproval = false,
-                        approvalDetailsExpanded = false,
-                        liveTurn = live.copy(
-                            phase = TurnPhase.THINKING,
-                            pendingApproval = null,
-                            statusLine = when (decision) {
-                                ApprovalDecision.ALLOW_ONCE -> "Allowed once"
-                                ApprovalDecision.ALWAYS_ALLOW_SESSION -> "Always allowed for session"
-                                ApprovalDecision.DECLINE -> "Declined"
-                            },
-                        ),
-                    )
+        val key = activityTracker.keyFor(sessionId, requestId)
+        approvalResponse = viewModelScope.launch { activity.decide(key, decision) }
+    }
+
+    /** Sends through [chatActivity] and keeps the open chat's approval card in step, whichever screen asked. */
+    private suspend fun decideWithChatState(key: RequestKey, decision: ApprovalDecision): DecisionResult {
+        val pending = _state.value.liveTurn?.pendingApproval
+            ?.takeIf { it.requestId == key.requestId && _state.value.sessionId == key.sessionId }
+        if (pending != null) _state.update { it.copy(respondingApproval = true, errorMessage = null) }
+        val result = try {
+            chatActivity.decide(key, decision)
+        } catch (e: CancellationException) {
+            _state.update { if (it.liveTurn?.pendingApproval === pending) it.copy(respondingApproval = false) else it }
+            throw e
+        }
+        coroutineContext.ensureActive()
+        if (pending == null) return result
+        if (result == DecisionResult.Sent) {
+            resolvedApprovalIds.add(key.requestId)
+            _state.update { current ->
+                val live = current.liveTurn
+                if (live?.pendingApproval !== pending) {
+                    return@update current
                 }
-                if (_state.value.liveTurn?.pendingApproval == null) notifications?.approvalChanged(null)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ensureActive()
-                _state.update {
-                    if (it.liveTurn?.pendingApproval !== pending) return@update it
-                    it.copy(
-                        respondingApproval = false,
-                        errorMessage = Redaction.redact(e.message ?: "Could not submit approval"),
-                    )
-                }
+                current.copy(
+                    respondingApproval = false,
+                    approvalDetailsExpanded = false,
+                    liveTurn = live.copy(
+                        phase = TurnPhase.THINKING,
+                        pendingApproval = null,
+                        statusLine = when (decision) {
+                            ApprovalDecision.ALLOW_ONCE -> "Allowed once"
+                            ApprovalDecision.ALWAYS_ALLOW_SESSION -> "Always allowed for session"
+                            ApprovalDecision.DECLINE -> "Declined"
+                        },
+                    ),
+                )
+            }
+            if (_state.value.liveTurn?.pendingApproval == null) notifications?.approvalChanged(null)
+        } else {
+            _state.update {
+                if (it.liveTurn?.pendingApproval !== pending) return@update it
+                it.copy(respondingApproval = false, errorMessage = result.userMessage())
             }
         }
+        return result
+    }
+
+    private fun DecisionResult.userMessage(): String? = when (this) {
+        is DecisionResult.Unavailable -> when (reason) {
+            UnavailableReason.OFFLINE -> "Reconnect to answer this request."
+            UnavailableReason.HTTP_ONLY -> "This request can't be answered over HTTP."
+            UnavailableReason.SEND_FAILED -> message
+        }
+        DecisionResult.Stale -> "This request is no longer current."
+        DecisionResult.AlreadyResolved, DecisionResult.Sent -> null
     }
 
     fun openSessionById(sessionId: String, title: String? = null) {
@@ -1320,6 +1362,7 @@ class ChatViewModel internal constructor(
         streamGap = true
         pendingEvents?.markIncomplete()
         _state.update { it.copy(liveTurn = live.copy(interrupted = true, pendingApproval = null), showingCached = true) }
+        _state.value.sessionId?.let(activityTracker::interrupt)
         syncSelectedChat(forceTranscript = true)
     }
 
@@ -1334,6 +1377,7 @@ class ChatViewModel internal constructor(
         pendingEvents = null
         streamGap = false
         resolvedApprovalIds.clear()
+        activityTracker.interruptAll()
         if (turnGateway != null || _state.value.isTurnActive) finishTurn(TurnResult.Cancelled)
     }
 
@@ -1397,6 +1441,7 @@ class ChatViewModel internal constructor(
             }
         }
 
+        activityTracker.onEvent(event)
         val previousApproval = live.pendingApproval
         if (previousApproval?.actionable == false &&
             event !is TurnEvent.ApprovalRequested && event !is TurnEvent.ApprovalResolved &&
@@ -1406,7 +1451,7 @@ class ChatViewModel internal constructor(
         }
         var shouldNotifyApproval = false
         if (event is TurnEvent.ApprovalRequested) {
-            if (event.request.requestId in resolvedApprovalIds) return
+            if (event.request.requestId in resolvedApprovalIds || activityTracker.isClosed(sessionId, event.request.requestId)) return
             if (previousApproval?.requestId == event.request.requestId) {
                 val becameActionable = !previousApproval.actionable && event.request.actionable
                 if (!becameActionable) return
