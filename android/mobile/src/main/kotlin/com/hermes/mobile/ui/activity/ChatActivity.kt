@@ -22,19 +22,18 @@ internal class ChatActivity(
     override val state: StateFlow<ActivityState> get() = tracker.state
 
     override suspend fun decide(key: RequestKey, decision: ApprovalDecision): DecisionResult {
-        val request = when (val claim = tracker.claim(key, decision)) {
-            is ActivityTracker.Claim.Refused -> return claim.result
-            is ActivityTracker.Claim.Granted -> claim.request
+        val claim = when (val claimed = tracker.claim(key, decision)) {
+            is ActivityTracker.Claim.Refused -> return claimed.result
+            is ActivityTracker.Claim.Granted -> claimed
         }
         try {
-            transport.send(request, decision)
+            transport.send(claim.request, decision)
         } catch (e: CancellationException) {
             // The reply may already have left. Wait for the gateway to confirm before offering the request again.
-            tracker.settleUncertain(key)
+            tracker.settleUncertain(key, claim.token)
             throw e
         } catch (e: Exception) {
-            tracker.settleFailed(key)
-            when (tracker.statusOf(key)) {
+            when (tracker.settleFailed(key, claim.token)) {
                 RequestStatus.OPEN -> Unit
                 null -> return DecisionResult.Stale
                 else -> return DecisionResult.AlreadyResolved
@@ -44,7 +43,7 @@ internal class ChatActivity(
                 Redaction.redact(e.message ?: "Could not submit approval"),
             )
         }
-        tracker.settleSent(key, decision)
+        tracker.settleSent(key, claim.token, decision)
         return DecisionResult.Sent
     }
 }

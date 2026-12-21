@@ -36,6 +36,9 @@ class ActivityTrackerTest {
         tracker.onEvent(requested(seq = 3))
     }
 
+    private fun claimToken(decision: ApprovalDecision = ApprovalDecision.ALLOW_ONCE): Long =
+        (tracker.claim(key, decision) as ActivityTracker.Claim.Granted).token
+
     private fun claimResult(decision: ApprovalDecision = ApprovalDecision.ALLOW_ONCE) =
         (tracker.claim(key, decision) as? ActivityTracker.Claim.Refused)?.result
 
@@ -65,8 +68,8 @@ class ActivityTrackerTest {
     @Test
     fun approvalAloneNeverReportsToolSuccess() {
         openRequest()
-        tracker.claim(key, ApprovalDecision.ALLOW_ONCE)
-        tracker.settleSent(key, ApprovalDecision.ALLOW_ONCE)
+        val token = claimToken()
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
 
         assertEquals(RequestStatus.DECIDED, approval.status)
         assertEquals(ToolOutcome.NONE, item.toolOutcome)
@@ -79,8 +82,8 @@ class ActivityTrackerTest {
         tracker.onConnection(connected())
         tracker.onEvent(TurnEvent.ToolStarted("s1", "t1", "c1", "calendar.update", null, seq = 2))
         tracker.onEvent(requested(seq = 3))
-        tracker.claim(key, ApprovalDecision.ALLOW_ONCE)
-        tracker.settleSent(key, ApprovalDecision.ALLOW_ONCE)
+        val token = claimToken()
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
         tracker.onEvent(TurnEvent.ToolFinished("s1", "t1", "other", "web_search", true, null, seq = 4))
         assertEquals(ToolOutcome.NONE, item.toolOutcome)
 
@@ -223,8 +226,8 @@ class ActivityTrackerTest {
     @Test
     fun requestDecidedHereCannotBeResurrectedByReplay() {
         openRequest()
-        tracker.claim(key, ApprovalDecision.ALLOW_ONCE)
-        tracker.settleSent(key, ApprovalDecision.ALLOW_ONCE)
+        val token = claimToken()
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
         tracker.onEvent(requested(seq = 8))
 
         assertEquals(RequestStatus.DECIDED, approval.status)
@@ -254,8 +257,7 @@ class ActivityTrackerTest {
     @Test
     fun failedSendReopensTheRequestForAnotherAttempt() {
         openRequest()
-        tracker.claim(key, ApprovalDecision.ALLOW_ONCE)
-        tracker.settleFailed(key)
+        tracker.settleFailed(key, claimToken())
 
         assertEquals(1, tracker.state.value.actionableCount)
         assertTrue(tracker.claim(key, ApprovalDecision.ALLOW_ONCE) is ActivityTracker.Claim.Granted)
@@ -404,11 +406,11 @@ class ActivityTrackerTest {
     @Test
     fun profileSwitchDoesNotLetOldDecisionLandOnNewState() {
         openRequest()
-        assertTrue(tracker.claim(key, ApprovalDecision.ALLOW_ONCE) is ActivityTracker.Claim.Granted)
+        val token = claimToken()
         tracker.switchProfile("p2")
         tracker.onConnection(connected())
         tracker.onEvent(requested())
-        tracker.settleSent(key, ApprovalDecision.ALLOW_ONCE)
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
 
         val other = tracker.state.value.items.single().approval!!
         assertEquals(RequestKey("p2", "s1", "r1"), other.key)
@@ -449,10 +451,10 @@ class ActivityTrackerTest {
     @Test
     fun sendSettlingAfterANewerRequestSupersededItDoesNotTouchTheNewRequest() {
         openRequest()
-        assertTrue(tracker.claim(key, ApprovalDecision.ALLOW_ONCE) is ActivityTracker.Claim.Granted)
+        val token = claimToken()
         tracker.onEvent(requested(id = "r2", seq = 5))
 
-        tracker.settleSent(key, ApprovalDecision.ALLOW_ONCE)
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
 
         assertEquals("r2", approval.key.requestId)
         assertEquals(RequestStatus.OPEN, approval.status)
@@ -460,5 +462,137 @@ class ActivityTrackerTest {
         assertTrue(tracker.isClosed("s1", "r1"))
         tracker.onEvent(requested(id = "r1", seq = 6))
         assertEquals("r2", approval.key.requestId)
+    }
+
+    @Test
+    fun delayedSettleAfterAProfileRoundTripLeavesTheFreshRequestOpenAndOpenToReplay() {
+        openRequest()
+        val token = claimToken()
+        tracker.switchProfile("p2")
+        tracker.switchProfile("p1")
+        tracker.onConnection(connected(epoch = "e2", generation = 2))
+        tracker.onEvent(requested(seq = 1, epoch = "e2"))
+
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertEquals(1, tracker.state.value.actionableCount)
+        assertEquals(false, tracker.isClosed("s1", "r1"))
+
+        assertEquals(null, tracker.settleFailed(key, token))
+        assertEquals(null, tracker.settleUncertain(key, token))
+        assertNull(approval.block)
+
+        // The fresh request is answered on its own claim and only then closes.
+        val fresh = claimToken(ApprovalDecision.DECLINE)
+        tracker.settleSent(key, fresh, ApprovalDecision.DECLINE)
+        assertEquals(RequestStatus.DECIDED, approval.status)
+        assertEquals(ApprovalDecision.DECLINE, approval.decision)
+        assertTrue(tracker.isClosed("s1", "r1"))
+    }
+
+    @Test
+    fun aClaimIsSettledOnlyOnce() {
+        openRequest()
+        val token = claimToken()
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
+
+        assertEquals(null, tracker.settleFailed(key, token))
+        assertEquals(RequestStatus.DECIDED, approval.status)
+        assertEquals(ApprovalDecision.ALLOW_ONCE, approval.decision)
+    }
+
+    @Test
+    fun repeatedRequestStartsANewClaimSoAnOldSendCannotCloseIt() {
+        openRequest()
+        val token = claimToken()
+        tracker.onEvent(resolved(null))
+        tracker.onEvent(requested(seq = 6))
+
+        assertEquals(false, approval.sending)
+        tracker.settleSent(key, token, ApprovalDecision.ALLOW_ONCE)
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertEquals(1, tracker.state.value.actionableCount)
+    }
+
+    @Test
+    fun supersededWithdrawnRequestStaysClosedWhenTheGatewayRepeatsItsId() {
+        openRequest()
+        tracker.onEvent(resolved(null))
+        tracker.onEvent(requested(id = "r2", seq = 5))
+        tracker.onEvent(requested(id = "r1", seq = 6))
+
+        assertEquals("r2", approval.key.requestId)
+        assertTrue(tracker.isClosed("s1", "r1"))
+    }
+
+    @Test
+    fun explicitWithdrawalIsInspectableAndNotCountedOrClosed() {
+        openRequest()
+        tracker.onEvent(resolved(null))
+
+        assertEquals(RequestStatus.WITHDRAWN, approval.status)
+        assertNull(approval.decision)
+        assertNull(approval.block)
+        assertEquals(ToolOutcome.NONE, item.toolOutcome)
+        assertEquals(0, tracker.state.value.actionableCount)
+        assertEquals(DecisionResult.AlreadyResolved, claimResult())
+        // A decision closes the request for good. A withdrawal does not.
+        assertEquals(false, tracker.isClosed("s1", "r1"))
+    }
+
+    @Test
+    fun withdrawalCausedByAReconnectIsRestoredOnlyByTheGatewayRepeatingTheRequest() {
+        openRequest()
+        // The transport reports a lost socket as a withdrawal and then the connection state follows.
+        tracker.onEvent(resolved(null))
+        tracker.onConnection(ConnectionState.Disconnected)
+        tracker.onConnection(connected())
+
+        assertEquals(RequestStatus.WITHDRAWN, approval.status)
+        assertEquals(0, tracker.state.value.actionableCount)
+        assertEquals(DecisionResult.AlreadyResolved, claimResult())
+
+        tracker.onEvent(requested(seq = 6))
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertNull(approval.block)
+        assertEquals(1, tracker.state.value.actionableCount)
+    }
+
+    @Test
+    fun withdrawalReportedAfterTheConnectionDroppedIsRestoredTheSameWay() {
+        openRequest()
+        tracker.onConnection(ConnectionState.Disconnected)
+        tracker.onEvent(resolved(null))
+        tracker.onConnection(connected())
+        tracker.onEvent(requested(seq = 6))
+
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertEquals(1, tracker.state.value.actionableCount)
+    }
+
+    @Test
+    fun withdrawnRequestRepeatedFromAnOlderEpochIsNotActionable() {
+        openRequest()
+        tracker.onEvent(resolved(null))
+        tracker.onConnection(connected(epoch = "e2", generation = 2))
+        tracker.onEvent(requested(seq = 2, epoch = "e1"))
+
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertEquals(DecisionBlock.RECONCILING, approval.block)
+        assertEquals(0, tracker.state.value.actionableCount)
+        assertEquals(DecisionResult.Stale, claimResult())
+    }
+
+    @Test
+    fun decidedRequestIsNeverRestoredByAReconnectReplay() {
+        openRequest()
+        tracker.onEvent(resolved(ApprovalDecision.ALLOW_ONCE))
+        tracker.onConnection(ConnectionState.Disconnected)
+        tracker.onConnection(connected(generation = 2))
+        tracker.onEvent(requested(seq = 6))
+
+        assertEquals(RequestStatus.DECIDED, approval.status)
+        assertEquals(0, tracker.state.value.actionableCount)
+        assertTrue(tracker.isClosed("s1", "r1"))
     }
 }

@@ -32,6 +32,11 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
         val decision: ApprovalDecision? = null,
         val sending: Boolean = false,
         val pendingDecision: ApprovalDecision? = null,
+        /**
+         * Which claim is sending. A settle applies only to the claim that is still current, so a send that outlives
+         * a profile switch, a reopen or a newer request cannot change the request that took its place.
+         */
+        val claim: Long? = null,
         /** The gateway must repeat the request before it can be answered again. */
         val reconcile: Boolean = false,
         val epoch: String?,
@@ -63,6 +68,7 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
     private var entries = LinkedHashMap<String, Entry>()
     private val closed = LinkedHashSet<RequestKey>()
     private var order = 0L
+    private var claimCounter = 0L
     private val mutableState = MutableStateFlow(ActivityState.EMPTY)
 
     val state: StateFlow<ActivityState> = mutableState.asStateFlow()
@@ -152,7 +158,7 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
     }
 
     sealed interface Claim {
-        data class Granted(val request: ApprovalRequest) : Claim
+        data class Granted(val request: ApprovalRequest, val token: Long) : Claim
         data class Refused(val result: DecisionResult) : Claim
     }
 
@@ -174,42 +180,54 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
             }
         }
         if (refused != null) return@synchronized Claim.Refused(refused)
-        put(entry!!.copy(request = req!!.copy(sending = true, pendingDecision = decision)))
+        val token = ++claimCounter
+        put(entry!!.copy(request = req!!.copy(sending = true, pendingDecision = decision, claim = token)))
         publish()
-        Claim.Granted(req.raw)
+        Claim.Granted(req.raw, token)
     }
 
-    /** The gateway accepted the decision. The request closes unless the gateway already closed it. */
-    fun settleSent(key: RequestKey, decision: ApprovalDecision) = synchronized(lock) {
+    /**
+     * The gateway accepted the decision. The request closes unless the gateway already closed it.
+     * Does nothing when [token] is no longer the current claim, for example after a profile switch.
+     */
+    fun settleSent(key: RequestKey, token: Long, decision: ApprovalDecision) = synchronized(lock) {
+        val entry = currentClaim(key, token) ?: return@synchronized
+        val req = entry.request!!
         rememberClosed(key)
-        val entry = entries.values.firstOrNull { it.request?.key == key } ?: return@synchronized
-        val req = entry.request ?: return@synchronized
         val next = if (req.status == RequestStatus.OPEN) {
-            req.copy(status = RequestStatus.DECIDED, decision = decision, sending = false, pendingDecision = null)
+            req.copy(status = RequestStatus.DECIDED, decision = decision, sending = false, pendingDecision = null, claim = null)
         } else {
-            req.copy(sending = false, pendingDecision = null)
+            req.copy(sending = false, pendingDecision = null, claim = null)
         }
         put(entry.copy(request = next))
         publish()
     }
 
-    /** Sending failed and nothing is known to have left the client. The request can be answered again. */
-    fun settleFailed(key: RequestKey) = settleUnsent(key, reconcile = false)
+    /**
+     * Sending failed and nothing is known to have left the client. The request can be answered again.
+     * Returns the request's status, or null when the claim is no longer current.
+     */
+    fun settleFailed(key: RequestKey, token: Long): RequestStatus? = settleUnsent(key, token, reconcile = false)
 
     /** The caller was cancelled mid-send, so a reply may or may not have left. Wait for the gateway to confirm. */
-    fun settleUncertain(key: RequestKey) = settleUnsent(key, reconcile = true)
+    fun settleUncertain(key: RequestKey, token: Long): RequestStatus? = settleUnsent(key, token, reconcile = true)
 
-    /** The request's status, or null when it is no longer in the state, such as after a profile switch. */
-    fun statusOf(key: RequestKey): RequestStatus? = synchronized(lock) {
-        entries.values.firstOrNull { it.request?.key == key }?.request?.status
-    }
-
-    private fun settleUnsent(key: RequestKey, reconcile: Boolean) = synchronized(lock) {
-        val entry = entries.values.firstOrNull { it.request?.key == key } ?: return@synchronized
-        val req = entry.request ?: return@synchronized
-        put(entry.copy(request = req.copy(sending = false, pendingDecision = null, reconcile = req.reconcile || reconcile)))
+    private fun settleUnsent(key: RequestKey, token: Long, reconcile: Boolean): RequestStatus? = synchronized(lock) {
+        val entry = currentClaim(key, token) ?: return@synchronized null
+        val req = entry.request!!
+        put(
+            entry.copy(
+                request = req.copy(
+                    sending = false, pendingDecision = null, claim = null, reconcile = req.reconcile || reconcile,
+                ),
+            ),
+        )
         publish()
+        req.status
     }
+
+    private fun currentClaim(key: RequestKey, token: Long): Entry? =
+        entries.values.firstOrNull { it.request?.key == key && it.request?.claim == token }
 
     private fun approvalRequested(sessionId: String, event: TurnEvent.ApprovalRequested) {
         val request = event.request
@@ -226,6 +244,10 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
                     request = existing.copy(
                         raw = request,
                         status = RequestStatus.OPEN,
+                        // A repeat starts over. A send still in flight belongs to the request it was claimed on.
+                        sending = false,
+                        pendingDecision = null,
+                        claim = null,
                         reconcile = false,
                         epoch = event.replayEpoch ?: existing.epoch,
                         generation = link.generation,
@@ -235,7 +257,10 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
             )
             return
         }
-        if (existing != null && existing.status == RequestStatus.OPEN) rememberClosed(existing.key)
+        // The newer request supersedes the old one, whatever its status, so the gateway repeating the old id cannot
+        // replace the current request. A send still in flight for the old one settles as a no-op and its tool result,
+        // which this entry no longer tracks, is not shown.
+        if (existing != null) rememberClosed(existing.key)
         val call = entry.lastCallId?.takeIf { entry.calls[it] == request.toolName }
         put(
             entry.touch().copy(

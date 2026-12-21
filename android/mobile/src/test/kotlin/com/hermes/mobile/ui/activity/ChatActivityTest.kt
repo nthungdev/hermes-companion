@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -192,5 +193,95 @@ class ChatActivityTest {
 
         assertEquals(DecisionResult.Stale, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
         assertEquals(emptyList<Pair<String, ApprovalDecision>>(), sent)
+    }
+
+    /** Same profile, session and request id, but the gateway's fresh epoch makes it a different request. */
+    private fun returnToFirstProfileWithFreshRequest() {
+        tracker.switchProfile("p2")
+        tracker.switchProfile("p1")
+        tracker.onConnection(ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, "e2", false, 2))
+        tracker.onEvent(
+            TurnEvent.ApprovalRequested(
+                "s1", "t1", ApprovalRequest("r1", "s1", "t1", "calendar.update", "Move standup", "{}", true), 1, "e2",
+            ),
+        )
+    }
+
+    @Test
+    fun delayedDecisionCannotCloseANewClaimAfterAProfileRoundTrip() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val delayed = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        returnToFirstProfileWithFreshRequest()
+        gate.complete(Unit)
+
+        assertEquals(DecisionResult.Sent, delayed.await())
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertFalse(approval.sending)
+        assertEquals(1, activity.state.value.actionableCount)
+        assertFalse(tracker.isClosed("s1", "r1"))
+
+        send = {}
+        assertEquals(DecisionResult.Sent, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(listOf("r1" to ApprovalDecision.ALLOW_ONCE, "r1" to ApprovalDecision.DECLINE), sent)
+    }
+
+    @Test
+    fun delayedFailureCannotBlockOrReopenANewClaimAfterAProfileRoundTrip() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = {
+            gate.await()
+            throw IOException("closed")
+        }
+        val delayed = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        returnToFirstProfileWithFreshRequest()
+        gate.complete(Unit)
+        delayed.await()
+
+        assertNull(approval.block)
+        assertEquals(1, activity.state.value.actionableCount)
+    }
+
+    @Test
+    fun delayedCancellationCannotBlockANewClaimAfterAProfileRoundTrip() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val delayed = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        returnToFirstProfileWithFreshRequest()
+        delayed.cancel()
+        runCurrent()
+
+        assertNull(approval.block)
+        assertEquals(1, activity.state.value.actionableCount)
+    }
+
+    @Test
+    fun delayedDecisionCannotCloseAReopenedRequestOnTheSameProfile() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val delayed = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        // The socket drops mid-send and the gateway repeats the request on the new connection.
+        tracker.onEvent(TurnEvent.ApprovalResolved("s1", "t1", "r1", null))
+        tracker.onConnection(ConnectionState.Disconnected)
+        tracker.onConnection(ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, "e1", false, 1))
+        tracker.onEvent(
+            TurnEvent.ApprovalRequested(
+                "s1", "t1", ApprovalRequest("r1", "s1", "t1", "calendar.update", "Move standup", "{}", true), 6, "e1",
+            ),
+        )
+        gate.complete(Unit)
+        delayed.await()
+
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertFalse(approval.sending)
+        assertEquals(1, activity.state.value.actionableCount)
     }
 }
