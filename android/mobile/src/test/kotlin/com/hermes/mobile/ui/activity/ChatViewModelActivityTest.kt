@@ -202,6 +202,30 @@ class ChatViewModelActivityTest {
     }
 
     @Test
+    fun replayEpochChangeMakesTheRequestStaleUntilItIsRepeatedOnTheNewEpoch() = runTest {
+        val fake = FakeMobileGateway()
+        fake._connectionState.value =
+            ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, replayEpoch = "e1")
+        val gateway = Gated(fake)
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+        vm.sendPrompt("Move my standup")
+        advanceUntilIdle()
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", request, seq = 1, replayEpoch = "e1"))
+        advanceUntilIdle()
+        assertEquals(1, vm.activity.state.value.actionableCount)
+
+        fake._connectionState.value =
+            ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), true, replayEpoch = "e2")
+        advanceUntilIdle()
+
+        assertEquals(0, vm.activity.state.value.actionableCount)
+        assertEquals(DecisionResult.Stale, vm.activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        assertEquals(emptyList<Pair<String, ApprovalDecision>>(), gateway.sent)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun httpRequestIsUnavailable() = runTest {
         val fake = FakeMobileGateway()
         fake._connectionState.value = ConnectionState.Connected(TransportMode.HTTP_SSE, RuntimeInfo(), false)
