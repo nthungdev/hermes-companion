@@ -80,26 +80,36 @@ class ProjectOperationsTransportTest {
             val params = frame["params"] as JsonObject
             val operation = params["operation"]!!.jsonPrimitive.content
             val payload = params["payload"] as JsonObject
-            val projection = if (operation == "rename") "\"title\":\"Renamed\"" else "\"archived\":${payload["archived"]}"
-            gateway.reply(ws, frame, """{"session_id":"s1","operation":"$operation","revision":9,$projection}""")
+            when (params["request_id"]?.jsonPrimitive?.contentOrNull) {
+                "req-missing" -> gateway.reply(ws, frame, """{"session_id":"s1","operation":"$operation"}""")
+                "req-malformed" -> gateway.reply(ws, frame, """{"session_id":"s1","operation":"$operation","revision":"9"}""")
+                else -> {
+                    val projection = if (operation == "rename") "\"title\":\"Renamed\"" else "\"archived\":${payload["archived"]}"
+                    gateway.reply(ws, frame, """{"session_id":"s1","operation":"$operation","revision":9,$projection}""")
+                }
+            }
         }
 
         client.connect(config()).getOrThrow()
         assertEquals(
-            GatewayOpResult.Ok(Unit, SessionMutationReceipt("s1", 9L, title = "Renamed")),
+            GatewayMutationResult.Confirmed(SessionMutationReceipt("s1", 9L, title = "Renamed")),
             client.rename("s1", "Renamed", 8L, "req-rename"),
         )
-        assertEquals(GatewayOpResult.Malformed, client.rename("s1", "  ", 8L, "req-blank"))
+        assertEquals(GatewayMutationResult.Malformed, client.rename("s1", "  ", 8L, "req-blank"))
+        assertEquals(GatewayMutationResult.Malformed, client.rename("s1", "Renamed", 8L, "req-missing"))
+        assertEquals(GatewayMutationResult.Malformed, client.rename("s1", "Renamed", 8L, "req-malformed"))
         assertEquals(
-            GatewayOpResult.Ok(Unit, SessionMutationReceipt("s1", 9L, archived = true)),
+            GatewayMutationResult.Confirmed(SessionMutationReceipt("s1", 9L, archived = true)),
             client.setArchived("s1", true, 8L, "req-archive"),
         )
+        assertEquals(GatewayMutationResult.Malformed, client.setArchived("s1", true, 8L, "req-missing"))
         assertEquals(
-            GatewayOpResult.Ok(Unit, SessionMutationReceipt("s1", 9L, archived = false)),
+            GatewayMutationResult.Confirmed(SessionMutationReceipt("s1", 9L, archived = false)),
             client.setArchived("s1", false, 8L, "req-restore"),
         )
+        assertEquals(GatewayMutationResult.Malformed, client.setArchived("s1", false, 8L, "req-malformed"))
         val mutations = gateway.log.filter { it["method"]?.jsonPrimitive?.contentOrNull == "session.mutate" }
-        assertEquals(3, mutations.size)
+        assertEquals(7, mutations.size)
         mutations.forEach { frame ->
             val params = frame["params"] as JsonObject
             assertEquals("s1", params["session_id"]?.jsonPrimitive?.contentOrNull)
@@ -150,11 +160,11 @@ class ProjectOperationsTransportTest {
         client.connect(config()).getOrThrow()
         assertEquals(GatewayOpResult.Malformed, client.listProjects())
         assertEquals(GatewayOpResult.Denied, client.projectSessions("p1"))
-        assertEquals(GatewayOpResult.Unavailable, client.setArchived("s1", true, 1L, "req"))
-        assertEquals(GatewayOpResult.Conflict(12L), client.rename("s1", "Title", 11L, "conflict"))
-        assertEquals(GatewayOpResult.Malformed, client.rename("s1", "Title", 11L, "invalid-revision"))
-        assertEquals(GatewayOpResult.Malformed, client.rename("s1", "Title", 11L, "string-revision"))
-        assertEquals(GatewayOpResult.Malformed, client.rename("s1", "Title", 11L, "malformed"))
+        assertEquals(GatewayMutationResult.Unavailable, client.setArchived("s1", true, 1L, "req"))
+        assertEquals(GatewayMutationResult.Conflict(12L), client.rename("s1", "Title", 11L, "conflict"))
+        assertEquals(GatewayMutationResult.Malformed, client.rename("s1", "Title", 11L, "invalid-revision"))
+        assertEquals(GatewayMutationResult.Malformed, client.rename("s1", "Title", 11L, "string-revision"))
+        assertEquals(GatewayMutationResult.Malformed, client.rename("s1", "Title", 11L, "malformed"))
         client.disconnect()
         assertTrue(client.listProjects() is GatewayOpResult.Failed)
     }
@@ -202,6 +212,8 @@ class ProjectOperationsTransportTest {
         )
         assertEquals(GatewayOpResult.Unavailable, http.listProjects())
         assertEquals(GatewayOpResult.Unavailable, http.projectSessions("p1"))
+        assertEquals(GatewayMutationResult.Unavailable, http.rename("s1", "Title", 1L, "req-rename"))
+        assertEquals(GatewayMutationResult.Unavailable, http.setArchived("s1", true, 1L, "req-archive"))
         http.close()
     }
 }
