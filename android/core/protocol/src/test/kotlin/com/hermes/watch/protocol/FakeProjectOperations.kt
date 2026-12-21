@@ -10,13 +10,14 @@ class FakeProjectOperations(
 
     override suspend fun projectSessions(projectId: String): GatewayOpResult<List<ProjectSession>> =
         if (!features.has(GatewayFeature.PROJECT_SESSIONS)) GatewayOpResult.Unavailable
+        else if (projectId.isBlank()) GatewayOpResult.Malformed
         else if (projects.none { it.id == projectId }) GatewayOpResult.Denied
         else GatewayOpResult.Ok(listOf(ProjectSession("session-demo", "Demo session", 1_800_000_000_000, "Fixture preview")))
 
     override suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String> =
         if (!features.has(GatewayFeature.SESSION_CREATE_SCOPED)) GatewayOpResult.Unavailable
-        else if (!cwdExplicit) GatewayOpResult.Malformed
-        else if (projects.none { it.id == projectId } || cwd.isBlank()) GatewayOpResult.Denied
+        else if (!cwdExplicit || projectId.isBlank() || cwd.isBlank()) GatewayOpResult.Malformed
+        else if (projects.none { it.id == projectId }) GatewayOpResult.Denied
         else GatewayOpResult.Ok("session-created-demo")
 
     override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
@@ -27,7 +28,7 @@ class FakeProjectOperations(
 
     private fun mutate(feature: GatewayFeature, id: String, revision: Long, requestId: String, title: String? = null, archived: Boolean? = null): GatewayOpResult<Unit> {
         if (!features.has(feature)) return GatewayOpResult.Unavailable
-        if (id.isBlank() || requestId.isBlank()) return GatewayOpResult.Malformed
+        if (id.isBlank() || requestId.isBlank() || title?.isBlank() == true) return GatewayOpResult.Malformed
         if (revision != 1L) return GatewayOpResult.Conflict(1L)
         return GatewayOpResult.Ok(Unit, SessionMutationReceipt(id, 2L, archived, title))
     }

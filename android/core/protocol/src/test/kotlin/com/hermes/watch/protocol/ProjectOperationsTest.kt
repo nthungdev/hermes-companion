@@ -26,4 +26,22 @@ class ProjectOperationsTest {
         val renamed = operations.rename("session-demo", "Renamed", 1L, "request-demo")
         assertEquals(GatewayOpResult.Ok(Unit, SessionMutationReceipt("session-demo", 2L, title = "Renamed")), renamed)
     }
+
+    @Test
+    fun fakeRejectsBlankOrWhitespaceProjectIdsAndTitles() = runTest {
+        val operations = FakeProjectOperations(
+            GatewayFeatures(capabilities = setOf("projects.project_sessions", "session.create.scoped", "session.mutate.rename")),
+        )
+        assertEquals(GatewayOpResult.Malformed, operations.projectSessions(""))
+        assertEquals(GatewayOpResult.Malformed, operations.projectSessions(" \t"))
+        assertEquals(GatewayOpResult.Malformed, operations.createScopedSession("", "/workspace/demo", true))
+        assertEquals(GatewayOpResult.Malformed, operations.createScopedSession(" \t", "/workspace/demo", true))
+        assertEquals(GatewayOpResult.Malformed, operations.rename("session-demo", "", 1L, "request-demo"))
+        assertEquals(GatewayOpResult.Malformed, operations.rename("session-demo", " \t", 1L, "request-demo"))
+        assertEquals(GatewayOpResult.Ok("session-created-demo"), operations.createScopedSession("project-demo", "/workspace/demo", true))
+        assertEquals(
+            GatewayOpResult.Ok(Unit, SessionMutationReceipt("session-demo", 2L, title = "Renamed")),
+            operations.rename("session-demo", "Renamed", 1L, "request-demo"),
+        )
+    }
 }
