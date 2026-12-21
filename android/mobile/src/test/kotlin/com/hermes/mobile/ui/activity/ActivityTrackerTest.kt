@@ -445,4 +445,20 @@ class ActivityTrackerTest {
         tracker.onEvent(requested(id = "r1", seq = 6))
         assertEquals("r2", approval.key.requestId)
     }
+
+    @Test
+    fun sendSettlingAfterANewerRequestSupersededItDoesNotTouchTheNewRequest() {
+        openRequest()
+        assertTrue(tracker.claim(key, ApprovalDecision.ALLOW_ONCE) is ActivityTracker.Claim.Granted)
+        tracker.onEvent(requested(id = "r2", seq = 5))
+
+        tracker.settleSent(key, ApprovalDecision.ALLOW_ONCE)
+
+        assertEquals("r2", approval.key.requestId)
+        assertEquals(RequestStatus.OPEN, approval.status)
+        assertEquals(1, tracker.state.value.actionableCount)
+        assertTrue(tracker.isClosed("s1", "r1"))
+        tracker.onEvent(requested(id = "r1", seq = 6))
+        assertEquals("r2", approval.key.requestId)
+    }
 }

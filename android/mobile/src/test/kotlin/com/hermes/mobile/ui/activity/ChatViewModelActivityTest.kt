@@ -226,6 +226,28 @@ class ChatViewModelActivityTest {
     }
 
     @Test
+    fun interruptedStreamBeforeTheDecisionRunsDoesNotLeaveTheCardBusy() = runTest {
+        val fake = FakeMobileGateway()
+        val gateway = Gated(fake)
+        val vm = ChatViewModel(gateway, FakeMobileConfigStore())
+        advanceUntilIdle()
+        vm.sendPrompt("Move my standup")
+        advanceUntilIdle()
+        fake._events.emit(TurnEvent.ApprovalRequested("session-1", "turn-1", request, seq = 1, replayEpoch = "e1"))
+        advanceUntilIdle()
+
+        // The epoch change interrupts the stream and clears the card before the queued decision starts.
+        fake._events.emit(TurnEvent.TextDelta("session-1", "turn-1", "x", seq = 2, replayEpoch = "e2"))
+        vm.respondToApproval("req-1", ApprovalDecision.ALLOW_ONCE)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.liveTurn?.pendingApproval)
+        assertEquals(false, vm.state.value.respondingApproval)
+        assertEquals(emptyList<Pair<String, ApprovalDecision>>(), gateway.sent)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun httpRequestIsUnavailable() = runTest {
         val fake = FakeMobileGateway()
         fake._connectionState.value = ConnectionState.Connected(TransportMode.HTTP_SSE, RuntimeInfo(), false)

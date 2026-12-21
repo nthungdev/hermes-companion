@@ -783,9 +783,15 @@ class ChatViewModel internal constructor(
             throw e
         }
         coroutineContext.ensureActive()
-        if (pending == null) return result
+        if (result == DecisionResult.Sent) resolvedApprovalIds.add(key.requestId)
+        if (pending == null) {
+            // The card went away before this ran, for example when the stream was interrupted. Nothing is left to be busy.
+            _state.update {
+                if (it.respondingApproval && it.liveTurn?.pendingApproval == null) it.copy(respondingApproval = false) else it
+            }
+            return result
+        }
         if (result == DecisionResult.Sent) {
-            resolvedApprovalIds.add(key.requestId)
             _state.update { current ->
                 val live = current.liveTurn
                 if (live?.pendingApproval !== pending) {
