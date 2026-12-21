@@ -203,26 +203,33 @@ internal fun HermesMobileRoot(
 
     fun openSessionByRoute(profileId: String, sessionId: String) {
         if (profileId.isBlank() || sessionId.isBlank()) return
+        val liveCompanion = companionViewModel.state.value
+        val liveChat = chatViewModel.state.value
+        val liveSessions = sessionsViewModel.state.value
+        val liveProfileId = resolveWorkspaceProfileId(
+            activeProfileId = liveCompanion.activeProfileId,
+            demoMode = liveCompanion.demoMode,
+        )
         workspaceCallbacks?.openSession?.invoke(profileId, sessionId)
         closeDrawer()
         settingsPage = SettingsPage.ROOT
         settingsOpen = false
         selectedTab = MobileDestination.CHAT
-        if (profileId != activeProfileId && !companionState.demoMode) {
+        if (profileId != liveProfileId && !liveCompanion.demoMode) {
             chatViewModel.handleIncomingHandoff(sessionId, profileId)
             return
         }
-        if (chatState.isTurnActive) {
-            sessionsState.sessions.firstOrNull { it.id == sessionId }?.let { session ->
-                sessionsViewModel.openTranscript(session, sessionsState.profile)
+        if (liveChat.isTurnActive) {
+            liveSessions.sessions.firstOrNull { it.id == sessionId }?.let { session ->
+                sessionsViewModel.openTranscript(session, liveSessions.profile)
             }
             return
         }
         activeDraftKey = DraftKey.forSession(profileId, sessionId)
         sessionsViewModel.closeTranscript()
-        val existing = sessionsState.sessions.firstOrNull { it.id == sessionId }
+        val existing = liveSessions.sessions.firstOrNull { it.id == sessionId }
         if (existing != null) {
-            chatViewModel.openSession(existing, sessionsState.profile)
+            chatViewModel.openSession(existing, liveSessions.profile)
         } else {
             chatViewModel.openSessionById(sessionId)
         }
@@ -231,11 +238,17 @@ internal fun HermesMobileRoot(
 
     fun startScopedDraft(profileId: String, projectId: String?) {
         if (profileId.isBlank()) return
+        val liveCompanion = companionViewModel.state.value
+        val liveChat = chatViewModel.state.value
+        val liveProfileId = resolveWorkspaceProfileId(
+            activeProfileId = liveCompanion.activeProfileId,
+            demoMode = liveCompanion.demoMode,
+        )
         workspaceCallbacks?.startScopedDraft?.invoke(profileId, projectId)
-        if (chatState.isTurnActive) return
+        if (liveChat.isTurnActive) return
         activeDraftKey = DraftKey.forNewDraft(profileId = profileId, projectId = projectId)
-        lastSyncedProfileId = activeProfileId
-        lastSyncedSessionId = chatState.sessionId?.takeIf { it.isNotBlank() }
+        lastSyncedProfileId = liveProfileId
+        lastSyncedSessionId = liveChat.sessionId?.takeIf { it.isNotBlank() }
         pendingRequestRef = null
         sessionsViewModel.closeTranscript()
         chatViewModel.newChat()
@@ -245,21 +258,28 @@ internal fun HermesMobileRoot(
 
     fun reviewRequest(profileId: String, sessionId: String, requestId: String) {
         if (profileId.isBlank() || sessionId.isBlank() || requestId.isBlank()) return
+        val liveCompanion = companionViewModel.state.value
+        val liveChat = chatViewModel.state.value
+        val liveSessions = sessionsViewModel.state.value
+        val liveProfileId = resolveWorkspaceProfileId(
+            activeProfileId = liveCompanion.activeProfileId,
+            demoMode = liveCompanion.demoMode,
+        )
         pendingRequestRef = PendingRequestRef(profileId = profileId, sessionId = sessionId, requestId = requestId)
         workspaceCallbacks?.reviewRequest?.invoke(profileId, sessionId, requestId)
         closeDrawer()
         settingsPage = SettingsPage.ROOT
         settingsOpen = false
         selectedTab = MobileDestination.CHAT
-        if (profileId != activeProfileId && !companionState.demoMode) {
+        if (profileId != liveProfileId && !liveCompanion.demoMode) {
             chatViewModel.handleIncomingHandoff(sessionId, profileId)
             return
         }
-        if (chatState.sessionId != sessionId && !chatState.isTurnActive) {
+        if (liveChat.sessionId != sessionId && !liveChat.isTurnActive) {
             activeDraftKey = DraftKey.forSession(profileId, sessionId)
-            val existing = sessionsState.sessions.firstOrNull { it.id == sessionId }
+            val existing = liveSessions.sessions.firstOrNull { it.id == sessionId }
             if (existing != null) {
-                chatViewModel.openSession(existing, sessionsState.profile)
+                chatViewModel.openSession(existing, liveSessions.profile)
             } else {
                 chatViewModel.openSessionById(sessionId)
             }
@@ -472,9 +492,13 @@ internal fun HermesMobileRoot(
         )
     }
 
+    val latestReviewRequest by rememberUpdatedState(::reviewRequest)
+    val stableOnReviewRequest: (String, String, String) -> Unit = remember {
+        { profileId, sessionId, requestId -> latestReviewRequest(profileId, sessionId, requestId) }
+    }
     val tasksPane: @Composable () -> Unit = {
         if (tasksContent != null) {
-            tasksContent(actionableCount, ::reviewRequest)
+            tasksContent(actionableCount, stableOnReviewRequest)
         } else {
             TasksPlaceholderScreen(
                 actionableCount = actionableCount,
@@ -482,7 +506,7 @@ internal fun HermesMobileRoot(
                 profileId = activeProfileId,
                 sessionId = chatState.sessionId,
                 pendingApproval = chatState.liveTurn?.pendingApproval,
-                onReviewRequest = ::reviewRequest,
+                onReviewRequest = stableOnReviewRequest,
             )
         }
     }

@@ -1,9 +1,12 @@
 package com.hermes.mobile.ui.adaptive
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,13 +45,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -99,7 +99,8 @@ fun WorkspaceNavigationPill(
             MobileDestination.entries.forEach { destination ->
                 val isSelected = selected == destination
                 val showBadge = destination == MobileDestination.TASKS && safeCount > 0
-                var focused by remember { mutableStateOf(false) }
+                val interactionSource = remember { MutableInteractionSource() }
+                val focused by interactionSource.collectIsFocusedAsState()
                 val a11yLabel = if (showBadge) {
                     "${destination.label}, $safeCount needing action"
                 } else {
@@ -123,18 +124,19 @@ fun WorkspaceNavigationPill(
                 val segmentModifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
+                    .testTag("nav-${destination.name.lowercase()}")
                     .clip(segmentShape)
                     .background(bg, segmentShape)
                     .then(if (focusBorder != null) Modifier.border(focusBorder, segmentShape) else Modifier)
-                    .onFocusChanged { focused = it.isFocused }
+                    .semantics(mergeDescendants = true) { contentDescription = a11yLabel }
                     .selectable(
                         selected = isSelected,
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
                         role = Role.Tab,
                         onClick = { onSelect(destination) },
                     )
-                    .semantics { contentDescription = a11yLabel }
                     .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .testTag("nav-${destination.name.lowercase()}")
 
                 Row(
                     modifier = segmentModifier,
@@ -189,7 +191,8 @@ fun AvatarSettingsButton(
     modifier: Modifier = Modifier,
     profileName: String? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     val dark = LocalHermesDarkTheme.current
     val dotColor = statusIconColor(
         word = connectionState.word(),
@@ -205,11 +208,15 @@ fun AvatarSettingsButton(
     Box(
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .testTag("nav-settings")
             .clip(CircleShape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = a11yLabel }
-            .testTag("nav-settings"),
+            .semantics(mergeDescendants = true) { contentDescription = a11yLabel }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
