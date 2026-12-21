@@ -92,6 +92,9 @@ See [docs/setup.md](docs/setup.md) for manual ADB setup, QR deep links, phone co
 
 ## Documentation
 
+- [Product roadmap](docs/roadmap.md) and [agent implementation plan](docs/implementation-plan.md)
+- [Design guide](design/DESIGN.md) and [interactive wireframes](design/preview/wireframes.html)
+
 - [Setup and installation](docs/setup.md) - SDK prerequisites, watch and phone install, Tiles, widgets, and Demo mode
 - [Architecture](docs/architecture.md) - module structure, WebSocket JSON-RPC and HTTP/SSE transports, Wear OS Data Layer sync, and Room chat history
 - [Live smoke test](docs/smoke-test.md) - manual checks against a real Hermes 1.0.x gateway before moving the gateway image
