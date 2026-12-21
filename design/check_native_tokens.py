@@ -10,6 +10,7 @@ import build_tokens  # noqa: E402
 
 TOKENS_PATH = ROOT / 'design/tokens/hermes.tokens.json'
 PHONE_ROLES = ROOT / 'android/mobile/src/main/kotlin/com/hermes/mobile/ui/theme/HermesRoles.kt'
+PHONE_PALETTE = ROOT / 'android/mobile/src/main/kotlin/com/hermes/mobile/ui/theme/HermesPalette.kt'
 PHONE_TYPE = ROOT / 'android/mobile/src/main/kotlin/com/hermes/mobile/ui/theme/HermesType.kt'
 WATCH_ROLES = ROOT / 'android/app/src/main/kotlin/com/hermes/watch/ui/theme/HermesRoles.kt'
 
@@ -34,31 +35,82 @@ def extract_constructor_body(text, class_name):
     start = match.end()
     depth = 1
     i = start
-    in_string = False
-    while i < len(text) and depth > 0:
+    n = len(text)
+    while i < n and depth > 0:
         ch = text[i]
-        if ch == '\\' and in_string:
-            i += 2
+        # Line comment: // ... \n
+        if ch == '/' and i + 1 < n and text[i + 1] == '/':
+            newline = text.find('\n', i + 2)
+            i = n if newline == -1 else newline + 1
             continue
+        # Nested Kotlin block comment: /* ... /* ... */ ... */
+        if ch == '/' and i + 1 < n and text[i + 1] == '*':
+            comment_depth = 1
+            i += 2
+            while i < n and comment_depth > 0:
+                if text[i] == '/' and i + 1 < n and text[i + 1] == '*':
+                    comment_depth += 1
+                    i += 2
+                elif text[i] == '*' and i + 1 < n and text[i + 1] == '/':
+                    comment_depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            if comment_depth != 0:
+                raise ValueError(f'Unclosed block comment in data class {class_name}')
+            continue
+        # Kotlin raw string: """...""" (no backslash escapes; ends at the last 3 quotes of a 3+ run)
+        if text.startswith('"""', i):
+            i += 3
+            closed = False
+            while i < n:
+                if text.startswith('"""', i):
+                    while i < n and text[i] == '"':
+                        i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError(f'Unclosed raw string in data class {class_name}')
+            continue
+        # Regular double-quoted string: "..."
         if ch == '"':
-            in_string = not in_string
-        elif not in_string:
-            if ch == '/' and i + 1 < len(text):
-                nxt = text[i + 1]
-                if nxt == '/':
-                    newline = text.find('\n', i + 2)
-                    i = len(text) if newline == -1 else newline + 1
+            i += 1
+            closed = False
+            while i < n:
+                if text[i] == '\\':
+                    i += 2
                     continue
-                if nxt == '*':
-                    end_comment = text.find('*/', i + 2)
-                    i = len(text) if end_comment == -1 else end_comment + 2
+                if text[i] == '"':
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError(f'Unclosed string literal in data class {class_name}')
+            continue
+        # Kotlin char literal: '...', including '"' and '\''
+        if ch == "'":
+            i += 1
+            closed = False
+            while i < n:
+                if text[i] == '\\':
+                    i += 2
                     continue
-            if ch == '(':
-                depth += 1
-            elif ch == ')':
-                depth -= 1
-                if depth == 0:
-                    return text[start:i]
+                if text[i] == "'":
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError(f'Unclosed char literal in data class {class_name}')
+            continue
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
         i += 1
     raise ValueError(f'Unclosed constructor for data class {class_name}')
 
@@ -133,6 +185,12 @@ def main():
 
     check_colors(errors, 'phone', values, phone_colors, ('phone', 'light', 'status', 'dayStatus'))
     check_colors(errors, 'watch', values, watch_colors, ('watch', 'status'))
+    phone_palette_colors = parse_kotlin_colors(PHONE_PALETTE)
+    if phone_palette_colors.get('Black') != values['palette.black']:
+        errors.append(
+            f"phone: palette.black (HermesPalette.Black) expected {values['palette.black']}, "
+            f"found {phone_palette_colors.get('Black')}"
+        )
 
     check_dimensions(errors, 'phone', values, parse_data_class_dp(PHONE_TYPE, 'HermesSpacing'), 'space')
     check_dimensions(errors, 'phone', values, parse_data_class_dp(PHONE_ROLES, 'HermesRoleRadii'), 'radius')
