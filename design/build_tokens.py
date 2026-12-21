@@ -30,6 +30,8 @@ def compile_tokens(source):
     for group, entries in source.items():
         if group.startswith('$'):
             continue
+        if '$type' not in entries:
+            raise ValueError(f'Token group {group!r} is missing $type')
         for name, token in entries.items():
             if not name.startswith('$'):
                 tokens[f'{group}.{name}'] = (entries['$type'], token['$value'])
@@ -52,6 +54,9 @@ def compile_tokens(source):
         lines.append(f'  --{name}: {value};')
     lines.extend(['}', ':root[data-mode="light"] {'])
     for group, base in [('light', 'phone'), ('dayStatus', 'status')]:
+        for required in (group, base):
+            if required not in source:
+                raise ValueError(f'Missing required token group {required!r}')
         if source[group].keys() != source[base].keys():
             raise ValueError(f'{group} must cover all {base} roles')
         for key in source[group]:
@@ -83,7 +88,15 @@ def check_contrast(values):
             pairs.extend((role, device + '.' + bg) for bg in backgrounds)
     ratios = []
     for fg, bg in pairs:
-        low, high = sorted(luminance(values[key]) for key in (fg, bg))
+        colors = []
+        for key in (fg, bg):
+            if key not in values:
+                raise ValueError(f'Missing contrast token {key!r}')
+            color = values[key]
+            if not isinstance(color, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+                raise ValueError(f'Contrast token {key!r} must be a 6-digit hex color, got {color!r}')
+            colors.append(color)
+        low, high = sorted(luminance(color) for color in colors)
         ratio = (high + .05) / (low + .05)
         if ratio < 4.5:
             raise ValueError(f'{fg} on {bg} has insufficient contrast at {ratio:.2f}')
