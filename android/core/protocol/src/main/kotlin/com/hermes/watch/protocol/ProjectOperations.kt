@@ -11,7 +11,7 @@ data class SessionMutationReceipt(val sessionId: String, val revision: Long, val
 
 /** Result classes keep expected gateway outcomes separate from transport and parsing failures. */
 sealed interface GatewayOpResult<out T> {
-    data class Ok<T>(val value: T, val receipt: SessionMutationReceipt? = null) : GatewayOpResult<T>
+    data class Ok<T>(val value: T) : GatewayOpResult<T>
     data object Unavailable : GatewayOpResult<Nothing>
     data object Denied : GatewayOpResult<Nothing>
     data object Malformed : GatewayOpResult<Nothing>
