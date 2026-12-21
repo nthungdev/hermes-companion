@@ -1060,9 +1060,8 @@ class WebSocketRpcTransport internal constructor(
         is GatewayException.Refused -> when {
             error.rpcCode == -32601 || error.reason == "method_not_found" -> GatewayOpResult.Unavailable
             error.rpcCode == 4003 || error.reason == "permission_denied" -> GatewayOpResult.Denied
-            error.rpcCode == 4001 || error.reason == "invalid_params" -> GatewayOpResult.Malformed
-            error.rpcCode == 409 || error.reason?.contains("revision", ignoreCase = true) == true ||
-                error.reason?.contains("conflict", ignoreCase = true) == true -> GatewayOpResult.Conflict(error.currentRevision)
+            error.rpcCode == 4001 || error.reason == "invalid_params" || error.reason == "invalid_revision" -> GatewayOpResult.Malformed
+            error.rpcCode == 409 || error.reason == "revision_conflict" -> GatewayOpResult.Conflict(error.currentRevision)
             else -> GatewayOpResult.Failed(redact(error.message ?: "Gateway operation failed"))
         }
         else -> GatewayOpResult.Failed(redact(error.message ?: "Gateway operation failed"))

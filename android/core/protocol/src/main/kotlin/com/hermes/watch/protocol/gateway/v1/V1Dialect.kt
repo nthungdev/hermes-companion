@@ -147,18 +147,18 @@ internal object V1Dialect : GatewayDialect {
                 )
             }
         }
-        addRows(project["previewSessions"] as? JsonArray)
-        addRows(project["shelfSessions"] as? JsonArray)
-        val repos = project["repos"] as? JsonArray
+        addRows(optionalArray(project, "previewSessions", V1Names.PROJECT_SESSIONS))
+        addRows(optionalArray(project, "shelfSessions", V1Names.PROJECT_SESSIONS))
+        val repos = optionalArray(project, "repos", V1Names.PROJECT_SESSIONS)
         repos.orEmpty().forEach { repoEntry ->
             val repo = repoEntry as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
-            val groups = repo["groups"] as? JsonArray
+            val groups = optionalArray(repo, "groups", V1Names.PROJECT_SESSIONS)
             groups.orEmpty().forEach { groupEntry ->
                 val group = groupEntry as? JsonObject ?: throw malformed(V1Names.PROJECT_SESSIONS)
-                addRows(group["sessions"] as? JsonArray)
+                addRows(optionalArray(group, "sessions", V1Names.PROJECT_SESSIONS))
             }
         }
-        val ids = project["sessionIds"] as? JsonArray ?: JsonArray(emptyList())
+        val ids = optionalArray(project, "sessionIds", V1Names.PROJECT_SESSIONS) ?: JsonArray(emptyList())
         ids.forEach { idValue ->
             val id = (idValue as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.takeIf(String::isNotBlank)
                 ?: throw malformed(V1Names.PROJECT_SESSIONS)
@@ -201,8 +201,11 @@ internal object V1Dialect : GatewayDialect {
         val body = result as? JsonObject ?: throw malformed(V1Names.SESSION_MUTATE)
         val actualId = optionalString(body, "session_id", V1Names.SESSION_MUTATE)
         val actualOperation = optionalString(body, "operation", V1Names.SESSION_MUTATE)
-        val revision = (body["revision"] as? JsonPrimitive)?.longOrNull
-        if (actualId != sessionId || actualOperation != operation || revision == null) throw malformed(V1Names.SESSION_MUTATE)
+        val revisionValue = body["revision"] as? JsonPrimitive
+        val revision = revisionValue?.takeUnless(JsonPrimitive::isString)?.longOrNull
+        if (actualId != sessionId || actualOperation != operation || revision == null || revision < 0) {
+            throw malformed(V1Names.SESSION_MUTATE)
+        }
         val title = optionalString(body, "title", V1Names.SESSION_MUTATE)
         val archivedValue = body["archived"]
         val archived = (archivedValue as? JsonPrimitive)?.booleanOrNull
@@ -228,7 +231,13 @@ internal object V1Dialect : GatewayDialect {
 
     private fun optionalNumber(obj: JsonObject, key: String, method: String): Double? = when (val value = obj[key]) {
         null, JsonNull -> null
-        is JsonPrimitive -> value.contentOrNull?.toDoubleOrNull() ?: throw malformed(method)
+        is JsonPrimitive -> value.takeUnless(JsonPrimitive::isString)?.contentOrNull?.toDoubleOrNull() ?: throw malformed(method)
+        else -> throw malformed(method)
+    }
+
+    private fun optionalArray(obj: JsonObject, key: String, method: String): JsonArray? = when (val value = obj[key]) {
+        null, JsonNull -> null
+        is JsonArray -> value
         else -> throw malformed(method)
     }
 

@@ -139,10 +139,11 @@ class ProjectOperationsTransportTest {
         }
         gateway.rpcHandlers["session.mutate"] = { ws, frame ->
             val params = frame["params"] as JsonObject
-            if (params["request_id"]?.jsonPrimitive?.contentOrNull == "conflict") {
-                ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":409,"message":"revision conflict","data":{"reason":"revision_conflict","current_revision":12}}}""")
-            } else {
-                gateway.reply(ws, frame, """{"session_id":"wrong","operation":"rename"}""")
+            when (params["request_id"]?.jsonPrimitive?.contentOrNull) {
+                "conflict" -> ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":409,"message":"revision conflict","data":{"reason":"revision_conflict","current_revision":12}}}""")
+                "invalid-revision" -> ws.send("""{"jsonrpc":"2.0","id":${frame["id"]},"error":{"code":-32000,"message":"invalid revision","data":{"reason":"invalid_revision"}}}""")
+                "string-revision" -> gateway.reply(ws, frame, """{"session_id":"s1","operation":"rename","revision":"9","title":"Title"}""")
+                else -> gateway.reply(ws, frame, """{"session_id":"wrong","operation":"rename"}""")
             }
         }
 
@@ -151,9 +152,35 @@ class ProjectOperationsTransportTest {
         assertEquals(GatewayOpResult.Denied, client.projectSessions("p1"))
         assertEquals(GatewayOpResult.Unavailable, client.setArchived("s1", true, 1L, "req"))
         assertEquals(GatewayOpResult.Conflict(12L), client.rename("s1", "Title", 11L, "conflict"))
+        assertEquals(GatewayOpResult.Malformed, client.rename("s1", "Title", 11L, "invalid-revision"))
+        assertEquals(GatewayOpResult.Malformed, client.rename("s1", "Title", 11L, "string-revision"))
         assertEquals(GatewayOpResult.Malformed, client.rename("s1", "Title", 11L, "malformed"))
         client.disconnect()
         assertTrue(client.listProjects() is GatewayOpResult.Failed)
+    }
+
+    @Test
+    fun projectSessionsRejectsMalformedContainersAndStringTimestamps() = runBlocking {
+        gateway.serveStatus("1.0.3")
+        gateway.describeCapabilities = listOf("projects.project_sessions")
+        gateway.rpcHandlers["projects.project_sessions"] = { ws, frame ->
+            val params = frame["params"] as JsonObject
+            when (params["project_id"]?.jsonPrimitive?.contentOrNull) {
+                "bad-preview" -> gateway.reply(ws, frame, """{"project":{"previewSessions":{}}}""")
+                "bad-shelf" -> gateway.reply(ws, frame, """{"project":{"shelfSessions":{}}}""")
+                "bad-repos" -> gateway.reply(ws, frame, """{"project":{"repos":{}}}""")
+                "bad-groups" -> gateway.reply(ws, frame, """{"project":{"repos":[{"groups":{}}]}}""")
+                "bad-sessions" -> gateway.reply(ws, frame, """{"project":{"repos":[{"groups":[{"sessions":{}}]}]}}""")
+                "bad-timestamp" -> gateway.reply(ws, frame, """{"project":{"previewSessions":[{"id":"s1","last_active":"1800000000"}]}}""")
+                else -> gateway.reply(ws, frame, """{"project":{"previewSessions":[]}}""")
+            }
+        }
+
+        client.connect(config()).getOrThrow()
+        listOf("bad-preview", "bad-shelf", "bad-repos", "bad-groups", "bad-sessions").forEach { projectId ->
+            assertEquals(GatewayOpResult.Malformed, client.projectSessions(projectId))
+        }
+        assertEquals(GatewayOpResult.Malformed, client.projectSessions("bad-timestamp"))
     }
 
     @Test
