@@ -125,6 +125,8 @@ internal fun HermesMobileRoot(
     var pendingRequestRef by rememberSaveable(stateSaver = PendingRequestRef.Saver) {
         mutableStateOf<PendingRequestRef?>(null)
     }
+    var lastSyncedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastSyncedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var chatOpenCount by remember { mutableIntStateOf(0) }
@@ -146,23 +148,21 @@ internal fun HermesMobileRoot(
         companionState.profiles.firstOrNull { it.id == companionState.activeProfileId }?.name
     }
 
-    // Switching profiles invalidates stale draft keys and pending request routing identities from the old profile.
+    // Reconcile draft keys and pending request routing identities against actual profile/session changes
+    // without clobbering a newly started scoped draft or a cross-profile reviewRequest awaiting handoff.
     LaunchedEffect(activeProfileId, chatState.sessionId) {
-        if (pendingRequestRef != null && pendingRequestRef?.profileId != activeProfileId) {
-            pendingRequestRef = null
-        }
-        val currentSessionId = chatState.sessionId
-        if (!currentSessionId.isNullOrBlank()) {
-            if (activeDraftKey?.profileId != activeProfileId || activeDraftKey?.sessionId != currentSessionId) {
-                activeDraftKey = DraftKey.forSession(activeProfileId, currentSessionId)
-            }
-        } else if (
-            activeDraftKey == null ||
-            activeDraftKey?.profileId != activeProfileId ||
-            !activeDraftKey?.sessionId.isNullOrBlank()
-        ) {
-            activeDraftKey = DraftKey.forNewDraft(activeProfileId)
-        }
+        val update = reconcileWorkspaceRouting(
+            currentDraftKey = activeDraftKey,
+            currentPendingRequest = pendingRequestRef,
+            lastSyncedProfileId = lastSyncedProfileId,
+            lastSyncedSessionId = lastSyncedSessionId,
+            activeProfileId = activeProfileId,
+            activeSessionId = chatState.sessionId,
+        )
+        activeDraftKey = update.draftKey
+        pendingRequestRef = update.pendingRequestRef
+        lastSyncedProfileId = update.lastSyncedProfileId
+        lastSyncedSessionId = update.lastSyncedSessionId
     }
 
     fun closeDrawer() {
@@ -234,6 +234,8 @@ internal fun HermesMobileRoot(
         workspaceCallbacks?.startScopedDraft?.invoke(profileId, projectId)
         if (chatState.isTurnActive) return
         activeDraftKey = DraftKey.forNewDraft(profileId = profileId, projectId = projectId)
+        lastSyncedProfileId = activeProfileId
+        lastSyncedSessionId = chatState.sessionId?.takeIf { it.isNotBlank() }
         pendingRequestRef = null
         sessionsViewModel.closeTranscript()
         chatViewModel.newChat()
@@ -347,7 +349,6 @@ internal fun HermesMobileRoot(
     }
 
     val paneDirective = chatPanesDirective(windowAdaptiveInfo)
-    val twoPanes = paneDirective.maxHorizontalPartitions > 1
     val paneScaffold = chatPanesFit(windowAdaptiveInfo)
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val navPlacement = workspaceNavPlacementFor(windowAdaptiveInfo, keyboardOpen)
@@ -682,7 +683,7 @@ internal fun HermesMobileRoot(
                     }
                 }
             }
-        } else if (!twoPanes) {
+        } else if (!showingTwoPanes) {
             val drawerContentVisible = drawerState.currentValue == DrawerValue.Open ||
                 drawerState.targetValue == DrawerValue.Open ||
                 drawerState.isAnimationRunning

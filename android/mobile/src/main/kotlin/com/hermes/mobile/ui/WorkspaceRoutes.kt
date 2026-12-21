@@ -155,6 +155,61 @@ data class WorkspaceNavigationState(
         }
 }
 
+/** Result of reconciling workspace routing state against the latest active profile and session. */
+@Immutable
+internal data class WorkspaceRoutingUpdate(
+    val draftKey: DraftKey,
+    val pendingRequestRef: PendingRequestRef?,
+    val lastSyncedProfileId: String,
+    val lastSyncedSessionId: String?,
+)
+
+/**
+ * Reconciles [currentDraftKey] and [currentPendingRequest] when observed profile or session state changes.
+ * - Clears [currentPendingRequest] only on an actual profile switch to a non-matching profile so a
+ *   cross-profile reviewRequest keeps its identity while awaiting the profile-switch confirmation.
+ * - Preserves an explicitly assigned scoped draft key (and its captured projectId) while `newChat()`
+ *   clears a lagging previous sessionId to null.
+ */
+internal fun reconcileWorkspaceRouting(
+    currentDraftKey: DraftKey?,
+    currentPendingRequest: PendingRequestRef?,
+    lastSyncedProfileId: String?,
+    lastSyncedSessionId: String?,
+    activeProfileId: String,
+    activeSessionId: String?,
+): WorkspaceRoutingUpdate {
+    val profileChanged = lastSyncedProfileId != null && lastSyncedProfileId != activeProfileId
+    val normalizedSessionId = activeSessionId?.takeIf { it.isNotBlank() }
+    val nextPendingRequest = if (profileChanged && currentPendingRequest?.profileId != activeProfileId) {
+        null
+    } else {
+        currentPendingRequest
+    }
+    val nextDraftKey = when {
+        profileChanged -> if (normalizedSessionId != null) {
+            DraftKey.forSession(activeProfileId, normalizedSessionId)
+        } else {
+            DraftKey.forNewDraft(activeProfileId)
+        }
+        normalizedSessionId != null && normalizedSessionId != lastSyncedSessionId ->
+            DraftKey.forSession(activeProfileId, normalizedSessionId)
+        currentDraftKey == null || currentDraftKey.profileId != activeProfileId ->
+            if (normalizedSessionId != null) {
+                DraftKey.forSession(activeProfileId, normalizedSessionId)
+            } else {
+                DraftKey.forNewDraft(activeProfileId)
+            }
+        else -> currentDraftKey
+    }
+    return WorkspaceRoutingUpdate(
+        draftKey = nextDraftKey,
+        pendingRequestRef = nextPendingRequest,
+        lastSyncedProfileId = activeProfileId,
+        lastSyncedSessionId = normalizedSessionId,
+    )
+}
+
 /** Resolves the stable profile key used for workspace routing, avoiding blank IDs. */
 internal fun resolveWorkspaceProfileId(activeProfileId: String?, demoMode: Boolean): String =
     when {
