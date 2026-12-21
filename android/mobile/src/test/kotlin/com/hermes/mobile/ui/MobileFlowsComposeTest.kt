@@ -289,7 +289,7 @@ class MobileFlowsComposeTest {
         // Demo mode is the first switch in Settings, before Auto-read replies.
         rule.onNodeWithTag("nav-settings").performClick()
         rule.onAllNodes(isToggleable())[0].performClick()
-        rule.onNodeWithTag("nav-chat").performClick()
+        rule.onNodeWithTag("settings-back").performClick()
 
         waitForText("Demo mode is active", substring = true)
 
@@ -348,7 +348,7 @@ class MobileFlowsComposeTest {
     fun sessionsListInDemoMode_opensTranscriptAndContinuesInChat() {
         launchApp(initialDemoMode = true)
 
-        rule.onNodeWithTag("nav-sessions").performClick()
+        rule.onNodeWithTag("nav-history").performClick()
 
         waitForText("Homelab check")
         rule.onNodeWithText("Homelab check").assertIsDisplayed()

@@ -125,17 +125,16 @@ class KeyboardSpaceTest {
         showKeyboard(keyboard)
         saveScreenshot("keyboard-screenshots", "portrait-typing", rule.onRoot().captureToImage().asAndroidBitmap())
 
-        rule.onAllNodesWithTag("nav-chat").assertCountEquals(0)
+        // Navigation sits in the top bar (no bottom bar), so the composer sits directly above the keyboard.
+        rule.onNodeWithTag("workspace-top-bar").assertIsDisplayed()
         val root = rule.onRoot().getUnclippedBoundsInRoot()
         val composer = rule.onNodeWithTag("composer").getUnclippedBoundsInRoot()
-        // Only the composer's own 10dp padding sits between it and the keyboard, not an 80dp bar.
         val gap = root.bottom - keyboard - composer.bottom
         assertTrue("gap above the keyboard is $gap", gap.value in 0f..12f)
-        // The transcript lost only the keyboard's height, not the bar's on top of it.
         val transcriptAfter = heightOf("chat-messages")
         assertTrue(
             "transcript $transcriptAfter with the keyboard, $transcriptBefore without",
-            transcriptAfter.value >= transcriptBefore.value - keyboard.value + 70f,
+            transcriptAfter.value >= transcriptBefore.value - keyboard.value - 2f,
         )
     }
 
@@ -160,7 +159,8 @@ class KeyboardSpaceTest {
         rule.onNodeWithTag("composer").assertIsDisplayed()
         val transcript = heightOf("chat-messages")
         assertTrue("transcript is $transcript with the keyboard open", transcript >= MinTranscriptWhileTyping)
-        // The rail would be cut off by the keyboard, so it hides too.
+        // The sidebar hides on short landscape windows while typing.
+        rule.onNodeWithTag("workspace-nav-hidden").assertExists()
         rule.onAllNodesWithTag("nav-settings").assertCountEquals(0)
     }
 

@@ -49,9 +49,8 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
 /**
- * Sessions plus Chat as list and detail panes, the foldable postures, and state through resize and rotation.
- * The window info is passed in, as `currentWindowAdaptiveInfoV2` would report it, so a resize or a fold is a
- * state change plus a saved-state restore, the way an activity recreation sees it.
+ * Sessions plus Chat as sidebar and detail panes, foldable postures, single navigation placement,
+ * and state preservation across resize, fold, and rotation.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -90,10 +89,6 @@ class PanesAndPosturesTest {
         return harness
     }
 
-    /**
-     * A resize or rotation: the new window info, then the recreated activity restoring its saved state. The test
-     * device is large enough for every size used, so the layout is not clipped.
-     */
     private fun resizeTo(restoration: StateRestorationTester, widthDp: Int, heightDp: Int) {
         window = adaptiveInfo(widthDp, heightDp)
         restoration.emulateSavedInstanceStateRestore()
@@ -107,7 +102,6 @@ class PanesAndPosturesTest {
         }
     }
 
-    /** Waits for a session to finish loading in the chat. The list may scroll its first message out of view. */
     private fun waitForSession(harness: RootHarness, id: String) {
         rule.waitUntil(5_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
@@ -136,7 +130,6 @@ class PanesAndPosturesTest {
     private fun shot(name: String) =
         saveScreenshot("adaptive-screenshots", name, rule.onRoot().captureToImage().asAndroidBitmap())
 
-    /** A screenshot with the hinge drawn as a translucent red band, so the split is visible in review. */
     private fun shotWithHinge(name: String, hinge: Rect) {
         val bitmap = rule.onRoot().captureToImage().asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val origin = rule.onRoot().fetchSemanticsNode().positionInWindow
@@ -156,12 +149,12 @@ class PanesAndPosturesTest {
         val harness = launch(adaptiveInfo(1280, 800))
         rule.onNodeWithTag("pane-list").assertIsDisplayed()
         rule.onNodeWithTag("pane-detail").assertIsDisplayed()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         assertTrue(boundsInWindow("pane-list").right <= boundsInWindow("pane-detail").left)
 
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
         waitForSession(harness, "demo-homelab")
-        // The session opens live in the right pane, and the list marks it.
         rule.onNodeWithTag("session-demo-homelab").assert(selected)
         rule.onNode(composerField).assertIsDisplayed()
         settle()
@@ -170,10 +163,12 @@ class PanesAndPosturesTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
-    fun unfoldedFoldShowsBothPanes() {
+    fun unfoldedFoldShowsBothPanesAndSingleSidebarNav() {
         val harness = launch(adaptiveInfo(851, 882))
         rule.onNodeWithTag("pane-list").assertIsDisplayed()
         rule.onNodeWithTag("pane-detail").assertIsDisplayed()
+        rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
         waitForSession(harness, "demo-homelab")
@@ -183,13 +178,15 @@ class PanesAndPosturesTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w411dp-h915dp-xhdpi")
-    fun compactKeepsOnePaneAndTheTranscriptFlow() {
+    fun compactKeepsOnePaneAndOpensHistoryFromDrawer() {
         launch(adaptiveInfo(411, 915))
         rule.onAllNodesWithTag("pane-list").assertCountEquals(0)
-        rule.onNodeWithTag("nav-sessions").performClick()
+        rule.onNodeWithTag("workspace-nav-topbar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
+        rule.onNodeWithTag("nav-history").performClick()
+        settle()
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
-        // As before F2: the read-only transcript first, then Continue in Chat.
         waitForText("Continue")
         rule.onNodeWithText("Continue").assertIsDisplayed()
     }
@@ -205,16 +202,19 @@ class PanesAndPosturesTest {
         rule.onNode(composerField).performTextInput("Half-typed follow up")
         settle()
 
-        // Shrink to a phone window: the activity is recreated with the new size.
+        // Shrink to a cover/phone window: the activity is recreated with the new size.
         resizeTo(restoration, 411, 915)
         rule.onAllNodesWithTag("pane-list").assertCountEquals(0)
-        rule.onNodeWithTag("navigation-bar").assertExists()
+        rule.onNodeWithTag("workspace-nav-topbar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onNode(composerField and hasText("Half-typed follow up")).assertIsDisplayed()
         rule.onAllNodesWithText("Homelab check").fetchSemanticsNodes().isNotEmpty().let(::assertTrue)
         assertEquals("demo-homelab", harness.chat.state.value.sessionId)
 
-        // And back to the wide window: the same session is still marked in the list.
+        // And back to the wide window: the same session is still marked in the sidebar.
         resizeTo(restoration, 1280, 800)
+        rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onNodeWithTag("session-demo-homelab").assert(selected)
         rule.onNode(composerField and hasText("Half-typed follow up")).assertIsDisplayed()
     }
@@ -224,7 +224,8 @@ class PanesAndPosturesTest {
     fun selectedSessionAndDraftSurviveARotation() {
         val restoration = StateRestorationTester(rule)
         val harness = launch(adaptiveInfo(411, 915), restoration)
-        rule.onNodeWithTag("nav-sessions").performClick()
+        rule.onNodeWithTag("nav-history").performClick()
+        settle()
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
         waitForText("Continue")
@@ -237,10 +238,12 @@ class PanesAndPosturesTest {
         resizeTo(restoration, 915, 411)
         assertEquals("demo-homelab", harness.chat.state.value.sessionId)
         rule.onNode(composerField and hasText("Draft before rotating")).assertIsDisplayed()
-        rule.onNodeWithTag("navigation-rail").assertExists()
+        rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
 
         resizeTo(restoration, 411, 915)
-        rule.onNodeWithTag("navigation-bar").assertExists()
+        rule.onNodeWithTag("workspace-nav-topbar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onNode(composerField and hasText("Draft before rotating")).assertIsDisplayed()
         assertEquals("demo-homelab", harness.chat.state.value.sessionId)
     }
@@ -258,26 +261,29 @@ class PanesAndPosturesTest {
         window = adaptiveInfo(882, 851, tabletop(hinge))
         settle()
         assertEquals(1, rule.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("workspace-nav-topbar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onNode(composerField and hasText("Typed while folding")).assertIsFocused()
 
         window = adaptiveInfo(882, 851)
         settle()
         assertEquals(0, rule.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onNode(composerField and hasText("Typed while folding")).assertIsFocused()
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "w882dp-h851dp-xhdpi")
     fun tabletopPutsTheComposerBelowTheHinge() {
-        // A Fold half opened on a table: 882 by 851dp, hinge across the middle. xhdpi, so 2px per dp.
         val hinge = Rect(0f, 840f, 1764f, 862f)
         val harness = launch(adaptiveInfo(882, 851, tabletop(hinge)))
-        rule.onNodeWithTag("navigation-rail").assertExists()
-        // In tabletop the chat takes the window: no sessions list beside it.
+        rule.onNodeWithTag("workspace-nav-topbar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onAllNodesWithTag("pane-list").assertCountEquals(0)
 
-        // Open a conversation so the upper half has messages.
-        rule.onNodeWithTag("nav-sessions").performClick()
+        rule.onNodeWithTag("nav-history").performClick()
+        settle()
         waitForText("Homelab check")
         rule.onNodeWithTag("session-demo-homelab").performClick()
         waitForText("Continue")
@@ -300,11 +306,12 @@ class PanesAndPosturesTest {
     @Test
     @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
     fun bookPutsThePanesOnEitherSideOfTheHinge() {
-        // A Fold half opened like a book: a vertical hinge down the middle of the 1702px wide window.
         val hinge = Rect(845f, 0f, 857f, 1764f)
         launch(adaptiveInfo(851, 882, book(hinge)))
         val list = boundsInWindow("pane-list")
         val detail = boundsInWindow("pane-detail")
+        rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         assertTrue("list pane ends at the hinge: $list", list.right <= hinge.left + 0.5f)
         assertTrue("chat pane starts after the hinge: $detail", detail.left >= hinge.right - 0.5f)
         shotWithHinge("fold-book", hinge)
@@ -313,7 +320,6 @@ class PanesAndPosturesTest {
     @Test
     @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
     fun flatFoldIgnoresTheNonSeparatingHinge() {
-        // Fully open, the Fold reports a flat hinge that does not separate; the panes keep their own widths.
         launch(adaptiveInfo(851, 882))
         assertTrue(boundsInWindow("pane-list").width < 851f)
         assertEquals(0, rule.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
