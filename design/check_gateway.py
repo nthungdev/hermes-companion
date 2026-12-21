@@ -6,6 +6,7 @@ and 1.0.8.json to use downloaded OpenRPC files instead of reading GitHub.
 import json
 from pathlib import Path
 import sys
+from urllib.error import URLError
 from urllib.request import urlopen
 
 # The prototype simulates these operations without contacting a gateway.
@@ -24,11 +25,19 @@ FIELDS = {
 
 
 def check(contract):
-    schemas = contract["components"]["schemas"]
-    methods = {item["name"]: item for item in contract["methods"]}
+    schemas = contract.get("components", {}).get("schemas")
+    methods_list = contract.get("methods")
+    if not isinstance(schemas, dict) or not isinstance(methods_list, list):
+        raise ValueError("Contract is missing components.schemas or methods")
+    methods = {item["name"]: item for item in methods_list}
     for method, fields in FIELDS.items():
+        if method not in methods:
+            raise ValueError(f"Missing method {method}")
         ref = methods[method]["params"][0]["schema"]["$ref"]
-        params = schemas[ref.split("/")[-1]]
+        schema_name = ref.split("/")[-1]
+        if schema_name not in schemas:
+            raise ValueError(f"Missing schema {schema_name} for {method}")
+        params = schemas[schema_name]
         missing = fields - params["properties"].keys()
         if missing:
             raise ValueError(f"{method} missing {missing}")
@@ -43,11 +52,15 @@ def check(contract):
         "SkillsManageResult": {"skills"},
         "ConnectorsListResult": {"available", "connectors"},
     }.items():
+        if schema not in schemas:
+            raise ValueError(f"Missing schema {schema}")
         if not fields <= schemas[schema]["properties"].keys():
             raise ValueError(f"Unexpected {schema} fields")
     for schema, choices in {
         "CronAction": {"list", "pause", "resume", "remove"}, "SkillsAction": {"list"}, "ApprovalChoice": {"once", "deny"}
     }.items():
+        if schema not in schemas:
+            raise ValueError(f"Missing schema {schema}")
         if not choices <= set(schemas[schema]["enum"]):
             raise ValueError(f"Unexpected {schema} options")
 
@@ -59,7 +72,16 @@ if __name__ == "__main__":
         else:
             url = (f"https://raw.githubusercontent.com/NousResearch/hermes-agent/v{version}/"
                    "apps/shared/src/gateway-contract.openrpc.json")
-            with urlopen(url, timeout=20) as response:
-                source = response.read()
-        check(json.loads(source))
+            try:
+                with urlopen(url, timeout=20) as response:
+                    source = response.read()
+            except (URLError, TimeoutError, OSError) as exc:
+                raise SystemExit(
+                    f"Failed to fetch Hermes {version} schema from {url}: {exc}. "
+                    "Pass a local directory containing 1.0.3.json and 1.0.8.json to run offline."
+                ) from exc
+        try:
+            check(json.loads(source))
+        except (json.JSONDecodeError, KeyError, ValueError) as exc:
+            raise SystemExit(f"Hermes {version} preview schema check failed: {exc}") from exc
         print(f"Hermes {version} preview schema checks passed")
