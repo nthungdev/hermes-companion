@@ -1,0 +1,18 @@
+package com.hermes.watch.protocol
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ProjectOperationsTest {
+    @Test
+    fun fakeReturnsUnavailablePerOperationAndNeverFallsBackToAnotherProject() = runTest {
+        val operations = FakeProjectOperations(GatewayFeatures(capabilities = setOf("projects.list", "projects.project_sessions", "session.mutate.rename")))
+        assertEquals(GatewayOpResult.Ok(listOf(GatewayProject("project-demo", "Demo", "/workspace/demo"))), operations.listProjects())
+        assertEquals(GatewayOpResult.Ok(listOf(ProjectSession("session-demo", "Demo session", 1_800_000_000_000, "Fixture preview"))), operations.projectSessions("project-demo"))
+        assertEquals(GatewayOpResult.Unavailable, operations.createScopedSession("project-demo", "/workspace/demo", true))
+        assertEquals(GatewayOpResult.Denied, operations.projectSessions("another-project"))
+        assertEquals(GatewayOpResult.Conflict(1L), operations.rename("session-demo", "Title", 0L, "request-demo"))
+        assertEquals(GatewayOpResult.Unavailable, operations.setArchived("session-demo", true, 1L, "request-demo"))
+    }
+}

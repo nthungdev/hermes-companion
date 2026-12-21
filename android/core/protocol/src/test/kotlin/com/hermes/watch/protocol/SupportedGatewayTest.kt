@@ -109,6 +109,16 @@ class SupportedGatewayTest {
     }
 
     @Test
+    fun projectFeaturesAreNegotiatedIndependentlyAndUnknownNamesStayUnavailable() {
+        val features = GatewayFeatures(capabilities = setOf("projects.list", "session.mutate.rename", "unknown.future"))
+        assertTrue(features.has(GatewayFeature.PROJECTS_LIST))
+        assertFalse(features.has(GatewayFeature.PROJECT_SESSIONS))
+        assertFalse(features.has(GatewayFeature.SESSION_CREATE_SCOPED))
+        assertTrue(features.has(GatewayFeature.SESSION_RENAME))
+        assertFalse(features.has(GatewayFeature.SESSION_ARCHIVE))
+    }
+
+    @Test
     fun statusParsingToleratesOddShapes() {
         assertEquals(
             GatewayStatus("1.0.3", setOf("cookie", "native_pkce")),
