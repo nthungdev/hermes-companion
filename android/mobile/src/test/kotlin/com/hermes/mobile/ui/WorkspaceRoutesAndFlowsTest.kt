@@ -217,6 +217,83 @@ class WorkspaceRoutesAndFlowsTest {
     }
 
     @Test
+    fun reconcileWorkspaceRoutingPreservesScopedDraftAcrossNewChatTransition() {
+        val scoped = DraftKey.forNewDraft(profileId = "home", draftId = "draft-scoped", projectId = "proj-alpha")
+
+        // Before newChat() clears the previous sessionId from chatState, the lagging sessionId must not overwrite the scoped draft.
+        val whileLagging = reconcileWorkspaceRouting(
+            currentDraftKey = scoped,
+            currentPendingRequest = null,
+            lastSyncedProfileId = "home",
+            lastSyncedSessionId = "sess-prev",
+            activeProfileId = "home",
+            activeSessionId = "sess-prev",
+        )
+        assertEquals(scoped, whileLagging.draftKey)
+
+        // Once newChat() sets sessionId to null, the scoped draft and its projectId remain intact.
+        val afterCleared = reconcileWorkspaceRouting(
+            currentDraftKey = whileLagging.draftKey,
+            currentPendingRequest = null,
+            lastSyncedProfileId = whileLagging.lastSyncedProfileId,
+            lastSyncedSessionId = whileLagging.lastSyncedSessionId,
+            activeProfileId = "home",
+            activeSessionId = null,
+        )
+        assertEquals(scoped, afterCleared.draftKey)
+        assertEquals("proj-alpha", afterCleared.draftKey.projectId)
+
+        // Opening a different session later replaces the draft key cleanly with that session's key.
+        val afterOpenSession = reconcileWorkspaceRouting(
+            currentDraftKey = afterCleared.draftKey,
+            currentPendingRequest = null,
+            lastSyncedProfileId = afterCleared.lastSyncedProfileId,
+            lastSyncedSessionId = afterCleared.lastSyncedSessionId,
+            activeProfileId = "home",
+            activeSessionId = "sess-next",
+        )
+        assertEquals(DraftKey.forSession("home", "sess-next"), afterOpenSession.draftKey)
+    }
+
+    @Test
+    fun reconcileWorkspaceRoutingPreservesCrossProfileReviewRefUntilProfileChanges() {
+        val crossProfileRef = PendingRequestRef(profileId = "work", sessionId = "sess-2", requestId = "req-9")
+
+        // Active profile is still "home" while handoff confirmation dialog is shown: keep the ref.
+        val awaitingConfirmation = reconcileWorkspaceRouting(
+            currentDraftKey = DraftKey.forSession("home", "sess-1"),
+            currentPendingRequest = crossProfileRef,
+            lastSyncedProfileId = "home",
+            lastSyncedSessionId = "sess-1",
+            activeProfileId = "home",
+            activeSessionId = "sess-1",
+        )
+        assertEquals(crossProfileRef, awaitingConfirmation.pendingRequestRef)
+
+        // Confirming the switch to "work" matches the ref's profileId: keep it.
+        val confirmed = reconcileWorkspaceRouting(
+            currentDraftKey = awaitingConfirmation.draftKey,
+            currentPendingRequest = awaitingConfirmation.pendingRequestRef,
+            lastSyncedProfileId = awaitingConfirmation.lastSyncedProfileId,
+            lastSyncedSessionId = awaitingConfirmation.lastSyncedSessionId,
+            activeProfileId = "work",
+            activeSessionId = "sess-2",
+        )
+        assertEquals(crossProfileRef, confirmed.pendingRequestRef)
+
+        // Switching to a different profile ("other") invalidates the stale ref.
+        val switchedElsewhere = reconcileWorkspaceRouting(
+            currentDraftKey = confirmed.draftKey,
+            currentPendingRequest = confirmed.pendingRequestRef,
+            lastSyncedProfileId = confirmed.lastSyncedProfileId,
+            lastSyncedSessionId = confirmed.lastSyncedSessionId,
+            activeProfileId = "other",
+            activeSessionId = null,
+        )
+        assertNull(switchedElsewhere.pendingRequestRef)
+    }
+
+    @Test
     @Config(sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
     fun tasksDefaultsToZeroWithNoBadge_andShowsBadgeWhenActionableCountIsPositive() {
         launchRoot(info = adaptiveInfo(390, 844), actionableCount = 0)
