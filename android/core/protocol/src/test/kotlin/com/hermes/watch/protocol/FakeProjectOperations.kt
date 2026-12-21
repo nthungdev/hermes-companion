@@ -20,16 +20,16 @@ class FakeProjectOperations(
         else if (projects.none { it.id == projectId }) GatewayOpResult.Denied
         else GatewayOpResult.Ok("session-created-demo")
 
-    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+    override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutate(GatewayFeature.SESSION_RENAME, sessionId, expectedRevision, requestId, title = title)
 
-    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> =
+    override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutate(GatewayFeature.SESSION_ARCHIVE, sessionId, expectedRevision, requestId, archived = archived)
 
-    private fun mutate(feature: GatewayFeature, id: String, revision: Long, requestId: String, title: String? = null, archived: Boolean? = null): GatewayOpResult<Unit> {
-        if (!features.has(feature)) return GatewayOpResult.Unavailable
-        if (id.isBlank() || requestId.isBlank() || title?.isBlank() == true) return GatewayOpResult.Malformed
-        if (revision != 1L) return GatewayOpResult.Conflict(1L)
-        return GatewayOpResult.Ok(Unit, SessionMutationReceipt(id, 2L, archived, title))
+    private fun mutate(feature: GatewayFeature, id: String, revision: Long, requestId: String, title: String? = null, archived: Boolean? = null): GatewayMutationResult {
+        if (!features.has(feature)) return GatewayMutationResult.Unavailable
+        if (id.isBlank() || requestId.isBlank() || title?.isBlank() == true) return GatewayMutationResult.Malformed
+        if (revision != 1L) return GatewayMutationResult.Conflict(1L)
+        return GatewayMutationResult.Confirmed(SessionMutationReceipt(id, 2L, archived, title))
     }
 }

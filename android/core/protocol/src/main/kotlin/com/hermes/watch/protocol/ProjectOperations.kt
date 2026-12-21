@@ -19,11 +19,21 @@ sealed interface GatewayOpResult<out T> {
     data class Failed(val redactedMessage: String) : GatewayOpResult<Nothing>
 }
 
+/** A mutation can succeed only with a gateway receipt that confirms its authoritative state. */
+sealed interface GatewayMutationResult {
+    data class Confirmed(val receipt: SessionMutationReceipt) : GatewayMutationResult
+    data object Unavailable : GatewayMutationResult
+    data object Denied : GatewayMutationResult
+    data object Malformed : GatewayMutationResult
+    data class Conflict(val currentRevision: Long?) : GatewayMutationResult
+    data class Failed(val redactedMessage: String) : GatewayMutationResult
+}
+
 /** Optional project operations. Implementations must check each [GatewayFeature] independently. */
 interface ProjectOperations {
     suspend fun listProjects(): GatewayOpResult<List<GatewayProject>> = GatewayOpResult.Unavailable
     suspend fun projectSessions(projectId: String): GatewayOpResult<List<ProjectSession>> = GatewayOpResult.Unavailable
     suspend fun createScopedSession(projectId: String, cwd: String, cwdExplicit: Boolean): GatewayOpResult<String> = GatewayOpResult.Unavailable
-    suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> = GatewayOpResult.Unavailable
-    suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayOpResult<Unit> = GatewayOpResult.Unavailable
+    suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult = GatewayMutationResult.Unavailable
+    suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayMutationResult = GatewayMutationResult.Unavailable
 }
