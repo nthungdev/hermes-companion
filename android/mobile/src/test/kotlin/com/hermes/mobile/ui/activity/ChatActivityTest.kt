@@ -392,4 +392,64 @@ class ChatActivityTest {
         assertEquals(DecisionResult.AlreadyResolved, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
         assertEquals(1, sent.size)
     }
+
+    @Test
+    fun sendSettlingAfterTheTurnEndedNeverDecidesOrReopensTheRequest() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = { gate.await() }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        tracker.onEvent(TurnEvent.TurnCompleted("s1", "t1", "Done"))
+        gate.complete(Unit)
+
+        assertEquals(DecisionResult.Sent, first.await())
+        assertEquals(RequestStatus.CANCELLED, approval.status)
+        assertNull(approval.decision)
+        assertFalse(approval.sending)
+        assertEquals(0, activity.state.value.actionableCount)
+        assertEquals(DecisionResult.Stale, activity.decide(key, ApprovalDecision.DECLINE))
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun failedSendAfterACancelledTurnStaysClosed() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = {
+            gate.await()
+            throw IOException("closed")
+        }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        tracker.endTurn("s1", "t1", cancelled = true)
+        gate.complete(Unit)
+
+        assertEquals(DecisionResult.AlreadyResolved, first.await())
+        assertEquals(RequestStatus.CANCELLED, approval.status)
+        assertEquals(0, activity.state.value.actionableCount)
+        assertEquals(DecisionResult.Stale, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun failedSendAfterAStreamGapStaysBlockedUntilTheGatewayRepeatsTheRequest() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        send = {
+            gate.await()
+            throw IOException("closed")
+        }
+        val first = async { activity.decide(key, ApprovalDecision.ALLOW_ONCE) }
+        runCurrent()
+
+        tracker.interrupt("s1")
+        gate.complete(Unit)
+        first.await()
+
+        assertEquals(DecisionResult.Stale, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        repeatRequest()
+        send = {}
+        assertEquals(DecisionResult.Sent, activity.decide(key, ApprovalDecision.ALLOW_ONCE))
+        assertEquals(2, sent.size)
+    }
 }
