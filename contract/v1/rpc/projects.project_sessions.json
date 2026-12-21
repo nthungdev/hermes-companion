@@ -1,1 +1,1 @@
-{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"session_id":"session-demo","title":"Demo session","updated_at":1800000000,"preview":"Fixture preview"}]}}
+{"jsonrpc":"2.0","id":2,"result":{"project":{"id":"project-demo","label":"Demo","previewSessions":[{"id":"session-demo","title":"Demo session","started_at":1800000000,"preview":"Fixture preview"}],"sessionIds":["session-demo","session-older"]}}}
