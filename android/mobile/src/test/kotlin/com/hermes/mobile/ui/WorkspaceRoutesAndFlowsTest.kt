@@ -5,6 +5,9 @@ import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -291,6 +294,85 @@ class WorkspaceRoutesAndFlowsTest {
             activeSessionId = null,
         )
         assertNull(switchedElsewhere.pendingRequestRef)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
+    fun navSegmentsAndAvatarButtonAcceptKeyboardFocus() {
+        var inputModeManager: InputModeManager? = null
+        val harness = RootHarness(scope, initialDemoMode = true, profiles = profiles)
+        rule.setContent {
+            inputModeManager = LocalInputModeManager.current
+            HermesTheme {
+                HermesMobileRoot(
+                    companionViewModel = harness.companion,
+                    chatViewModel = harness.chat,
+                    sessionsViewModel = harness.sessions,
+                    incomingConfigureUri = null,
+                    onIncomingConfigureHandled = {},
+                    notificationChat = null,
+                    onNotificationChatHandled = {},
+                    onFirstSend = {},
+                    windowAdaptiveInfo = adaptiveInfo(390, 844),
+                    actionableCount = 0,
+                )
+            }
+        }
+        settle()
+        rule.runOnIdle { inputModeManager?.requestInputMode(InputMode.Keyboard) }
+        settle()
+        rule.onNodeWithTag("nav-chat").performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        rule.onNodeWithTag("nav-chat").assertIsFocused()
+
+        rule.onNodeWithTag("nav-tasks").performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        rule.onNodeWithTag("nav-tasks").assertIsFocused()
+
+        rule.onNodeWithTag("nav-settings").performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        rule.onNodeWithTag("nav-settings").assertIsFocused()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
+    fun retainedReviewRequestCallbackReadsLiveProfileAfterSwitch() {
+        var retainedCallback: ((String, String, String) -> Unit)? = null
+        val harness = RootHarness(scope, initialDemoMode = false, profiles = profiles)
+        rule.setContent {
+            HermesTheme {
+                HermesMobileRoot(
+                    companionViewModel = harness.companion,
+                    chatViewModel = harness.chat,
+                    sessionsViewModel = harness.sessions,
+                    incomingConfigureUri = null,
+                    onIncomingConfigureHandled = {},
+                    notificationChat = null,
+                    onNotificationChatHandled = {},
+                    onFirstSend = {},
+                    windowAdaptiveInfo = adaptiveInfo(390, 844),
+                    tasksContent = { _, onReviewRequest ->
+                        if (retainedCallback == null) retainedCallback = onReviewRequest
+                    },
+                )
+            }
+        }
+        settle()
+        rule.onNodeWithTag("nav-tasks").performClick()
+        settle()
+        assertNotNull(retainedCallback)
+
+        // Switch active profile from "home" to "work" AFTER tasksContent retained the callback.
+        harness.companion.selectProfile("work")
+        waitUntil("profile switched to work") { harness.companion.state.value.activeProfileId == "work" }
+        settle()
+
+        // Invoking the retained callback targeting "home" must detect the live mismatch against "work".
+        retainedCallback!!.invoke("home", "sess-home", "req-1")
+        waitUntil("cross-profile handoff prompt for home") {
+            harness.chat.state.value.handoffProfilePrompt?.requestedProfileId == "home"
+        }
+        assertEquals("sess-home", harness.chat.state.value.handoffProfilePrompt?.sessionId)
     }
 
     @Test
