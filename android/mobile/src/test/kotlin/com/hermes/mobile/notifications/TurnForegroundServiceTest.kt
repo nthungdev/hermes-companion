@@ -213,6 +213,33 @@ class TurnForegroundServiceTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertNull(app.container.chatViewModel.state.value.liveTurn?.pendingApproval)
+        assertEquals(0, app.container.chatViewModel.activity.state.value.actionableCount)
+    }
+
+    @Test
+    fun receiverIgnoresApprovalActionWhenRequestBecomesStaleOrMismatched() {
+        runBlocking { app.container.configStore.setDemoMode(true) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        app.container.turnNotifications.setForeground(false)
+        app.container.chatViewModel.sendPrompt("Check containers")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_000))
+
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setIsDeviceLocked(false)
+        val approvalNotification = shadowOf(notificationManager).getNotification(2)
+        assertNotNull(approvalNotification)
+        val approveIntent = shadowOf(NotificationCompat.getAction(approvalNotification!!, 0)!!.actionIntent).savedIntent
+
+        // Cancelling the turn clears the notification action target so the stale broadcast is a no-op.
+        app.container.chatViewModel.cancelTurn()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, app.container.chatViewModel.activity.state.value.actionableCount)
+
+        dispatchToReceiver(approveIntent)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(app.container.chatViewModel.state.value.liveTurn)
+        assertEquals(0, app.container.chatViewModel.activity.state.value.actionableCount)
     }
 
     @Test
