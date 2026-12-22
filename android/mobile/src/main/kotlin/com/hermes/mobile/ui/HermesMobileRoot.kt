@@ -44,11 +44,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -133,6 +136,8 @@ internal fun HermesMobileRoot(
     )? = null,
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var selectedTab by rememberSaveable { mutableStateOf(MobileDestination.CHAT) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.ROOT) }
@@ -266,8 +271,17 @@ internal fun HermesMobileRoot(
     }
 
     fun openDrawer() {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
         sessionsViewModel.refresh()
         scope.launch { drawerState.open() }
+    }
+
+    LaunchedEffect(drawerState.targetValue) {
+        if (drawerState.targetValue == DrawerValue.Open) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
     }
 
     fun openSettings() {
@@ -973,6 +987,7 @@ internal fun HermesMobileRoot(
                     ModalDrawerSheet(
                         modifier = Modifier
                             .widthIn(max = SidebarPaneWidth)
+                            .focusTarget()
                             .testTag("history-drawer"),
                         windowInsets = WindowInsets(0),
                     ) {

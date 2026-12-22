@@ -1,11 +1,15 @@
 package com.hermes.mobile.ui
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -421,6 +425,60 @@ class IntegrationKRootTest {
         rule.onNodeWithTag("nav-settings").performClick()
         settle()
         saveScreenshot("integration-k", "cover-settings-dark", rule.onRoot().captureToImage().asAndroidBitmap())
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
+    fun openingHistoryDrawerDoesNotFocusSearchAndFirstBackClosesDrawer() {
+        var backDispatcher: OnBackPressedDispatcher? = null
+        val harness = RootHarness(scope, initialDemoMode = true, profiles = profiles)
+        rule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            HermesTheme(settings = AppearanceSettings(mode = ThemeMode.DARK)) {
+                HermesMobileRoot(
+                    companionViewModel = harness.companion,
+                    chatViewModel = harness.chat,
+                    sessionsViewModel = harness.sessions,
+                    appearance = harness.appearance,
+                    incomingConfigureUri = null,
+                    onIncomingConfigureHandled = {},
+                    notificationChat = null,
+                    onNotificationChatHandled = {},
+                    onFirstSend = {},
+                    windowAdaptiveInfo = adaptiveInfo(390, 844),
+                )
+            }
+        }
+        settle()
+
+        // From Tasks, opening History must not auto-focus the search field.
+        rule.onNodeWithTag("nav-tasks").performClick()
+        settle()
+        rule.onNodeWithContentDescription("Open history").performClick()
+        settle()
+        val searchInDrawer = hasTestTag("sessions-search-input") and hasAnyAncestor(hasTestTag("history-drawer"))
+        rule.onNode(searchInDrawer).assertIsDisplayed()
+        rule.onNode(searchInDrawer).assertIsNotFocused()
+
+        // Intentional tap into the search field still focuses it.
+        rule.onNode(searchInDrawer).performClick()
+        settle()
+        rule.onNode(searchInDrawer).assertIsFocused()
+
+        // Close and reopen from Chat: search remains unfocused and the first Back closes the drawer directly.
+        rule.onNodeWithContentDescription("Close history").performClick()
+        settle()
+        rule.onNodeWithTag("nav-chat").performClick()
+        settle()
+        rule.onNodeWithContentDescription("Open history").performClick()
+        settle()
+        rule.onNode(searchInDrawer).assertIsDisplayed()
+        rule.onNode(searchInDrawer).assertIsNotFocused()
+
+        rule.runOnIdle { backDispatcher!!.onBackPressed() }
+        settle()
+        rule.onAllNodesWithTag("sessions-search-input").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Open history").assertIsDisplayed()
     }
 
     @Test
