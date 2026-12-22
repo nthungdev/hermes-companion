@@ -9,6 +9,7 @@ import com.hermes.watch.data.SettingsRepository
 import com.hermes.watch.data.current
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.SessionSummary
@@ -17,6 +18,8 @@ import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.sync.HandoffSendResult
 import com.hermes.watch.sync.NoopWatchSessionHandoffSender
 import com.hermes.watch.sync.WatchSessionHandoffSender
+import com.hermes.watch.ui.approval.ApprovalOutcome
+import com.hermes.watch.ui.approval.ApprovalStaleReason
 import com.hermes.watch.voice.ApprovalVoiceParser
 import com.hermes.watch.voice.Earcons
 import com.hermes.watch.voice.Haptics
@@ -74,6 +77,10 @@ data class ConversationUiState(
     val pendingApproval: ApprovalRequest? = null,
     val approvalDetailsExpanded: Boolean = false,
     val listeningForApprovalAnswer: Boolean = false,
+    /** Why [pendingApproval] can no longer be answered, or null while answerable. */
+    val approvalStaleReason: ApprovalStaleReason? = null,
+    /** Last permission decision and, separately, its confirmed tool execution result if received. */
+    val approvalOutcome: ApprovalOutcome? = null,
     /** The pending approval can no longer be answered (server dropped it, for example after a reconnect). */
     val approvalExpired: Boolean = false,
     val errorMessage: String? = null,
@@ -142,6 +149,8 @@ class ConversationViewModel(
 
     /** Request id the in-flight voice answer belongs to, captured when listening started. */
     private var approvalVoiceTarget: String? = null
+    /** Tracks whether the current pending approval arrived while the gateway connection was up. */
+    private var approvalArrivedWhileConnected = false
 
     init {
         viewModelScope.launch {
@@ -149,6 +158,11 @@ class ConversationViewModel(
                 speechOutput.setSpeed(s.ttsSpeed)
                 speechOutput.setVoice(s.ttsVoice)
                 _state.update { it.copy(autoListen = s.autoListen) }
+            }
+        }
+        viewModelScope.launch {
+            connection.state.collect { connState ->
+                onConnectionStateChanged(connState)
             }
         }
         viewModelScope.launch {
@@ -265,13 +279,43 @@ class ConversationViewModel(
      */
     fun listenForApprovalAnswer(requestId: String) {
         val pending = _state.value.pendingApproval
-        if (pending?.requestId != requestId || !pending.actionable || _state.value.approvalExpired) return
+        if (pending?.requestId != requestId || !pending.actionable || _state.value.approvalExpired || _state.value.approvalStaleReason != null) return
         approvalVoiceTarget = requestId
         listen(ListenPurpose.APPROVAL)
     }
 
     /** Ends capture early and submits what was heard. */
     fun finishListening() = speechInput.finishNow()
+
+    /**
+     * Stops voice capture without submitting or cancelling any active server turn.
+     * Safe to call for either prompt dictation or an approval voice answer.
+     */
+    fun cancelListening() {
+        listenJob?.cancel()
+        listenJob = null
+        val wasApprovalVoice = _state.value.listeningForApprovalAnswer || approvalVoiceTarget != null
+        approvalVoiceTarget = null
+        _state.update {
+            if (wasApprovalVoice) {
+                it.copy(
+                    listeningForApprovalAnswer = false,
+                    partialTranscript = "",
+                    levels = emptyList(),
+                    statusLine = LISTENING_CANCELLED,
+                )
+            } else if (it.phase == ConversationPhase.LISTENING) {
+                it.copy(
+                    phase = if (it.responseText.isNotEmpty()) ConversationPhase.DONE else ConversationPhase.IDLE,
+                    partialTranscript = "",
+                    levels = emptyList(),
+                    statusLine = LISTENING_CANCELLED,
+                )
+            } else {
+                it
+            }
+        }
+    }
 
     fun onMicPermissionResult(purpose: ListenPurpose, granted: Boolean) {
         if (granted) listen(purpose) else effectChannel.trySend(ConversationEffect.LaunchSystemRecognizer(purpose))
@@ -376,6 +420,9 @@ class ConversationViewModel(
                 pendingApproval = null,
                 approvalDetailsExpanded = false,
                 listeningForApprovalAnswer = false,
+                approvalStaleReason = null,
+                approvalOutcome = null,
+                approvalExpired = false,
                 errorMessage = null,
                 interrupted = false,
                 handoffStatus = null,
@@ -447,7 +494,28 @@ class ConversationViewModel(
                 it.copy(phase = ConversationPhase.RUNNING_TOOL, toolName = event.toolName, statusLine = event.summary)
             }
             is TurnEvent.ToolFinished -> _state.update {
-                if (it.phase == ConversationPhase.RUNNING_TOOL) it.copy(phase = ConversationPhase.THINKING, toolName = null) else it
+                val updatedOutcome = when (val outcome = it.approvalOutcome) {
+                    is ApprovalOutcome.AllowedWaitingForResult -> {
+                        val toolMatches = event.toolName == null || event.toolName == outcome.toolName
+                        if (toolMatches) {
+                            ApprovalOutcome.ToolResultReceived(
+                                requestId = outcome.requestId,
+                                toolName = outcome.toolName,
+                                decision = outcome.decision,
+                                succeeded = event.success,
+                                summary = event.summary,
+                            )
+                        } else {
+                            outcome
+                        }
+                    }
+                    else -> outcome
+                }
+                it.copy(
+                    phase = if (it.phase == ConversationPhase.RUNNING_TOOL) ConversationPhase.THINKING else it.phase,
+                    toolName = if (it.phase == ConversationPhase.RUNNING_TOOL) null else it.toolName,
+                    approvalOutcome = updatedOutcome,
+                )
             }
             is TurnEvent.TextDelta -> {
                 _state.update { it.copy(phase = ConversationPhase.RESPONDING, responseText = it.responseText + event.text) }
@@ -457,12 +525,21 @@ class ConversationViewModel(
             is TurnEvent.ApprovalResolved -> {
                 val pending = _state.value.pendingApproval
                 if (pending?.requestId == event.requestId) {
-                    if (event.decision == null && pending.actionable) {
-                        // Resolved without an answer from us: the server gave up on it.
-                        markApprovalExpired(pending)
+                    if (pending.actionable && event.decision == null) {
+                        // Resolved without an answer from us: the server withdrew or expired it.
+                        markApprovalStale(pending, ApprovalStaleReason.WITHDRAWN, APPROVAL_EXPIRED)
+                    } else if (pending.actionable && event.decision != null) {
+                        // Decided elsewhere while this card was still open on the watch.
+                        markApprovalStale(pending, ApprovalStaleReason.ALREADY_RESOLVED, ApprovalStaleReason.ALREADY_RESOLVED.badgeText)
                     } else {
                         _state.update {
-                            it.copy(pendingApproval = null, phase = ConversationPhase.THINKING, listeningForApprovalAnswer = false)
+                            it.copy(
+                                pendingApproval = null,
+                                approvalStaleReason = null,
+                                approvalExpired = false,
+                                phase = ConversationPhase.THINKING,
+                                listeningForApprovalAnswer = false,
+                            )
                         }
                     }
                 }
@@ -536,13 +613,30 @@ class ConversationViewModel(
 
     fun toggleApprovalDetails() = _state.update { it.copy(approvalDetailsExpanded = !it.approvalDetailsExpanded) }
 
+    private fun onConnectionStateChanged(connState: ConnectionState) {
+        val pending = _state.value.pendingApproval ?: return
+        if (!pending.actionable || !approvalArrivedWhileConnected) return
+        val lost = when (connState) {
+            is ConnectionState.Connected -> !connState.approvalsSupported
+            ConnectionState.Disconnected, is ConnectionState.Reconnecting, is ConnectionState.Failed -> true
+            ConnectionState.Connecting -> false
+        }
+        if (lost && _state.value.approvalStaleReason == null) {
+            markApprovalStale(pending, ApprovalStaleReason.DISCONNECTED, ApprovalStaleReason.DISCONNECTED.badgeText)
+        }
+    }
+
     private fun onApprovalRequested(event: TurnEvent.ApprovalRequested) {
-        val current = _state.value.pendingApproval
+        val activeSessionId = _state.value.sessionId
         val request = event.request
+        if (request.sessionId != null && activeSessionId != null && request.sessionId != activeSessionId) {
+            return
+        }
+        val current = _state.value.pendingApproval
         if (current != null && current.requestId == request.requestId) {
             // A re-emit of the card we already show. Losing actionability means it expired.
             if (current.actionable && !request.actionable) {
-                markApprovalExpired(current)
+                markApprovalStale(current, ApprovalStaleReason.EXPIRED, APPROVAL_EXPIRED)
                 return
             }
             // After a reconnect the gateway may re-send the same request on the new socket.
@@ -551,12 +645,14 @@ class ConversationViewModel(
         }
         if (_state.value.listeningForApprovalAnswer) listenJob?.cancel()
         approvalVoiceTarget = null
+        approvalArrivedWhileConnected = connection.state.value is ConnectionState.Connected
         _state.update {
             it.copy(
                 phase = ConversationPhase.AWAITING_APPROVAL,
                 pendingApproval = request,
                 approvalDetailsExpanded = false,
                 approvalExpired = false,
+                approvalStaleReason = null,
                 listeningForApprovalAnswer = false,
                 toolName = request.toolName,
             )
@@ -565,60 +661,118 @@ class ConversationViewModel(
         earcons.approval()
     }
 
-    private fun markApprovalExpired(request: ApprovalRequest) {
+    private fun markApprovalStale(
+        request: ApprovalRequest,
+        reason: ApprovalStaleReason,
+        statusLine: String = reason.badgeText,
+    ) {
         if (approvalVoiceTarget == request.requestId) listenJob?.cancel()
         approvalVoiceTarget = null
         _state.update {
             it.copy(
                 pendingApproval = request,
                 approvalExpired = true,
+                approvalStaleReason = reason,
                 listeningForApprovalAnswer = false,
                 phase = ConversationPhase.AWAITING_APPROVAL,
-                statusLine = APPROVAL_EXPIRED,
+                statusLine = statusLine,
             )
         }
     }
 
     /**
      * Answers the approval card that showed [requestId]. Dropped when another request replaced it
-     * in the meantime or when it expired, so a tap or a "yes" never lands on a different command.
+     * in the meantime, when the session mismatches, when disconnected, or when it is stale.
      */
-    fun respondToApproval(requestId: String, decision: ApprovalDecision) {
-        val request = _state.value.pendingApproval ?: return
-        if (request.requestId != requestId || _state.value.approvalExpired) return
+    fun respondToApproval(requestId: String, decision: ApprovalDecision, sessionId: String? = null) {
+        val currentState = _state.value
+        val request = currentState.pendingApproval ?: return
+        if (request.requestId != requestId || currentState.approvalExpired || currentState.approvalStaleReason != null) return
+        if (sessionId != null && request.sessionId != null && request.sessionId != sessionId) {
+            return
+        }
+        if (request.sessionId != null && currentState.sessionId != null && request.sessionId != currentState.sessionId) {
+            markApprovalStale(request, ApprovalStaleReason.MISMATCHED_CONTEXT, ApprovalStaleReason.MISMATCHED_CONTEXT.badgeText)
+            return
+        }
         if (!request.actionable) {
             dismissApproval()
+            return
+        }
+        val connState = connection.state.value
+        if (approvalArrivedWhileConnected && (connState !is ConnectionState.Connected || !connState.approvalsSupported)) {
+            markApprovalStale(request, ApprovalStaleReason.DISCONNECTED, ApprovalStaleReason.DISCONNECTED.badgeText)
             return
         }
         approvalVoiceTarget = null
         listenJob?.cancel()
         haptics.tick()
-        _state.update { it.copy(pendingApproval = null, listeningForApprovalAnswer = false, phase = ConversationPhase.THINKING) }
+        val pendingOutcome = when (decision) {
+            ApprovalDecision.DECLINE -> ApprovalOutcome.Declined(
+                requestId = request.requestId,
+                toolName = request.toolName,
+            )
+            ApprovalDecision.ALLOW_ONCE, ApprovalDecision.ALWAYS_ALLOW_SESSION -> ApprovalOutcome.AllowedWaitingForResult(
+                requestId = request.requestId,
+                toolName = request.toolName,
+                decision = decision,
+                summary = request.summary,
+            )
+        }
+        _state.update {
+            it.copy(
+                pendingApproval = null,
+                approvalStaleReason = null,
+                approvalOutcome = pendingOutcome,
+                listeningForApprovalAnswer = false,
+                phase = ConversationPhase.THINKING,
+            )
+        }
         viewModelScope.launch {
             try {
                 client.respondToApproval(request.requestId, decision)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: UnsupportedOperationException) {
-                _state.update { it.copy(pendingApproval = request.copy(actionable = false), phase = ConversationPhase.AWAITING_APPROVAL) }
+                _state.update {
+                    it.copy(
+                        pendingApproval = request.copy(actionable = false),
+                        approvalOutcome = null,
+                        phase = ConversationPhase.AWAITING_APPROVAL,
+                    )
+                }
             } catch (_: GatewayException) {
                 // The gateway rejects answers for approvals it no longer tracks (for example after a reconnect).
-                markApprovalExpired(request)
+                _state.update { it.copy(approvalOutcome = null) }
+                markApprovalStale(request, ApprovalStaleReason.EXPIRED, APPROVAL_EXPIRED)
             } catch (_: IllegalArgumentException) {
-                markApprovalExpired(request)
+                _state.update { it.copy(approvalOutcome = null) }
+                markApprovalStale(request, ApprovalStaleReason.EXPIRED, APPROVAL_EXPIRED)
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(pendingApproval = request, phase = ConversationPhase.AWAITING_APPROVAL, statusLine = "Couldn't send answer: ${e.message}")
+                    it.copy(
+                        pendingApproval = request,
+                        approvalOutcome = null,
+                        phase = ConversationPhase.AWAITING_APPROVAL,
+                        statusLine = "Couldn't send answer: ${e.message}",
+                    )
                 }
             }
         }
     }
 
-    /** Hides a read-only (HTTP mode) approval card. The turn keeps running on the server. */
+    /** Hides a read-only (HTTP mode) or stale approval card. The turn keeps running on the server. */
     fun dismissApproval() {
         approvalVoiceTarget = null
+        approvalArrivedWhileConnected = false
         _state.update {
-            it.copy(pendingApproval = null, approvalExpired = false, listeningForApprovalAnswer = false, phase = ConversationPhase.THINKING)
+            it.copy(
+                pendingApproval = null,
+                approvalExpired = false,
+                approvalStaleReason = null,
+                listeningForApprovalAnswer = false,
+                phase = ConversationPhase.THINKING,
+            )
         }
     }
 
@@ -682,6 +836,7 @@ class ConversationViewModel(
     companion object {
         const val APPROVAL_EXPIRED = "Approval expired"
         const val SAY_YES_NO = "Say yes, always, or no"
+        const val LISTENING_CANCELLED = "Listening cancelled"
         private const val MAX_LEVELS = 28
         private const val TITLE_LENGTH = 40
 
