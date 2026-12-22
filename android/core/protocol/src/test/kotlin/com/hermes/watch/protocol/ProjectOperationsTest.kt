@@ -33,6 +33,9 @@ class ProjectOperationsTest {
             GatewayMutationResult.Confirmed(SessionMutationReceipt("session-demo", 2L, archived = false)),
             operations.setArchived("session-demo", false, 1L, "request-restore"),
         )
+        assertEquals(GatewayMutationResult.Denied, operations.rename("unknown-session", "Renamed", 1L, "request-unknown"))
+        assertEquals(GatewayMutationResult.Denied, operations.setArchived("unknown-session", true, 1L, "request-unknown-archive"))
+        assertEquals(GatewayMutationResult.Denied, operations.setArchived("unknown-session", false, 1L, "request-unknown-restore"))
     }
 
     @Test
@@ -44,6 +47,7 @@ class ProjectOperationsTest {
         assertEquals(GatewayOpResult.Malformed, operations.projectSessions(" \t"))
         assertEquals(GatewayOpResult.Malformed, operations.createScopedSession("", "/workspace/demo", true))
         assertEquals(GatewayOpResult.Malformed, operations.createScopedSession(" \t", "/workspace/demo", true))
+        assertEquals(GatewayOpResult.Denied, operations.createScopedSession("unknown-project", "/workspace/demo", true))
         assertEquals(GatewayMutationResult.Malformed, operations.rename("session-demo", "", 1L, "request-demo"))
         assertEquals(GatewayMutationResult.Malformed, operations.rename("session-demo", " \t", 1L, "request-demo"))
         assertEquals(GatewayOpResult.Ok("session-created-demo"), operations.createScopedSession("project-demo", "/workspace/demo", true))

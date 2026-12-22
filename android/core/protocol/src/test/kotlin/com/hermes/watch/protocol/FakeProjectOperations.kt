@@ -29,6 +29,7 @@ class FakeProjectOperations(
     private fun mutate(feature: GatewayFeature, id: String, revision: Long, requestId: String, title: String? = null, archived: Boolean? = null): GatewayMutationResult {
         if (!features.has(feature)) return GatewayMutationResult.Unavailable
         if (id.isBlank() || requestId.isBlank() || title?.isBlank() == true) return GatewayMutationResult.Malformed
+        if (id != "session-demo") return GatewayMutationResult.Denied
         if (revision != 1L) return GatewayMutationResult.Conflict(1L)
         return GatewayMutationResult.Confirmed(SessionMutationReceipt(id, 2L, archived, title))
     }
