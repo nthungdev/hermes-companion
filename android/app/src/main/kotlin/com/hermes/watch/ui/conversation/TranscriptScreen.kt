@@ -3,7 +3,7 @@ package com.hermes.watch.ui.conversation
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -12,13 +12,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -27,6 +26,8 @@ import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TranscriptMessage.Speaker
 import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.roundSafeItem
+import com.hermes.watch.ui.common.widened
+import com.hermes.watch.ui.theme.HermesTheme
 
 @Composable
 internal fun TranscriptScreen(
@@ -39,6 +40,8 @@ internal fun TranscriptScreen(
     onTalk: () -> Unit,
     onContinueOnPhone: () -> Unit = {},
 ) {
+    val roles = HermesTheme.roles
+    val buttonPadding = ButtonDefaults.ContentPadding.widened(roles.spacing.xs)
     val transcript = (state as? TranscriptState.Loaded)?.transcript
     val rows = remember(transcript) { transcriptRows(transcript?.messages.orEmpty()) }
     val status = when (state) {
@@ -54,17 +57,37 @@ internal fun TranscriptScreen(
     }
     val bottomTalk: (@Composable BoxScope.() -> Unit)? =
         if (rows.size <= 2) null else {
-            { EdgeButton(onClick = onTalk, buttonSize = EdgeButtonSize.Medium) { Text("Talk") } }
+            {
+                EdgeButton(
+                    onClick = onTalk,
+                    buttonSize = EdgeButtonSize.Medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = roles.action,
+                        contentColor = roles.onAction,
+                    ),
+                ) {
+                    Text("Talk", style = roles.typography.label, color = roles.onAction)
+                }
+            }
         }
 
     ScreenList(edgeButton = bottomTalk) { spec ->
-        item {
+        item(key = "talk", contentType = "button") {
             Button(
                 onClick = onTalk,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).transformedHeight(this, spec),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = roles.action,
+                    contentColor = roles.onAction,
+                    iconColor = roles.onAction,
+                ),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = SurfaceTransformation(spec),
                 icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
-                label = { Text("Talk") },
+                label = { Text("Talk", style = roles.typography.label) },
             )
         }
         if (canContinueOnPhone) {
@@ -80,7 +103,8 @@ internal fun TranscriptScreen(
             item {
                 Text(
                     text = message,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = roles.typography.body,
+                    color = roles.secondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.roundSafeItem(this, spec).semantics { liveRegion = LiveRegionMode.Polite },
                 )
@@ -91,11 +115,11 @@ internal fun TranscriptScreen(
                 row.speaker?.let { speaker ->
                     Text(
                         text = if (speaker == Speaker.USER) "You" else "Hermes",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = roles.typography.metadata,
+                        color = roles.action,
                     )
                 }
-                Text(row.text, style = MaterialTheme.typography.bodyMedium)
+                Text(row.text, style = roles.typography.body, color = roles.text)
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.hermes.watch.ui.prompts
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Create
@@ -13,15 +14,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
-import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.rememberSurfaceTransformation
+import com.hermes.watch.ui.common.roundSafeItem
+import com.hermes.watch.ui.common.widened
+import com.hermes.watch.ui.theme.HermesTheme
 
 /** Canned prompts plus free text entry (dictation, keyboard or handwriting through RemoteInput). */
 @Composable
@@ -31,18 +35,31 @@ fun QuickPromptsScreen(
     onTypeOrDictate: () -> Unit,
     onEdit: () -> Unit,
 ) {
+    val roles = HermesTheme.roles
+    val buttonPadding = ButtonDefaults.ContentPadding.widened(roles.spacing.xs)
     val promptKeys = remember(prompts) { promptItemKeys(prompts) }
     ScreenList { spec ->
         item(key = "header", contentType = "header") {
-            ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Quick prompts") }
+            ListHeader(transformation = rememberSurfaceTransformation(spec)) {
+                Text("Quick prompts", style = roles.typography.label, color = roles.text)
+            }
         }
         item(key = "type_or_dictate", contentType = "button") {
             Button(
                 onClick = onTypeOrDictate,
-                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = roles.action,
+                    contentColor = roles.onAction,
+                    iconColor = roles.onAction,
+                ),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Create, contentDescription = null) },
-                label = { Text("Type or dictate") },
+                label = { Text("Type or dictate", style = roles.typography.label) },
             )
         }
         itemsIndexed(
@@ -52,18 +69,30 @@ fun QuickPromptsScreen(
         ) { _, prompt ->
             FilledTonalButton(
                 onClick = { onSend(prompt) },
-                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = roles.panel,
+                    contentColor = roles.text,
+                ),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = rememberSurfaceTransformation(spec),
-                label = { Text(prompt, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                label = { Text(prompt, style = roles.typography.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             )
         }
         item(key = "edit_prompts", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onEdit,
-                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                label = { Text("Edit prompts") },
+                label = { Text("Edit prompts", style = roles.typography.label) },
             )
         }
     }
@@ -78,17 +107,22 @@ fun EditPromptsScreen(
     onAdd: () -> Unit,
     onReset: () -> Unit,
 ) {
+    val roles = HermesTheme.roles
+    val buttonPadding = ButtonDefaults.ContentPadding.widened(roles.spacing.xs)
     val promptKeys = remember(prompts) { promptItemKeys(prompts) }
     ScreenList { spec ->
         item(key = "header", contentType = "header") {
-            ListHeader(transformation = rememberSurfaceTransformation(spec)) { Text("Edit prompts") }
+            ListHeader(transformation = rememberSurfaceTransformation(spec)) {
+                Text("Edit prompts", style = roles.typography.label, color = roles.text)
+            }
         }
         item(key = "hint", contentType = "hint") {
             Text(
                 "Tap to edit, hold to delete",
-                style = MaterialTheme.typography.bodySmall,
+                style = roles.typography.code,
+                color = roles.secondary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.roundSafeItem(this, spec),
             )
         }
         itemsIndexed(
@@ -100,27 +134,48 @@ fun EditPromptsScreen(
                 onClick = { onEditPrompt(index) },
                 onLongClick = { onDeletePrompt(index) },
                 onLongClickLabel = "Delete",
-                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = roles.panel,
+                    contentColor = roles.text,
+                ),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = rememberSurfaceTransformation(spec),
-                label = { Text(prompt, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                label = { Text(prompt, style = roles.typography.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             )
         }
         item(key = "add_prompt", contentType = "button") {
             Button(
                 onClick = onAdd,
-                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = roles.action,
+                    contentColor = roles.onAction,
+                    iconColor = roles.onAction,
+                ),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                label = { Text("Add prompt") },
+                label = { Text("Add prompt", style = roles.typography.label) },
             )
         }
         item(key = "reset_defaults", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onReset,
-                modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                contentPadding = buttonPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = roles.controls.primary)
+                    .transformedHeight(this, spec),
                 transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
-                label = { Text("Reset defaults") },
+                label = { Text("Reset defaults", style = roles.typography.label) },
             )
         }
     }

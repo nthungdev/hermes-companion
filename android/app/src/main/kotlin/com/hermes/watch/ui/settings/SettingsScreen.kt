@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
@@ -34,6 +37,8 @@ import com.hermes.watch.ui.common.ScreenList
 import com.hermes.watch.ui.common.rememberSurfaceTransformation
 import com.hermes.watch.ui.common.roundSafeHorizontalPadding
 import com.hermes.watch.ui.common.roundSafeItem
+import com.hermes.watch.ui.theme.HermesTheme
+import com.hermes.watch.ui.theme.hermesSelectedFill
 
 object SettingsTags {
     const val HEADER = "settings_header"
@@ -127,11 +132,19 @@ fun SettingsScreen(state: SettingsUiState, actions: SettingsActions) {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.roundSafeItem(this, spec).testTag(SettingsTags.SPEED),
             ) {
-                FilledTonalIconButton(onClick = actions.onSpeedDown, enabled = s.ttsSpeed > SpeechRate.STEPS.first()) {
+                FilledTonalIconButton(
+                    onClick = actions.onSpeedDown,
+                    enabled = s.ttsSpeed > SpeechRate.STEPS.first(),
+                    modifier = Modifier.sizeIn(minWidth = HermesTheme.roles.controls.target, minHeight = HermesTheme.roles.controls.target),
+                ) {
                     Text("−")
                 }
                 Text("Speed ${SpeechRate.label(s.ttsSpeed)}", style = MaterialTheme.typography.labelMedium)
-                FilledTonalIconButton(onClick = actions.onSpeedUp, enabled = s.ttsSpeed < SpeechRate.STEPS.last()) {
+                FilledTonalIconButton(
+                    onClick = actions.onSpeedUp,
+                    enabled = s.ttsSpeed < SpeechRate.STEPS.last(),
+                    modifier = Modifier.sizeIn(minWidth = HermesTheme.roles.controls.target, minHeight = HermesTheme.roles.controls.target),
+                ) {
                     Text("+")
                 }
             }
@@ -257,9 +270,19 @@ private fun androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScop
     contentPadding: PaddingValues,
     onClick: () -> Unit,
 ) {
+    val roles = HermesTheme.roles
     FilledTonalButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = if (isSelected) roles.selectedFill else roles.panel.copy(alpha = 0.72f),
+            contentColor = if (isSelected) roles.onSelectedFill else roles.text,
+            iconColor = roles.action,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = roles.controls.primary)
+            .transformedHeight(this, spec)
+            .hermesSelectedFill(isSelected, roles.selectedFill, RoundedCornerShape(roles.radii.row)),
         transformation = rememberSurfaceTransformation(spec),
         contentPadding = contentPadding,
         icon = if (isSelected) {
