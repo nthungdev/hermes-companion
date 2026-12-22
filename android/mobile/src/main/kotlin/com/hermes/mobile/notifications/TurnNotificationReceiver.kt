@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import com.hermes.mobile.HermesMobileApp
 import com.hermes.watch.protocol.ApprovalDecision
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -31,13 +32,23 @@ class TurnNotificationReceiver : BroadcastReceiver() {
             }
             APPROVE, DENY -> {
                 if (isDeviceLockedForActions(context)) return
-                val requestId = notifications.approvalForAction(key) ?: return
+                val target = notifications.approvalTargetForAction(key) ?: return
+                val activity = container.chatViewModel.activity
+                val matchesLiveTarget = activity.state.value.pending.any {
+                    it.key == target.requestKey && it.actionable
+                }
+                if (!matchesLiveTarget) return
                 val decision = if (intent.action == APPROVE) ApprovalDecision.ALLOW_ONCE else ApprovalDecision.DECLINE
-                val job = container.chatViewModel.respondToApprovalFromNotification(requestId, decision) ?: return
                 val result = goAsync()
                 container.appScope.launch {
                     try {
-                        withTimeoutOrNull(8_000) { job.join() }
+                        withTimeoutOrNull(8_000) {
+                            val activeGateway = ChatGateway(container.configStore.settings.first())
+                            if (activeGateway != target.destination.gateway) return@withTimeoutOrNull
+                            // Route through D's single decision path so profile/session/requestId/epoch
+                            // and race checks apply identically to Chat, Tasks, and notification actions.
+                            activity.decide(target.requestKey, decision)
+                        }
                     } finally {
                         result.finish()
                     }
