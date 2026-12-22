@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -123,7 +125,12 @@ class AndroidMobileSpeechInput(private val context: Context) : MobileSpeechInput
     }.flowOn(Dispatchers.Main.immediate)
 
     override fun stopListening() {
-        active?.stopListening()
+        val recognizer = active ?: return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            recognizer.stopListening()
+        } else {
+            Handler(Looper.getMainLooper()).post { recognizer.stopListening() }
+        }
     }
 
     companion object {

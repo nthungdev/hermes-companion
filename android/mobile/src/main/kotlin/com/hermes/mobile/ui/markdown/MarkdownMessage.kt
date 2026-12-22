@@ -3,6 +3,8 @@ package com.hermes.mobile.ui.markdown
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.hermes.mobile.ui.theme.HermesFonts
 import com.hermes.mobile.ui.theme.HermesTheme
 import com.hermes.mobile.ui.theme.forChat
+import com.hermes.mobile.ui.theme.hermesFocusRing
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
@@ -64,11 +67,16 @@ internal fun HermesMarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
     streaming: Boolean = false,
+    reduceMotion: Boolean = false,
     onCopyCode: (String) -> Unit = {},
     onLinkBlocked: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val throttled = rememberThrottledMarkdown(text = markdown, streaming = streaming)
+    val throttled = rememberThrottledMarkdown(
+        text = markdown,
+        streaming = streaming,
+        intervalMs = if (reduceMotion) 0L else 120L,
+    )
     val markdownState = rememberMarkdownState(
         content = throttled,
         retainState = true,
@@ -167,6 +175,9 @@ private fun CodeBlockCard(
     language: String?,
     onCopyCode: (String) -> Unit,
 ) {
+    val roles = HermesTheme.roles
+    val copyInteraction = remember { MutableInteractionSource() }
+    val copyFocused by copyInteraction.collectIsFocusedAsState()
     var copied by remember(code) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -177,7 +188,7 @@ private fun CodeBlockCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(roles.radii.small),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
@@ -201,7 +212,14 @@ private fun CodeBlockCard(
                         onCopyCode(code)
                         copied = true
                     },
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    interactionSource = copyInteraction,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .hermesFocusRing(
+                            focused = copyFocused,
+                            color = roles.focusRing,
+                            shape = RoundedCornerShape(roles.radii.small),
+                        ),
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
