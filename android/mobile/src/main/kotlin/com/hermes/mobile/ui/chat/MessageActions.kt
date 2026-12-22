@@ -10,6 +10,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -59,7 +60,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hermes.mobile.ui.theme.HermesTheme
 import com.hermes.mobile.ui.theme.forChat
+import com.hermes.mobile.ui.theme.hermesFocusRing
 import com.hermes.mobile.ui.markdown.HermesMarkdownText
 
 internal object MessageSystemActions {
@@ -96,11 +99,17 @@ internal fun RichMessageBubble(
     onToggleReadAloud: (() -> Unit)? = null,
     onLinkBlocked: (String) -> Unit,
     headerExtra: @Composable () -> Unit = {},
+    footerExtra: @Composable () -> Unit = {},
+    reduceMotion: Boolean = false,
+    voiceTranscriptId: String? = null,
 ) {
     val haptics = LocalHapticFeedback.current
+    val roles = HermesTheme.roles
     var menuExpanded by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    val bubbleShape = RoundedCornerShape(roles.radii.panel)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -108,16 +117,26 @@ internal fun RichMessageBubble(
     ) {
         Surface(
             color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer
+                roles.selectedFill
             } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
+                roles.panel
             },
-            shape = RoundedCornerShape(16.dp),
+            contentColor = if (isUser) {
+                roles.onSelectedFill
+            } else {
+                roles.text
+            },
+            shape = bubbleShape,
             // A mouse pointer outlines the message it is over, so the right-click target is clear.
-            border = if (hovered) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+            border = when {
+                hovered -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                !isUser -> BorderStroke(1.dp, roles.separator)
+                else -> null
+            },
             modifier = Modifier
                 .widthIn(max = 360.dp)
                 .testTag("message-bubble")
+                .hermesFocusRing(focused = focused, color = roles.focusRing, shape = bubbleShape)
                 .hoverable(interaction)
                 .onSecondaryClick { menuExpanded = true }
                 .combinedClickable(
@@ -186,21 +205,34 @@ internal fun RichMessageBubble(
                     }
                 }
                 headerExtra()
-                if (isUser) {
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodyMedium.forChat(),
-                        modifier = Modifier.padding(end = 6.dp),
+                val bodyContent: @Composable () -> Unit = {
+                    if (isUser) {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodyMedium.forChat(),
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    } else {
+                        HermesMarkdownText(
+                            markdown = text,
+                            streaming = false,
+                            reduceMotion = reduceMotion,
+                            onCopyCode = onCopyCode,
+                            onLinkBlocked = onLinkBlocked,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
+                }
+                if (voiceTranscriptId != null) {
+                    CollapsibleVoiceTranscript(
+                        messageId = voiceTranscriptId,
+                        roles = roles,
+                        content = bodyContent,
                     )
                 } else {
-                    HermesMarkdownText(
-                        markdown = text,
-                        streaming = false,
-                        onCopyCode = onCopyCode,
-                        onLinkBlocked = onLinkBlocked,
-                        modifier = Modifier.padding(end = 6.dp),
-                    )
+                    bodyContent()
                 }
+                footerExtra()
             }
         }
     }
