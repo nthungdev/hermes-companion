@@ -47,7 +47,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hermes.mobile.data.DevicePreferences
 import com.hermes.mobile.ui.adaptive.readableWidth
+import com.hermes.mobile.ui.chat.BriefArtwork
 import com.hermes.mobile.ui.theme.AccentPreset
 import com.hermes.mobile.ui.theme.AppearanceSettings
 import com.hermes.mobile.ui.theme.ChatTextSize
@@ -73,28 +75,36 @@ fun AppearanceScreen(
     onChatTextSizeChange: (ChatTextSize) -> Unit,
     onBack: () -> Unit,
     dynamicColorAvailable: Boolean = supportsDynamicColor,
+    devicePreferences: DevicePreferences? = null,
+    onBriefArtworkChange: ((BriefArtwork) -> Unit)? = null,
+    onReduceMotionChange: ((Boolean) -> Unit)? = null,
+    onInAppAlertsEnabledChange: ((Boolean) -> Unit)? = null,
 ) {
     val spacing = HermesTheme.spacing
-    Column(modifier = Modifier.fillMaxSize().testTag("appearance-screen")) {
-        TopAppBar(
-            windowInsets = WindowInsets(0),
-            // Lines up with the settings column under it, as on the Settings page.
-            modifier = Modifier.readableWidth(),
-            title = { Text("Appearance") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            },
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .readableWidth()
-                .padding(horizontal = spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(spacing.xl),
-        ) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize().testTag("appearance-screen"),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            TopAppBar(
+                windowInsets = WindowInsets(0),
+                // Lines up with the settings column under it, as on the Settings page.
+                modifier = Modifier.readableWidth(),
+                title = { Text("Appearance") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .readableWidth()
+                    .padding(horizontal = spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(spacing.xl),
+            ) {
             AppearancePreview()
 
             Section(title = "Mode") {
@@ -152,7 +162,59 @@ fun AppearanceScreen(
                 }
                 Hint("Changes chat messages only. The system font size still applies on top.")
             }
+
+            if (
+                devicePreferences != null &&
+                (onBriefArtworkChange != null || onReduceMotionChange != null || onInAppAlertsEnabledChange != null)
+            ) {
+                if (onBriefArtworkChange != null) {
+                    Section(
+                        title = "Brief artwork",
+                        subtitle = "Display choice stored on this phone only. Never sent to your gateway.",
+                    ) {
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            BriefArtwork.entries.forEachIndexed { index, artwork ->
+                                SegmentedButton(
+                                    selected = devicePreferences.briefArtwork == artwork,
+                                    onClick = { onBriefArtworkChange(artwork) },
+                                    shape = SegmentedButtonDefaults.itemShape(index, BriefArtwork.entries.size),
+                                    modifier = Modifier
+                                        .heightIn(min = spacing.touchTarget)
+                                        .testTag("appearance-artwork-${artwork.name.lowercase()}"),
+                                ) { Text(artwork.label) }
+                            }
+                        }
+                        Hint("Applies to verified routine brief messages only.")
+                    }
+                }
+                if (onInAppAlertsEnabledChange != null || onReduceMotionChange != null) {
+                    Section(
+                        title = "Device preferences",
+                        subtitle = "Local to this phone.",
+                    ) {
+                        onInAppAlertsEnabledChange?.let { onChange ->
+                            SwitchRow(
+                                title = "In-app alerts",
+                                detail = "Show in-app banners for actionable requests. Foreground service and Android notifications stay active.",
+                                checked = devicePreferences.inAppAlertsEnabled,
+                                onCheckedChange = onChange,
+                                modifier = Modifier.testTag("appearance-in-app-alerts"),
+                            )
+                        }
+                        onReduceMotionChange?.let { onChange ->
+                            SwitchRow(
+                                title = "Reduce motion",
+                                detail = "Minimize animations and transitions across chats, tasks, and alerts.",
+                                checked = devicePreferences.reduceMotion,
+                                onCheckedChange = onChange,
+                                modifier = Modifier.testTag("appearance-reduce-motion"),
+                            )
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.size(spacing.lg))
+        }
         }
     }
 }
