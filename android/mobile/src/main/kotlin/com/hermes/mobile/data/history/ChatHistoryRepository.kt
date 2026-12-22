@@ -2,6 +2,7 @@ package com.hermes.mobile.data.history
 
 import androidx.room.withTransaction
 import com.hermes.mobile.data.MobileConfigRepository
+import com.hermes.watch.protocol.SessionMutationReceipt
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.ToolStatus
@@ -10,6 +11,8 @@ import com.hermes.watch.protocol.TurnCursor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -28,6 +31,21 @@ data class LatestReply(
     val repliedAtEpochMs: Long?,
 )
 
+data class SessionMetadata(
+    val sessionId: String,
+    val projectId: String? = null,
+    val archived: Boolean = false,
+    val revision: Long? = null,
+)
+
+data class SearchableSessionEntry(
+    val session: SessionSummary,
+    val projectId: String? = null,
+    val archived: Boolean = false,
+    val revision: Long? = null,
+    val messages: List<CachedMessage> = emptyList(),
+)
+
 interface ChatHistoryRepository : ChatHistoryReader {
     suspend fun cacheSessions(profileId: String, sessions: List<SessionSummary>)
     suspend fun openChat(profileId: String, session: SessionSummary): CachedChat?
@@ -41,6 +59,35 @@ interface ChatHistoryRepository : ChatHistoryReader {
         recoveredLocal: CachedHistory? = null,
     ): CachedHistory
     suspend fun saveChat(profileId: String, session: SessionSummary, history: CachedHistory)
+
+    /** Locally archived sessions created/tracked on this device for [profileId]. */
+    fun archivedSessions(profileId: String): Flow<List<SessionSummary>> = flowOf(emptyList())
+
+    /** Cached project, archive, and revision metadata keyed by sessionId within [profileId]. */
+    fun sessionMetadata(profileId: String): Flow<Map<String, SessionMetadata>> = flowOf(emptyMap())
+
+    /** Loaded cached session rows and message bodies for local search within [profileId]. */
+    suspend fun cachedSearchEntries(profileId: String): List<SearchableSessionEntry> = emptyList()
+
+    /** Records project membership returned by `projects.project_sessions` within [profileId]. */
+    suspend fun assignProjectSessions(
+        profileId: String,
+        projectId: String,
+        sessions: List<SessionSummary>,
+    ) = Unit
+
+    /** Applies a confirmed gateway [SessionMutationReceipt] to local history within [profileId]. */
+    suspend fun applyMutationReceipt(
+        profileId: String,
+        receipt: SessionMutationReceipt,
+    ): Boolean = false
+
+    /** Stores a refreshed authoritative revision without mutating title or archive state. */
+    suspend fun updateKnownRevision(
+        profileId: String,
+        sessionId: String,
+        revision: Long,
+    ): Boolean = false
 }
 
 data class CachedChat(val session: SessionSummary, val history: CachedHistory?)
@@ -78,6 +125,101 @@ internal class RoomChatHistoryRepository(
 
     override fun sessions(profileId: String): Flow<List<SessionSummary>> =
         dao.sessions(profileId).distinctUntilChanged()
+
+    override fun archivedSessions(profileId: String): Flow<List<SessionSummary>> =
+        dao.archivedSessions(profileId).distinctUntilChanged()
+
+    override fun sessionMetadata(profileId: String): Flow<Map<String, SessionMetadata>> =
+        dao.sessionMetadata(profileId)
+            .map { rows ->
+                rows.associate { row ->
+                    row.sessionId to SessionMetadata(
+                        sessionId = row.sessionId,
+                        projectId = row.projectId,
+                        archived = row.archived,
+                        revision = row.revision,
+                    )
+                }
+            }
+            .distinctUntilChanged()
+
+    override suspend fun cachedSearchEntries(profileId: String): List<SearchableSessionEntry> =
+        dao.allSessions(profileId).map { row ->
+            SearchableSessionEntry(
+                session = row.summary(),
+                projectId = row.projectId,
+                archived = row.archived,
+                revision = row.revision,
+                messages = row.decodeStored()?.toCached()?.messages.orEmpty(),
+            )
+        }
+
+    override suspend fun assignProjectSessions(
+        profileId: String,
+        projectId: String,
+        sessions: List<SessionSummary>,
+    ) {
+        if (projectId.isBlank() || sessions.isEmpty()) return
+        database.withTransaction {
+            if (!profileExists(profileId)) return@withTransaction
+            val rows = sessions.map { session ->
+                sessionRow(profileId, session).copy(projectId = projectId)
+            }
+            dao.putSessions(rows)
+            dao.evictSessions(profileId, SESSION_LIMIT)
+        }
+    }
+
+    override suspend fun applyMutationReceipt(
+        profileId: String,
+        receipt: SessionMutationReceipt,
+    ): Boolean {
+        if (receipt.sessionId.isBlank() || receipt.revision < 0L) return false
+        return database.withTransaction {
+            if (!profileExists(profileId)) return@withTransaction false
+            val cleanTitle = receipt.title?.trim()?.takeIf { it.isNotEmpty() }
+            val updated = dao.updateSessionReceipt(
+                profileId = profileId,
+                sessionId = receipt.sessionId,
+                title = cleanTitle,
+                archived = receipt.archived,
+                revision = receipt.revision,
+            )
+            if (updated == 0) {
+                dao.putSessions(
+                    listOf(
+                        CachedSessionEntity(
+                            profileId = profileId,
+                            sessionId = receipt.sessionId,
+                            title = cleanTitle,
+                            updatedAtEpochMs = now(),
+                            preview = null,
+                            lastActivityAt = now(),
+                            archived = receipt.archived ?: false,
+                            revision = receipt.revision,
+                        ),
+                    ),
+                )
+                dao.evictSessions(profileId, SESSION_LIMIT)
+            }
+            if (receipt.archived == true && dao.activeChatId(profileId) == receipt.sessionId) {
+                dao.clearActiveChat(profileId)
+            }
+            true
+        }
+    }
+
+    override suspend fun updateKnownRevision(
+        profileId: String,
+        sessionId: String,
+        revision: Long,
+    ): Boolean {
+        if (sessionId.isBlank() || revision < 0L) return false
+        return database.withTransaction {
+            if (!profileExists(profileId)) return@withTransaction false
+            dao.updateKnownRevision(profileId, sessionId, revision) > 0
+        }
+    }
 
     override fun latestReply(profileId: String): Flow<String?> =
         dao.latestReply(profileId).distinctUntilChanged()
