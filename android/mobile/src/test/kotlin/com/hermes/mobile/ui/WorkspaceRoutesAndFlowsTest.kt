@@ -58,6 +58,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.onCompletion
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -120,9 +121,13 @@ class WorkspaceRoutesAndFlowsTest {
 
     private class FakeSpeechInput : MobileSpeechInput {
         private val mutableEvents = MutableSharedFlow<MobileSpeechEvent>(extraBufferCapacity = 16)
+        var listenCancelledCount = 0
         override fun isAvailable(): Boolean = true
         override fun hasSystemFallback(): Boolean = false
-        override fun listen(): Flow<MobileSpeechEvent> = mutableEvents.asSharedFlow()
+        override fun listen(): Flow<MobileSpeechEvent> =
+            mutableEvents.asSharedFlow().onCompletion { cause ->
+                if (cause != null) listenCancelledCount++
+            }
         override fun stopListening() = Unit
 
         fun emitReady() {
@@ -662,6 +667,73 @@ class WorkspaceRoutesAndFlowsTest {
         window = adaptiveInfo(851, 882)
         settle()
         rule.onNode(composerField).assertIsFocused()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w390dp-h844dp-xhdpi")
+    fun settingsRoundTripPreservesDraftAndCallsSetChatActiveFalse() {
+        val speech = FakeSpeechInput()
+        val configStore = FakeMobileConfigStore(initialDemoMode = true, initialProfiles = profiles)
+        val realClient = FakeRawGatewayClient()
+        val demoClient = DemoHermesGatewayClient(scope = scope, stepDelayMs = 40L)
+        val gateway = MobileGatewayManager(
+            configStore = configStore,
+            realClient = realClient,
+            demoClient = demoClient,
+            scope = scope,
+        )
+        val companion = CompanionViewModel(
+            configStore = configStore,
+            gatewayClient = realClient,
+            watchSync = FakeWatchSync(),
+            gateway = gateway,
+        )
+        val chat = ChatViewModel(
+            gateway = gateway,
+            configStore = configStore,
+            speechInput = speech,
+        )
+        val sessions = SessionsViewModel(gateway = gateway)
+
+        rule.setContent {
+            HermesTheme {
+                HermesMobileRoot(
+                    companionViewModel = companion,
+                    chatViewModel = chat,
+                    sessionsViewModel = sessions,
+                    incomingConfigureUri = null,
+                    onIncomingConfigureHandled = {},
+                    notificationChat = null,
+                    onNotificationChatHandled = {},
+                    onFirstSend = {},
+                    windowAdaptiveInfo = adaptiveInfo(390, 844),
+                )
+            }
+        }
+        settle()
+
+        // Enter a draft and activate voice input so setChatActive(false) produces an observable stop.
+        rule.onNode(composerField).performTextInput("Draft across settings")
+        settle()
+        chat.startVoiceInput()
+        settle()
+        speech.emitReady()
+        waitUntil("listening active") { chat.state.value.isListening }
+        assertEquals(0, speech.listenCancelledCount)
+
+        // Opening Settings disposes ChatScreen, invoking setChatActive(false) which cancels voice input.
+        rule.onNodeWithTag("nav-settings").performClick()
+        settle()
+        rule.onNodeWithTag("settings-screen").assertIsDisplayed()
+        assertTrue("expected setChatActive(false) to stop listening", !chat.state.value.isListening)
+        assertTrue("expected active listen flow cancelled when Settings opened", speech.listenCancelledCount >= 1)
+        assertEquals("Draft across settings", chat.state.value.draftPrompt)
+
+        // Returning from Settings preserves the draft text from ChatViewModel.
+        rule.onNodeWithTag("settings-back").performClick()
+        settle()
+        rule.onNode(composerField and hasText("Draft across settings")).assertIsDisplayed()
+        assertEquals("Draft across settings", chat.state.value.draftPrompt)
     }
 
     @Test
