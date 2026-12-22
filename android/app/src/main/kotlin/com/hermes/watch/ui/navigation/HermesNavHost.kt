@@ -28,6 +28,7 @@ import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import androidx.wear.remote.interactions.RemoteActivityHelper
 import com.hermes.watch.protocol.WatchSyncContract
 import com.hermes.watch.AppContainer
+import com.hermes.watch.ui.approval.ApprovalOutcome
 import com.hermes.watch.ui.approval.ApprovalScreen
 import com.hermes.watch.ui.common.rememberTextInput
 import com.hermes.watch.ui.conversation.ConversationActions
@@ -36,8 +37,10 @@ import com.hermes.watch.ui.conversation.ConversationEffect
 import com.hermes.watch.ui.conversation.ConversationScreen
 import com.hermes.watch.ui.conversation.ConversationViewModel
 import com.hermes.watch.ui.conversation.ListenPurpose
+import com.hermes.watch.ui.home.HomeRequestSummary
 import com.hermes.watch.ui.home.HomeScreen
 import com.hermes.watch.ui.home.HomeViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.hermes.watch.ui.pairing.PhoneLinkScreen
 import com.hermes.watch.ui.prompts.EditPromptsScreen
 import com.hermes.watch.ui.prompts.QuickPromptsScreen
@@ -116,9 +119,11 @@ fun HermesNavHost(
         onLaunchHandled()
     }
 
+    val lastResolvedOutcome = remember { MutableStateFlow<HomeRequestSummary.Resolved?>(null) }
+
     SwipeDismissableNavHost(navController = navController, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
-            val vm = viewModel { HomeViewModel(container.connection, container.settings) }
+            val vm = viewModel { HomeViewModel(container.connection, container.settings, lastResolvedOutcome) }
             val state by vm.state.collectAsStateWithLifecycle()
             HoldConnection(container)
             HomeScreen(
@@ -128,6 +133,9 @@ fun HermesNavHost(
                 onQuickPrompts = { navController.navigate(Routes.PROMPTS) },
                 onSettings = { navController.navigate(Routes.SETTINGS) },
                 onStatusClick = { if (state.configured) vm.retry() else navController.navigate(Routes.SETTINGS) },
+                onReviewRequest = { sessionId ->
+                    navController.navigate(Routes.conversation(session = sessionId, handoff = sessionId != null))
+                },
             )
         }
 
@@ -149,7 +157,14 @@ fun HermesNavHost(
                 fromHandoff = bundle?.getBoolean("handoff") ?: false,
                 profileMismatch = bundle?.getBoolean("mismatch") ?: false,
             )
-            ConversationRoute(container, args)
+            ConversationRoute(
+                container = container,
+                args = args,
+                onOutcomeChanged = { sessionId, outcome ->
+                    lastResolvedOutcome.value = outcome?.let { HomeRequestSummary.Resolved(sessionId, it) }
+                },
+                onDone = { navController.popBackStack(Routes.HOME, inclusive = false) },
+            )
         }
 
         composable(Routes.SESSIONS) {
@@ -291,7 +306,12 @@ private fun HoldConnection(container: AppContainer) {
 }
 
 @Composable
-private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
+private fun ConversationRoute(
+    container: AppContainer,
+    args: ConversationArgs,
+    onOutcomeChanged: (sessionId: String?, outcome: ApprovalOutcome?) -> Unit,
+    onDone: () -> Unit,
+) {
     val context = LocalContext.current
     val vm = viewModel {
         ConversationViewModel(
@@ -309,6 +329,10 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
     }
     val state by vm.state.collectAsStateWithLifecycle()
     HoldConnection(container)
+
+    LaunchedEffect(state.sessionId, state.approvalOutcome) {
+        onOutcomeChanged(state.sessionId, state.approvalOutcome)
+    }
 
     var purpose by remember { mutableStateOf(ListenPurpose.PROMPT) }
     val keyboardFallback = rememberTextInput { text -> vm.onExternalTranscript(purpose, text) }
@@ -347,12 +371,18 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
             detailsExpanded = state.approvalDetailsExpanded,
             listeningForAnswer = state.listeningForApprovalAnswer,
             expired = state.approvalExpired,
+            staleReason = state.approvalStaleReason,
             statusLine = state.statusLine.takeIf {
-                state.listeningForApprovalAnswer || it == ConversationViewModel.SAY_YES_NO || state.approvalExpired
+                state.listeningForApprovalAnswer ||
+                    it == ConversationViewModel.SAY_YES_NO ||
+                    it == ConversationViewModel.LISTENING_CANCELLED ||
+                    state.approvalExpired ||
+                    state.approvalStaleReason != null
             },
-            onDecision = vm::respondToApproval,
+            onDecision = { requestId, decision -> vm.respondToApproval(requestId, decision, sessionId = state.sessionId) },
             onToggleDetails = vm::toggleApprovalDetails,
             onAnswerByVoice = vm::listenForApprovalAnswer,
+            onCancelVoice = vm::cancelListening,
             onDismiss = vm::dismissApproval,
             showContinueOnPhone = (approval.sessionId ?: state.sessionId) != null,
             continuingOnPhone = state.continuingOnPhone,
@@ -366,12 +396,14 @@ private fun ConversationRoute(container: AppContainer, args: ConversationArgs) {
             actions = ConversationActions(
                 onTalk = vm::startListening,
                 onFinishListening = vm::finishListening,
+                onCancelListening = vm::cancelListening,
                 onCancelTurn = vm::cancelTurn,
                 onStopSpeaking = vm::stopSpeaking,
                 onToggleMute = vm::toggleMute,
                 onResume = vm::resumeSpeaking,
                 onRetry = { vm.submit(state.userText) },
                 onContinueOnPhone = vm::continueOnPhone,
+                onDone = onDone,
             ),
         )
     }

@@ -4,10 +4,13 @@ import androidx.lifecycle.viewModelScope
 import com.hermes.watch.data.AppSettings
 import com.hermes.watch.data.GatewayConnection
 import com.hermes.watch.data.fake.FakeHermesGatewayClient
+import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.TransportMode
+import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.testing.FakeSpeechOutput
 import com.hermes.watch.testing.InMemoryQuickPrompts
 import com.hermes.watch.testing.InMemorySessionCache
@@ -15,8 +18,11 @@ import com.hermes.watch.testing.InMemorySettingsRepository
 import com.hermes.watch.testing.InMemoryTokenStore
 import com.hermes.watch.testing.MainDispatcherRule
 import com.hermes.watch.testing.foregroundScope
+import com.hermes.watch.ui.approval.ApprovalOutcome
 import com.hermes.watch.ui.common.ConnectionBadge
+import com.hermes.watch.ui.home.HomeRequestSummary
 import com.hermes.watch.ui.home.HomeViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.hermes.watch.ui.prompts.QuickPromptsViewModel
 import com.hermes.watch.ui.sessions.SessionsViewModel
 import com.hermes.watch.ui.settings.SettingsViewModel
@@ -200,6 +206,40 @@ class ScreenViewModelsTest {
         conn.ensureConnected()
         advanceUntilIdle()
         assertEquals(ConnectionBadge.WebSocket, vm.state.value.badge)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun home_surfacesPendingRequestAndResolvedDecision() = runTest {
+        val client = FakeHermesGatewayClient(fakeScope())
+        val conn = connection(client)
+        val resolved = MutableStateFlow<HomeRequestSummary.Resolved?>(null)
+        val vm = HomeViewModel(conn, InMemorySettingsRepository(), resolved)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        conn.ensureConnected()
+        advanceUntilIdle()
+        assertNull(vm.state.value.requestSummary)
+
+        val request = ApprovalRequest("req-h1", "session-h1", "turn-h1", "calendar", "Move review", "{}", true)
+        client.inject(TurnEvent.ApprovalRequested("session-h1", "turn-h1", request))
+        advanceUntilIdle()
+        val pending = vm.state.value.requestSummary as HomeRequestSummary.Pending
+        assertEquals("session-h1", pending.sessionId)
+        assertTrue(pending.actionable)
+
+        // When disconnected, pending request becomes non-actionable.
+        client.disconnect()
+        advanceUntilIdle()
+        assertFalse((vm.state.value.requestSummary as HomeRequestSummary.Pending).actionable)
+
+        client.inject(TurnEvent.ApprovalResolved("session-h1", "turn-h1", "req-h1", ApprovalDecision.ALLOW_ONCE))
+        resolved.value = HomeRequestSummary.Resolved(
+            sessionId = "session-h1",
+            outcome = ApprovalOutcome.AllowedWaitingForResult("req-h1", "calendar", ApprovalDecision.ALLOW_ONCE),
+        )
+        advanceUntilIdle()
+        val summary = vm.state.value.requestSummary as HomeRequestSummary.Resolved
+        assertEquals("Waiting for result", summary.outcome.headline)
         vm.viewModelScope.cancel()
     }
 

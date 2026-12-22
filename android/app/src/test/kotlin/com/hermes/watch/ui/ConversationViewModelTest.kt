@@ -24,6 +24,8 @@ import com.hermes.watch.testing.MainDispatcherRule
 import com.hermes.watch.testing.RecordingEarcons
 import com.hermes.watch.testing.RecordingHaptics
 import com.hermes.watch.testing.foregroundScope
+import com.hermes.watch.ui.approval.ApprovalOutcome
+import com.hermes.watch.ui.approval.ApprovalStaleReason
 import com.hermes.watch.ui.conversation.ConversationArgs
 import com.hermes.watch.ui.conversation.ConversationEffect
 import com.hermes.watch.ui.conversation.ConversationPhase
@@ -787,6 +789,196 @@ class ConversationViewModelTest {
 
         assertNull(h.vm.state.value.pendingApproval)
         assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
+        h.close()
+    }
+
+    @Test
+    fun cancelListening_stopsPromptCaptureWithoutCancellingServerTurn() = runTest {
+        val h = harness(
+            speechScripts = listOf(listOf(SpeechEvent.Partial("check the"), SpeechEvent.Rms(6f))),
+        )
+        advanceUntilIdle()
+        assertEquals(ConversationPhase.LISTENING, h.vm.state.value.phase)
+
+        h.vm.cancelListening()
+        advanceUntilIdle()
+
+        assertEquals(ConversationPhase.IDLE, h.vm.state.value.phase)
+        assertEquals("", h.vm.state.value.partialTranscript)
+        assertTrue(h.vm.state.value.levels.isEmpty())
+        assertEquals(ConversationViewModel.LISTENING_CANCELLED, h.vm.state.value.statusLine)
+        assertTrue(h.client.cancelledSessions.isEmpty())
+        assertTrue(h.client.submittedPrompts.isEmpty())
+        h.close()
+    }
+
+    @Test
+    fun cancelListening_duringApprovalVoiceKeepsPendingCardIntact() = runTest {
+        val h = harness()
+        h.input.liveWhenNoScript = true
+        advanceUntilIdle()
+        val id = h.pendingId()
+        h.vm.listenForApprovalAnswer(id)
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.listeningForApprovalAnswer)
+
+        h.vm.cancelListening()
+        advanceUntilIdle()
+
+        assertFalse(h.vm.state.value.listeningForApprovalAnswer)
+        assertEquals(id, h.pendingId())
+        assertTrue(h.client.approvalResponses.isEmpty())
+        h.close()
+    }
+
+    @Test
+    fun approvalGrantAndToolResultStayStrictlySeparate() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+        val req = ApprovalRequest(
+            requestId = "req-sep",
+            sessionId = "demo-homelab",
+            turnId = "turn-sep",
+            toolName = "calendar",
+            summary = "Move review to 3:30 PM",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "turn-sep", req))
+        advanceUntilIdle()
+
+        h.vm.respondToApproval("req-sep", ApprovalDecision.ALLOW_ONCE, sessionId = "demo-homelab")
+        advanceUntilIdle()
+
+        // Immediately after grant, outcome is waiting for result, NOT tool success.
+        val waiting = h.vm.state.value.approvalOutcome
+        assertTrue(waiting is ApprovalOutcome.AllowedWaitingForResult)
+        assertEquals("Waiting for result", waiting?.headline)
+
+        // Even TurnCompleted without a ToolFinished event must NOT claim tool success.
+        h.client.inject(TurnEvent.TurnCompleted("demo-homelab", "turn-sep", "Done."))
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.approvalOutcome is ApprovalOutcome.AllowedWaitingForResult)
+        h.close()
+    }
+
+    @Test
+    fun approvalGrantThenToolFailureReportsFailureSeparately() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+        val req = ApprovalRequest(
+            requestId = "req-fail",
+            sessionId = "demo-homelab",
+            turnId = "turn-fail",
+            toolName = "calendar",
+            summary = "Update event",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "turn-fail", req))
+        advanceUntilIdle()
+
+        h.vm.respondToApproval("req-fail", ApprovalDecision.ALLOW_ONCE, sessionId = "demo-homelab")
+        advanceUntilIdle()
+        assertTrue(h.vm.state.value.approvalOutcome is ApprovalOutcome.AllowedWaitingForResult)
+
+        h.client.inject(TurnEvent.ToolFinished("demo-homelab", "turn-fail", "call-1", "calendar", success = false, summary = "Conflict on server"))
+        advanceUntilIdle()
+        val result = h.vm.state.value.approvalOutcome as ApprovalOutcome.ToolResultReceived
+        assertFalse(result.succeeded)
+        assertEquals("Permission granted, tool failed", result.headline)
+        assertEquals("Conflict on server", result.detail)
+        h.close()
+    }
+
+    @Test
+    fun approvalGrantThenToolSuccessReportsConfirmedResult() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+        val req = ApprovalRequest(
+            requestId = "req-ok",
+            sessionId = "demo-homelab",
+            turnId = "turn-ok",
+            toolName = "calendar",
+            summary = "Update event",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "turn-ok", req))
+        advanceUntilIdle()
+
+        h.vm.respondToApproval("req-ok", ApprovalDecision.ALLOW_ONCE, sessionId = "demo-homelab")
+        advanceUntilIdle()
+        h.client.inject(TurnEvent.ToolFinished("demo-homelab", "turn-ok", "call-1", "calendar", success = true, summary = "Moved to 3:30 PM"))
+        advanceUntilIdle()
+
+        val result = h.vm.state.value.approvalOutcome as ApprovalOutcome.ToolResultReceived
+        assertTrue(result.succeeded)
+        assertEquals("Result confirmed", result.badgeLabel)
+        assertEquals("Moved to 3:30 PM", result.detail)
+        h.close()
+    }
+
+    @Test
+    fun staleApprovals_disconnectWithdrawnAlreadyResolvedAndMismatchedSession() = runTest {
+        val h = harness(
+            args = ConversationArgs(sessionId = "demo-homelab", fromHandoff = true),
+            settings = AppSettings(gatewayUrl = "https://hermes.example.ts.net", autoListen = false),
+        )
+        advanceUntilIdle()
+
+        // Mismatched sessionId on incoming approval is ignored.
+        val otherSessionReq = ApprovalRequest("req-other", "other-session", "t1", "terminal", "ls", "{}", true)
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "t1", otherSessionReq))
+        advanceUntilIdle()
+        assertNull(h.vm.state.value.pendingApproval)
+
+        // Matching request arrives; mismatched sessionId passed to respondToApproval is dropped.
+        val req = ApprovalRequest("req-1", "demo-homelab", "t1", "terminal", "ls", "{}", true)
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "t1", req))
+        advanceUntilIdle()
+        h.vm.respondToApproval("req-1", ApprovalDecision.ALLOW_ONCE, sessionId = "wrong-session")
+        advanceUntilIdle()
+        assertTrue(h.client.approvalResponses.isEmpty())
+        assertEquals("req-1", h.pendingId())
+
+        // Already resolved on another device marks ALREADY_RESOLVED and blocks decision.
+        h.client.inject(TurnEvent.ApprovalResolved("demo-homelab", "t1", "req-1", ApprovalDecision.ALLOW_ONCE))
+        advanceUntilIdle()
+        assertEquals(ApprovalStaleReason.ALREADY_RESOLVED, h.vm.state.value.approvalStaleReason)
+        h.vm.respondToApproval("req-1", ApprovalDecision.ALLOW_ONCE, sessionId = "demo-homelab")
+        advanceUntilIdle()
+        assertTrue(h.client.approvalResponses.isEmpty())
+
+        // Withdrawn marks WITHDRAWN.
+        h.vm.dismissApproval()
+        val req2 = ApprovalRequest("req-2", "demo-homelab", "t1", "terminal", "ls", "{}", true)
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "t1", req2))
+        advanceUntilIdle()
+        h.client.inject(TurnEvent.ApprovalResolved("demo-homelab", "t1", "req-2", null))
+        advanceUntilIdle()
+        assertEquals(ApprovalStaleReason.WITHDRAWN, h.vm.state.value.approvalStaleReason)
+
+        // Disconnecting while actionable approval is open marks DISCONNECTED and blocks decision.
+        h.vm.dismissApproval()
+        val req3 = ApprovalRequest("req-3", "demo-homelab", "t1", "terminal", "ls", "{}", true)
+        h.client.inject(TurnEvent.ApprovalRequested("demo-homelab", "t1", req3))
+        advanceUntilIdle()
+        h.client.disconnect()
+        advanceUntilIdle()
+        assertEquals(ApprovalStaleReason.DISCONNECTED, h.vm.state.value.approvalStaleReason)
+        h.vm.respondToApproval("req-3", ApprovalDecision.ALLOW_ONCE, sessionId = "demo-homelab")
+        advanceUntilIdle()
+        assertTrue(h.client.approvalResponses.isEmpty())
         h.close()
     }
 }
