@@ -15,7 +15,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -99,7 +101,7 @@ class WorkspaceRoutesAndFlowsTest {
         GatewayProfile(id = "work", name = "Work", gatewayUrl = "https://work.example.com"),
     )
 
-    private val composerField = hasSetTextAction()
+    private val composerField = hasSetTextAction() and hasAnyAncestor(hasTestTag("composer"))
 
     private fun settle() {
         repeat(6) {
@@ -388,8 +390,9 @@ class WorkspaceRoutesAndFlowsTest {
         rule.onAllNodesWithTag("tasks-badge").assertCountEquals(0)
         rule.onNodeWithTag("nav-tasks").performClick()
         settle()
-        rule.onNodeWithTag("tasks-placeholder").assertIsDisplayed()
-        rule.onNodeWithText("0 items need action").assertIsDisplayed()
+        rule.onNodeWithTag("tasks-screen").assertIsDisplayed()
+        rule.onNodeWithTag("tasks-empty-state").assertIsDisplayed()
+        rule.onNodeWithText("No actionable requests", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -473,7 +476,11 @@ class WorkspaceRoutesAndFlowsTest {
         // Switch to Tasks and verify the pending request identity is preserved and surfaced.
         rule.onNodeWithTag("nav-tasks").performClick()
         settle()
-        rule.onNodeWithTag("tasks-pending-request-card").assertIsDisplayed()
+        rule.onNodeWithTag("tasks-screen").assertIsDisplayed()
+        rule.onNodeWithTag("tasks-group-NEEDS_INPUT").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Review approval", substring = true).performClick()
+        settle()
+        rule.onNodeWithTag("task-approval-dialog").assertIsDisplayed()
         rule.onNodeWithText("Request $expectedRequestId", substring = true).assertIsDisplayed()
 
         // Fold to cover, rotate to landscape, and unfold with state restoration.
@@ -481,18 +488,20 @@ class WorkspaceRoutesAndFlowsTest {
         restoration.emulateSavedInstanceStateRestore()
         settle()
         assertEquals(expectedRequestId, harness.chat.state.value.liveTurn?.pendingApproval?.requestId)
-        rule.onNodeWithText("Request $expectedRequestId", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("task-approval-dialog").assertExists()
+        rule.onNodeWithText("Request $expectedRequestId", substring = true).assertExists()
 
         window = adaptiveInfo(851, 882)
         restoration.emulateSavedInstanceStateRestore()
         settle()
         assertEquals(expectedRequestId, harness.chat.state.value.liveTurn?.pendingApproval?.requestId)
+        rule.onNodeWithTag("task-approval-dialog").assertExists()
 
         // Review request routes back to Chat and fires WorkspaceCallbacks.reviewRequest with exact strings.
-        rule.onNodeWithTag("tasks-review-request").performScrollTo().performClick()
+        rule.onNodeWithTag("task-approval-open-chat").performClick()
         settle()
         assertEquals(1, reviewed.size)
-        assertEquals(Triple("demo", expectedSessionId!!, expectedRequestId), reviewed.single())
+        assertEquals(Triple(com.hermes.mobile.ui.activity.RequestKey.LOCAL_PROFILE, expectedSessionId!!, expectedRequestId), reviewed.single())
         rule.onNodeWithText("Allow once").performScrollTo().assertIsDisplayed()
     }
 
@@ -553,7 +562,7 @@ class WorkspaceRoutesAndFlowsTest {
         settle()
         rule.onNodeWithTag("nav-tasks").performClick()
         settle()
-        rule.onNodeWithTag("tasks-placeholder").assertIsDisplayed()
+        rule.onNodeWithTag("tasks-screen").assertIsDisplayed()
 
         shared = SharedDraft(text = "Shared error log", wasTruncated = false)
         waitUntil("shared draft applied") { handled && harness.chat.state.value.draftPrompt == "Shared error log" }

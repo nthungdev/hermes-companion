@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -96,7 +97,7 @@ class KeyboardAndPointerTest {
         }
     }
 
-    private fun composer() = rule.onNode(hasSetTextAction())
+    private fun composer() = rule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("composer")))
 
     private fun typeAndFocus(text: String) {
         composer().performClick()

@@ -24,6 +24,7 @@ import com.hermes.mobile.config.ShareIntentParser
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.launch.LaunchRoutes
 import com.hermes.mobile.launch.PendingLaunch
+import com.hermes.mobile.notifications.NotificationApprovalTarget
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.HermesMobileRoot
@@ -32,6 +33,7 @@ import com.hermes.mobile.ui.MobileShortcuts
 import com.hermes.mobile.ui.ShortcutRegistry
 import com.hermes.mobile.ui.theme.HermesAppTheme
 import com.hermes.mobile.ui.sessions.SessionsViewModel
+import com.hermes.watch.protocol.ProjectOperations
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as HermesMobileApp).container
@@ -39,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var incomingHandoffRequested by mutableStateOf(false)
     private var incomingSharedDraft by mutableStateOf<SharedDraft?>(null)
     private var notificationChat by mutableStateOf<NotificationChat?>(null)
+    private var notificationApprovalTarget by mutableStateOf<NotificationApprovalTarget?>(null)
     private var launch by mutableStateOf<PendingLaunch?>(null)
     private val shortcuts = ShortcutRegistry()
     // The fragment version check applies to FragmentActivity. This activity uses ComponentActivity.
@@ -59,7 +62,13 @@ class MainActivity : ComponentActivity() {
             incomingConfigureUri = extractConfigureUri(intent)
             incomingHandoffRequested = isHandoffUri(intent)
             incomingSharedDraft = ShareIntentParser.parse(intent)
-            notificationChat = container.turnNotifications.chatForIntent(intent)
+            val approvalTarget = container.turnNotifications.approvalTargetForIntent(intent)
+            if (approvalTarget != null) {
+                notificationApprovalTarget = approvalTarget
+                notificationChat = null
+            } else {
+                notificationChat = container.turnNotifications.chatForIntent(intent)
+            }
         }
         takeLaunchRequest()
         setContent {
@@ -72,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         watchSync = container.watchSync,
                         gateway = container.gateway,
                         nativeAuth = container.nativeSignIn,
+                        appearanceStore = container.appearance,
                     )
                 }
                 val sessionsVm = viewModel {
@@ -79,6 +89,7 @@ class MainActivity : ComponentActivity() {
                         gateway = container.gateway,
                         configStore = container.configStore,
                         history = container.history,
+                        projectOperations = container.gateway as? ProjectOperations,
                     )
                 }
                 HermesMobileRoot(
@@ -96,6 +107,8 @@ class MainActivity : ComponentActivity() {
                     onIncomingSharedDraftHandled = { incomingSharedDraft = null },
                     notificationChat = notificationChat,
                     onNotificationChatHandled = { notificationChat = null },
+                    notificationApprovalTarget = notificationApprovalTarget,
+                    onNotificationApprovalTargetHandled = { notificationApprovalTarget = null },
                     launch = launch,
                     onLaunchHandled = { launch = null },
                     onFirstSend = ::requestNotificationPermission,
@@ -151,7 +164,13 @@ class MainActivity : ComponentActivity() {
         extractConfigureUri(intent)?.let { incomingConfigureUri = it }
         if (isHandoffUri(intent)) incomingHandoffRequested = true
         ShareIntentParser.parse(intent)?.let { incomingSharedDraft = it }
-        container.turnNotifications.chatForIntent(intent)?.let { notificationChat = it }
+        val approvalTarget = container.turnNotifications.approvalTargetForIntent(intent)
+        if (approvalTarget != null) {
+            notificationApprovalTarget = approvalTarget
+            notificationChat = null
+        } else {
+            container.turnNotifications.chatForIntent(intent)?.let { notificationChat = it }
+        }
         takeLaunchRequest()
     }
 

@@ -218,5 +218,13 @@ internal fun resolveWorkspaceProfileId(activeProfileId: String?, demoMode: Boole
         else -> DEFAULT_WORKSPACE_PROFILE_ID
     }
 
+/** Resolves the profile key used by D's `ActivityTracker` and G's `TurnNotifications`. */
+internal fun resolveActivityProfileId(activeProfileId: String?, demoMode: Boolean): String =
+    if (demoMode || activeProfileId.isNullOrBlank()) {
+        com.hermes.mobile.ui.activity.RequestKey.LOCAL_PROFILE
+    } else {
+        activeProfileId
+    }
+
 internal const val DEMO_WORKSPACE_PROFILE_ID = "demo"
 internal const val DEFAULT_WORKSPACE_PROFILE_ID = "default"
