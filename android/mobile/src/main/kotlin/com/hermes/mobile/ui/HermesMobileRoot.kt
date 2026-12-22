@@ -1,6 +1,7 @@
 package com.hermes.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEventType
@@ -55,12 +57,13 @@ import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.data.AppearanceRepository
 import com.hermes.mobile.launch.LaunchRequests
 import com.hermes.mobile.launch.PendingLaunch
+import com.hermes.mobile.notifications.NotificationApprovalTarget
 import com.hermes.mobile.notifications.NotificationChat
 import com.hermes.mobile.sync.IncomingPhoneHandoff
+import com.hermes.mobile.ui.activity.RequestKey
 import com.hermes.mobile.ui.adaptive.HistoryDrawerHeader
 import com.hermes.mobile.ui.adaptive.Postures
 import com.hermes.mobile.ui.adaptive.SettingsBackBar
-import com.hermes.mobile.ui.adaptive.TasksPlaceholderScreen
 import com.hermes.mobile.ui.adaptive.WorkspaceNavPlacement
 import com.hermes.mobile.ui.adaptive.WorkspaceNewChatButton
 import com.hermes.mobile.ui.adaptive.WorkspaceSidebarHeader
@@ -69,6 +72,7 @@ import com.hermes.mobile.ui.adaptive.chatPanesDirective
 import com.hermes.mobile.ui.adaptive.chatPanesFit
 import com.hermes.mobile.ui.adaptive.tag
 import com.hermes.mobile.ui.adaptive.workspaceNavPlacementFor
+import com.hermes.mobile.ui.chat.ChatProjectContext
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -78,9 +82,18 @@ import com.hermes.mobile.ui.sessions.TranscriptViewerScreen
 import com.hermes.mobile.ui.sessions.TranscriptViewerState
 import com.hermes.mobile.ui.settings.AppearanceScreen
 import com.hermes.mobile.ui.settings.SettingsScreen
+import com.hermes.mobile.ui.tasks.InAppAlertHost
+import com.hermes.mobile.ui.tasks.MergingActivityFeed
+import com.hermes.mobile.ui.tasks.SessionMetadataKey
+import com.hermes.mobile.ui.tasks.TaskSessionMetadata
+import com.hermes.mobile.ui.tasks.TasksLoadState
+import com.hermes.mobile.ui.tasks.TasksRoute
+import com.hermes.mobile.ui.tasks.actionableBadgeCount
+import com.hermes.mobile.ui.tasks.deriveApprovalAlert
 import com.hermes.mobile.ui.theme.LocalAppearanceSettings
 import com.hermes.watch.protocol.SessionSummary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** The history sidebar width next to Chat or Tasks on unfolded and tablet layouts. */
@@ -103,12 +116,14 @@ internal fun HermesMobileRoot(
     onIncomingSharedDraftHandled: () -> Unit = {},
     notificationChat: NotificationChat?,
     onNotificationChatHandled: () -> Unit,
+    notificationApprovalTarget: NotificationApprovalTarget? = null,
+    onNotificationApprovalTargetHandled: () -> Unit = {},
     launch: PendingLaunch? = null,
     onLaunchHandled: () -> Unit = {},
     onFirstSend: () -> Unit,
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2(),
     shortcuts: ShortcutRegistry? = null,
-    actionableCount: Int = 0,
+    actionableCount: Int? = null,
     workspaceCallbacks: WorkspaceCallbacks? = null,
     tasksContent: (
         @Composable (
@@ -137,15 +152,88 @@ internal fun HermesMobileRoot(
     val companionState by companionViewModel.state.collectAsStateWithLifecycle()
     val chatState by chatViewModel.state.collectAsStateWithLifecycle()
     val sessionsState by sessionsViewModel.state.collectAsStateWithLifecycle()
+    val activityState by chatViewModel.activity.state.collectAsStateWithLifecycle()
+    val preferenceBindings = remember(companionState.devicePreferences, companionViewModel) {
+        companionViewModel.devicePreferenceBindings()
+    }
+    var dismissedAlertIds by remember { mutableStateOf(emptySet<String>()) }
 
     val activeProfileId = resolveWorkspaceProfileId(
         activeProfileId = companionState.activeProfileId,
         demoMode = companionState.demoMode,
     )
+    val activityProfileId = resolveActivityProfileId(
+        activeProfileId = companionState.activeProfileId,
+        demoMode = companionState.demoMode,
+    )
+    val effectiveActionableCount = actionableCount ?: actionableBadgeCount(activityState, activityProfileId)
     val activeProfileName = if (chatState.isDemoMode || companionState.demoMode) {
         "Demo"
     } else {
         companionState.profiles.firstOrNull { it.id == companionState.activeProfileId }?.name
+    }
+
+    LaunchedEffect(activityProfileId) {
+        dismissedAlertIds = emptySet()
+    }
+
+    val sessionMetadataMap = remember(
+        sessionsState.sessions,
+        sessionsState.archivedSessions,
+        sessionsState.sessionMetadata,
+        sessionsState.projects,
+        activityProfileId,
+    ) {
+        val projectNamesById = sessionsState.projects.associate { it.id to it.name }
+        (sessionsState.sessions + sessionsState.archivedSessions).associate { summary ->
+            val meta = sessionsState.sessionMetadata[summary.id]
+            SessionMetadataKey(activityProfileId, summary.id) to TaskSessionMetadata(
+                profileId = activityProfileId,
+                sessionId = summary.id,
+                title = summary.title,
+                projectLabel = meta?.projectId?.let { projectNamesById[it] },
+            )
+        }
+    }
+    val sessionMetadataFlow = remember { MutableStateFlow(sessionMetadataMap) }
+    LaunchedEffect(sessionMetadataMap) {
+        sessionMetadataFlow.value = sessionMetadataMap
+    }
+    val latestActivityProfileId by rememberUpdatedState(activityProfileId)
+    val activityFeed = remember(chatViewModel) {
+        MergingActivityFeed(
+            sources = listOf(chatViewModel.activity),
+            activeProfileId = { latestActivityProfileId },
+            sessionMetadata = sessionMetadataFlow,
+        )
+    }
+    LaunchedEffect(activityFeed) {
+        activityFeed.combinedFlow().collect {}
+    }
+    LaunchedEffect(activityFeed, activityProfileId) {
+        activityFeed.refresh()
+    }
+
+    val approvalAlert = remember(
+        activityState,
+        activityProfileId,
+        chatState.connectionState,
+        preferenceBindings.forTasks.inAppAlertsEnabled,
+        settingsOpen,
+        selectedTab,
+        chatState.sessionId,
+        dismissedAlertIds,
+        sessionMetadataMap,
+    ) {
+        deriveApprovalAlert(
+            activityState = activityState,
+            activeProfileId = activityProfileId,
+            connectionState = chatState.connectionState,
+            inAppAlertsEnabled = preferenceBindings.forTasks.inAppAlertsEnabled,
+            visibleChatSessionId = if (!settingsOpen && selectedTab == MobileDestination.CHAT) chatState.sessionId else null,
+            dismissedAlertIds = dismissedAlertIds,
+            sessionMetadata = sessionMetadataMap,
+        )
     }
 
     // Reconcile draft keys and pending request routing identities against actual profile/session changes
@@ -163,6 +251,12 @@ internal fun HermesMobileRoot(
         pendingRequestRef = update.pendingRequestRef
         lastSyncedProfileId = update.lastSyncedProfileId
         lastSyncedSessionId = update.lastSyncedSessionId
+    }
+
+    LaunchedEffect(activeDraftKey?.sessionId, activeDraftKey?.projectId) {
+        sessionsViewModel.setActiveScopedDraftProject(
+            if (activeDraftKey?.sessionId == null) activeDraftKey?.projectId else null,
+        )
     }
 
     fun closeDrawer() {
@@ -210,12 +304,16 @@ internal fun HermesMobileRoot(
             activeProfileId = liveCompanion.activeProfileId,
             demoMode = liveCompanion.demoMode,
         )
+        val liveActivityProfileId = resolveActivityProfileId(
+            activeProfileId = liveCompanion.activeProfileId,
+            demoMode = liveCompanion.demoMode,
+        )
         workspaceCallbacks?.openSession?.invoke(profileId, sessionId)
         closeDrawer()
         settingsPage = SettingsPage.ROOT
         settingsOpen = false
         selectedTab = MobileDestination.CHAT
-        if (profileId != liveProfileId && !liveCompanion.demoMode) {
+        if (profileId != liveProfileId && profileId != liveActivityProfileId && !liveCompanion.demoMode) {
             chatViewModel.handleIncomingHandoff(sessionId, profileId)
             return
         }
@@ -265,13 +363,17 @@ internal fun HermesMobileRoot(
             activeProfileId = liveCompanion.activeProfileId,
             demoMode = liveCompanion.demoMode,
         )
+        val liveActivityProfileId = resolveActivityProfileId(
+            activeProfileId = liveCompanion.activeProfileId,
+            demoMode = liveCompanion.demoMode,
+        )
         pendingRequestRef = PendingRequestRef(profileId = profileId, sessionId = sessionId, requestId = requestId)
         workspaceCallbacks?.reviewRequest?.invoke(profileId, sessionId, requestId)
         closeDrawer()
         settingsPage = SettingsPage.ROOT
         settingsOpen = false
         selectedTab = MobileDestination.CHAT
-        if (profileId != liveProfileId && !liveCompanion.demoMode) {
+        if (profileId != liveProfileId && profileId != liveActivityProfileId && !liveCompanion.demoMode) {
             chatViewModel.handleIncomingHandoff(sessionId, profileId)
             return
         }
@@ -316,6 +418,22 @@ internal fun HermesMobileRoot(
         navigateToChat()
         chatOpenCount++
         onIncomingSharedDraftHandled()
+    }
+
+    LaunchedEffect(notificationApprovalTarget) {
+        val target = notificationApprovalTarget ?: return@LaunchedEffect
+        val liveActivity = chatViewModel.activity.state.value
+        val matchesLive = liveActivity.pending.any { it.key == target.requestKey && it.actionable }
+        if (matchesLive) {
+            reviewRequest(
+                target.requestKey.profileId,
+                target.requestKey.sessionId,
+                target.requestKey.requestId,
+            )
+        } else {
+            openSessionByRoute(target.requestKey.profileId, target.requestKey.sessionId)
+        }
+        onNotificationApprovalTargetHandled()
     }
 
     LaunchedEffect(notificationChat, chatState.isTurnActive, chatState.loadingSession) {
@@ -368,7 +486,7 @@ internal fun HermesMobileRoot(
         companionViewModel.selectProfile(profileId)
     }
 
-    val paneDirective = chatPanesDirective(windowAdaptiveInfo)
+    val paneDirective = chatPanesDirective(windowAdaptiveInfo).copy(horizontalPartitionSpacerSize = 0.dp)
     val paneScaffold = chatPanesFit(windowAdaptiveInfo)
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val navPlacement = workspaceNavPlacementFor(windowAdaptiveInfo, keyboardOpen)
@@ -378,6 +496,60 @@ internal fun HermesMobileRoot(
         paneDirective
     }
     val showingTwoPanes = effectiveDirective.maxHorizontalPartitions > 1
+
+    val activeChatProjectContext = remember(
+        chatState.sessionId,
+        activeDraftKey,
+        sessionsState.capabilities,
+        sessionsState.projects,
+        sessionsState.sessionMetadata,
+        sessionsState.sessions,
+        sessionsState.archivedSessions,
+        sessionsState.lostProjectAccess,
+        showingTwoPanes,
+    ) {
+        val sessionId = chatState.sessionId
+        when {
+            !sessionId.isNullOrBlank() -> {
+                val info = sessionsState.projectContextFor(sessionId)
+                if (!sessionsState.capabilities.listProjects && info.projectName.isNullOrBlank() && !info.archived) {
+                    null
+                } else {
+                    val label = if (info.archived) "${info.displayLabel} · Archived" else info.displayLabel
+                    val summary = (sessionsState.sessions + sessionsState.archivedSessions)
+                        .firstOrNull { it.id == sessionId }
+                    ChatProjectContext(
+                        label = label,
+                        isDefault = info.isGatewayDefault,
+                        onClick = summary?.let { target ->
+                            {
+                                sessionsViewModel.openDetails(target)
+                                if (!showingTwoPanes && !drawerState.isOpen) openDrawer()
+                            }
+                        },
+                    )
+                }
+            }
+            !activeDraftKey?.projectId.isNullOrBlank() -> {
+                val draftProjectId = activeDraftKey!!.projectId!!
+                val project = sessionsState.projects.firstOrNull { it.id == draftProjectId }
+                val label = when {
+                    sessionsState.lostProjectAccess -> "Project access unavailable"
+                    project != null -> project.name
+                    else -> "Selected project"
+                }
+                ChatProjectContext(
+                    label = label,
+                    isDefault = false,
+                )
+            }
+            sessionsState.capabilities.listProjects -> ChatProjectContext(
+                label = "Gateway default",
+                isDefault = true,
+            )
+            else -> null
+        }
+    }
 
     // Close the compact history drawer automatically when unfolding into two panes.
     LaunchedEffect(showingTwoPanes) {
@@ -464,6 +636,20 @@ internal fun HermesMobileRoot(
             onSelectProfile = selectProfile,
             onManageProfiles = ::openSettings,
             tabletopHinge = Postures.tabletopHinge(windowAdaptiveInfo),
+            draftKey = activeDraftKey,
+            projectContext = activeChatProjectContext,
+            activityState = activityState,
+            onDecideActivity = { key, decision ->
+                scope.launch { chatViewModel.activity.decide(key, decision) }
+            },
+            briefMetadata = null,
+            briefArtwork = preferenceBindings.forChat.briefArtwork,
+            attachmentsByMessageId = emptyMap(),
+            stagedAttachments = emptyList(),
+            onRemoveStagedAttachment = {},
+            addToChatOptions = emptyList(),
+            voiceMessageIds = emptySet(),
+            reduceMotion = preferenceBindings.forChat.reduceMotion,
         )
     }
     val latestChatContent by rememberUpdatedState(chatContent)
@@ -489,6 +675,30 @@ internal fun HermesMobileRoot(
             onManageProfiles = ::openSettings,
             showTranscript = !showingTwoPanes || inDrawer,
             selectedSessionId = if (showingTwoPanes && !inDrawer) chatState.sessionId else null,
+            onSearchQueryChange = sessionsViewModel::onSearchQueryChange,
+            onSelectProject = sessionsViewModel::selectProject,
+            onRetryProjects = sessionsViewModel::refreshProjects,
+            onToggleArchivedView = sessionsViewModel::toggleArchivedView,
+            onOpenDetails = sessionsViewModel::openDetails,
+            onCloseDetails = sessionsViewModel::closeDetails,
+            onShowProjectChats = { projectId ->
+                sessionsViewModel.selectProject(projectId)
+                if (!showingTwoPanes && !drawerState.isOpen) openDrawer()
+            },
+            onRenameSession = { sessionId, title -> sessionsViewModel.renameSession(sessionId, title) },
+            onSetSessionArchived = { sessionId, archived ->
+                sessionsViewModel.setSessionArchived(
+                    sessionId = sessionId,
+                    archived = archived,
+                    isTurnActive = chatState.isTurnActive,
+                )
+            },
+            onDismissMutationState = sessionsViewModel::dismissMutationState,
+            onStartScopedDraft = { target ->
+                startScopedDraft(activeProfileId, projectId = target.projectId)
+            },
+            reduceMotion = preferenceBindings.forChat.reduceMotion,
+            isTurnActive = chatState.isTurnActive,
         )
     }
 
@@ -496,20 +706,40 @@ internal fun HermesMobileRoot(
     val stableOnReviewRequest: (String, String, String) -> Unit = remember {
         { profileId, sessionId, requestId -> latestReviewRequest(profileId, sessionId, requestId) }
     }
+    val workspaceSaveableStateHolder = rememberSaveableStateHolder()
+    val tasksLoadState = if (
+        !companionState.demoMode &&
+        companionState.activeProfileId.isNullOrBlank() &&
+        companionState.profiles.isEmpty()
+    ) {
+        TasksLoadState.UNAVAILABLE
+    } else {
+        TasksLoadState.READY
+    }
     val tasksPane: @Composable () -> Unit = {
-        if (tasksContent != null) {
-            tasksContent(actionableCount, stableOnReviewRequest)
-        } else {
-            TasksPlaceholderScreen(
-                actionableCount = actionableCount,
-                profileLabel = activeProfileName,
-                profileId = activeProfileId,
-                sessionId = chatState.sessionId,
-                pendingApproval = chatState.liveTurn?.pendingApproval,
-                onReviewRequest = stableOnReviewRequest,
-            )
+        workspaceSaveableStateHolder.SaveableStateProvider("workspace-tasks") {
+            if (tasksContent != null) {
+                tasksContent(effectiveActionableCount, stableOnReviewRequest)
+            } else {
+                TasksRoute(
+                    activity = activityFeed,
+                    activeProfileId = activityProfileId,
+                    profileLabel = activeProfileName,
+                    loadState = tasksLoadState,
+                    connectionState = chatState.connectionState,
+                    onRetry = chatViewModel::retrySync,
+                    onOpenSession = ::openSessionByRoute,
+                    onReviewRequest = stableOnReviewRequest,
+                    routinesContent = null,
+                    inAppAlertsEnabled = preferenceBindings.forTasks.inAppAlertsEnabled,
+                    activeAlert = null,
+                    reduceMotion = preferenceBindings.forTasks.reduceMotion,
+                )
+            }
         }
     }
+    val latestTasksPane by rememberUpdatedState(tasksPane)
+    val movableTasksPane = remember { movableContentOf { latestTasksPane() } }
 
     // Back handlers are ordered from lowest priority (broadest) to highest priority (most specific).
     BackHandler(enabled = !settingsOpen && selectedTab == MobileDestination.TASKS) {
@@ -534,7 +764,7 @@ internal fun HermesMobileRoot(
     val workspaceDetail: @Composable () -> Unit = {
         val transcriptSession = sessionsState.selectedSession?.takeIf { showingTwoPanes }
         when {
-            selectedTab == MobileDestination.TASKS -> tasksPane()
+            selectedTab == MobileDestination.TASKS -> movableTasksPane()
             transcriptSession != null -> TranscriptViewerScreen(
                 session = transcriptSession,
                 transcriptState = sessionsState.transcriptState ?: TranscriptViewerState.Loading,
@@ -550,10 +780,21 @@ internal fun HermesMobileRoot(
     val workspaceBody: @Composable () -> Unit = {
         val showTopBar = navPlacement == WorkspaceNavPlacement.TOP_BAR
         Column(modifier = Modifier.fillMaxSize()) {
+            InAppAlertHost(
+                alert = approvalAlert,
+                activityState = activityState,
+                activeProfileId = activityProfileId,
+                connectionState = chatState.connectionState,
+                onOpenSession = ::openSessionByRoute,
+                onReviewRequest = ::reviewRequest,
+                onDismiss = { dismissed -> dismissedAlertIds = dismissedAlertIds + dismissed.id },
+                inAppAlertsEnabled = preferenceBindings.forTasks.inAppAlertsEnabled,
+                reduceMotion = preferenceBindings.forTasks.reduceMotion,
+            )
             if (showTopBar) {
                 WorkspaceTopBar(
                     selected = selectedTab,
-                    actionableCount = actionableCount,
+                    actionableCount = effectiveActionableCount,
                     profileName = activeProfileName,
                     connectionState = chatState.connectionState,
                     onOpenHistory = ::openDrawer,
@@ -585,7 +826,7 @@ internal fun HermesMobileRoot(
                                                 connectionState = chatState.connectionState,
                                                 isDemoMode = chatState.isDemoMode,
                                                 selected = selectedTab,
-                                                actionableCount = actionableCount,
+                                                actionableCount = effectiveActionableCount,
                                                 onSelect = ::selectDestination,
                                                 onOpenSettings = ::openSettings,
                                             )
@@ -627,6 +868,7 @@ internal fun HermesMobileRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .imePadding()
             .windowInsetsPadding(safeInsets)
             .testTag(navPlacement.tag)
@@ -664,6 +906,10 @@ internal fun HermesMobileRoot(
                         onPureBlackChange = { scope.launch { appearance.setPureBlack(it) } },
                         onChatTextSizeChange = { scope.launch { appearance.setChatTextSize(it) } },
                         onBack = { settingsPage = SettingsPage.ROOT },
+                        devicePreferences = preferenceBindings.preferences,
+                        onBriefArtworkChange = preferenceBindings.onBriefArtworkChange,
+                        onReduceMotionChange = preferenceBindings.onReduceMotionChange,
+                        onInAppAlertsEnabledChange = preferenceBindings.onInAppAlertsEnabledChange,
                     )
                 } else {
                     LaunchedEffect(Unit) { settingsPage = SettingsPage.ROOT }
@@ -707,6 +953,11 @@ internal fun HermesMobileRoot(
                             },
                             onSignOutOfHermes = companionViewModel::signOutOfHermes,
                             onOpenAppearance = { settingsPage = SettingsPage.APPEARANCE },
+                            onSelectWatch = companionViewModel::selectWatch,
+                            devicePreferences = preferenceBindings.preferences,
+                            onBriefArtworkChange = preferenceBindings.onBriefArtworkChange,
+                            onReduceMotionChange = preferenceBindings.onReduceMotionChange,
+                            onInAppAlertsEnabledChange = preferenceBindings.onInAppAlertsEnabledChange,
                         )
                     }
                 }

@@ -8,7 +8,12 @@ import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.HealthResult
+import com.hermes.watch.protocol.GatewayMutationResult
+import com.hermes.watch.protocol.GatewayOpResult
+import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.HermesGatewayClient
+import com.hermes.watch.protocol.ProjectOperations
+import com.hermes.watch.protocol.ProjectSession
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
@@ -19,6 +24,7 @@ import com.hermes.watch.protocol.TurnEventDelivery
 import com.hermes.watch.protocol.TurnSnapshot
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
@@ -94,7 +100,7 @@ class MobileGatewayManager(
     scope: CoroutineScope,
     /** Native sign-in grants. A profile with a grant connects with it instead of its static token. */
     private val credentials: GatewayCredentialProvider = GatewayCredentialProvider.NONE,
-) : MobileGateway {
+) : MobileGateway, ProjectOperations {
     constructor(
         configStore: MobileConfigRepository,
         realClient: HermesGatewayClient,
@@ -319,6 +325,50 @@ class MobileGatewayManager(
 
     override suspend fun cancelTurn(sessionId: String) {
         currentClient().cancelTurn(sessionId)
+    }
+
+    override suspend fun listProjects(): GatewayOpResult<List<GatewayProject>> =
+        connect().first.listProjects()
+
+    override suspend fun projectSessions(projectId: String): GatewayOpResult<List<ProjectSession>> =
+        connect().first.projectSessions(projectId)
+
+    override suspend fun createScopedSession(
+        projectId: String,
+        cwd: String,
+        cwdExplicit: Boolean,
+    ): GatewayOpResult<String> =
+        connect().first.createScopedSession(projectId, cwd, cwdExplicit)
+
+    override suspend fun rename(
+        sessionId: String,
+        title: String,
+        expectedRevision: Long,
+        requestId: String,
+    ): GatewayMutationResult = projectMutation {
+        it.rename(sessionId, title, expectedRevision, requestId)
+    }
+
+    override suspend fun setArchived(
+        sessionId: String,
+        archived: Boolean,
+        expectedRevision: Long,
+        requestId: String,
+    ): GatewayMutationResult = projectMutation {
+        it.setArchived(sessionId, archived, expectedRevision, requestId)
+    }
+
+    private suspend fun projectMutation(
+        invoke: suspend (HermesGatewayClient) -> GatewayMutationResult,
+    ): GatewayMutationResult {
+        val client = try {
+            currentClient()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return GatewayMutationResult.Failed(e.message ?: "Not connected")
+        }
+        return invoke(client)
     }
 
     private suspend fun currentClient(): HermesGatewayClient {
