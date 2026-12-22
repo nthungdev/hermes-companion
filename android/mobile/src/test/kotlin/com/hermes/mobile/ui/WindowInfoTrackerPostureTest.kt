@@ -81,7 +81,8 @@ class WindowInfoTrackerPostureTest {
         launch()
         publish(FoldingFeature.State.HALF_OPENED, FoldingFeature.Orientation.HORIZONTAL)
         assertEquals(1, compose.onAllNodesWithTag("chat-below-hinge").fetchSemanticsNodes().size)
-        assertEquals(1, compose.onAllNodesWithTag("navigation-rail").fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodesWithTag("workspace-nav-topbar").fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodesWithTag("workspace-nav-pill").fetchSemanticsNodes().size)
 
         // Unfolding flat ends tabletop; the chat goes back to one column.
         publish(FoldingFeature.State.FLAT, FoldingFeature.Orientation.HORIZONTAL)

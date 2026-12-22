@@ -3,6 +3,7 @@ package com.hermes.mobile.ui
 import android.os.Looper
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,9 +40,9 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
 /**
- * The navigation follows the window width: a bar on phones, a rail on medium windows and an unfolded
- * Pixel Fold (about 851 by 882dp), and a permanent drawer on wide tablets. Each test saves screenshots
- * of Chat and Settings under `mobile/build/outputs/adaptive-screenshots`.
+ * The workspace renders a single Chat/Tasks navigation pill: in the top bar on cover/compact phones
+ * (with history in a modal drawer), and inside the left history sidebar on unfolded foldables and tablets.
+ * Settings is reached through the circular avatar button.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -59,7 +60,7 @@ class AdaptiveNavigationTest {
         GatewayProfile(id = "work", name = "Work", gatewayUrl = "https://work.example.com"),
     )
 
-    private fun launch(demo: Boolean = true): RootHarness {
+    private fun launch(demo: Boolean = true, actionableCount: Int = 0): RootHarness {
         val harness = RootHarness(scope, initialDemoMode = demo, profiles = profiles)
         rule.setContent {
             HermesTheme {
@@ -73,6 +74,7 @@ class AdaptiveNavigationTest {
                     notificationChat = null,
                     onNotificationChatHandled = {},
                     onFirstSend = {},
+                    actionableCount = actionableCount,
                 )
             }
         }
@@ -87,13 +89,20 @@ class AdaptiveNavigationTest {
         }
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String, openHistoryDrawer: Boolean = false) {
         rule.onNodeWithTag("nav-chat").performClick()
         settle()
         saveScreenshot("adaptive-screenshots", "$name-chat", rule.onRoot().captureToImage().asAndroidBitmap())
-        rule.onNodeWithTag("nav-sessions").performClick()
+        rule.onNodeWithTag("nav-tasks").performClick()
         settle()
-        saveScreenshot("adaptive-screenshots", "$name-sessions", rule.onRoot().captureToImage().asAndroidBitmap())
+        saveScreenshot("adaptive-screenshots", "$name-tasks", rule.onRoot().captureToImage().asAndroidBitmap())
+        if (openHistoryDrawer) {
+            rule.onNodeWithTag("nav-history").performClick()
+            settle()
+            saveScreenshot("adaptive-screenshots", "$name-history", rule.onRoot().captureToImage().asAndroidBitmap())
+            rule.onNodeWithTag("drawer-close").performClick()
+            settle()
+        }
         rule.onNodeWithTag("nav-settings").performClick()
         settle()
         saveScreenshot("adaptive-screenshots", "$name-settings", rule.onRoot().captureToImage().asAndroidBitmap())
@@ -102,43 +111,48 @@ class AdaptiveNavigationTest {
         saveScreenshot("adaptive-screenshots", "$name-appearance", rule.onRoot().captureToImage().asAndroidBitmap())
     }
 
-    private fun assertOnly(tag: String) {
-        val all = listOf("navigation-bar", "navigation-rail", "navigation-drawer")
-        all.forEach { candidate ->
-            rule.onAllNodesWithTag(candidate).assertCountEquals(if (candidate == tag) 1 else 0)
+    private fun assertSingleNavigation(expectedPlacementTag: String) {
+        listOf("workspace-nav-topbar", "workspace-nav-sidebar", "workspace-nav-hidden").forEach { tag ->
+            rule.onAllNodesWithTag(tag).assertCountEquals(if (tag == expectedPlacementTag) 1 else 0)
         }
+        rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
+        rule.onAllNodesWithTag("nav-chat").assertCountEquals(1)
+        rule.onAllNodesWithTag("nav-tasks").assertCountEquals(1)
     }
 
     private fun widthOf(tag: String): Dp = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { it.right - it.left }
 
     @Test
     @Config(sdk = [35], qualifiers = "w375dp-h812dp-xhdpi")
-    fun compactPhoneUsesBottomBar() {
+    fun compactCoverUsesTopBarAndDrawer() {
         launch()
-        assertOnly("navigation-bar")
+        assertSingleNavigation("workspace-nav-topbar")
+        rule.onNodeWithTag("workspace-top-bar").assertIsDisplayed()
+        rule.onNodeWithTag("nav-history").assertIsDisplayed()
+        rule.onAllNodesWithTag("workspace-sidebar-header").assertCountEquals(0)
         val root = rule.onRoot().getUnclippedBoundsInRoot()
-        val settings = rule.onNodeWithTag("nav-settings").getUnclippedBoundsInRoot()
-        // The bar runs along the bottom edge, and its items share the width.
-        assertTrue("bar item sits at the bottom: $settings", settings.bottom >= root.bottom - 1.dp)
-        assertTrue("bar item is in the right third: $settings", settings.left > root.right / 2)
-        capture("compact-375dp")
+        val topBar = rule.onNodeWithTag("workspace-top-bar").getUnclippedBoundsInRoot()
+        assertTrue("top bar sits at the top edge: $topBar", topBar.top <= root.top + 1.dp)
+        capture("cover-375dp", openHistoryDrawer = true)
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "w700dp-h1000dp-xhdpi")
-    fun mediumWindowUsesRail() {
+    fun mediumWindowUsesSidebarNavigation() {
         launch()
-        assertOnly("navigation-rail")
-        val settings = rule.onNodeWithTag("nav-settings").getUnclippedBoundsInRoot()
-        assertTrue("rail item sits on the start edge: $settings", settings.right <= 120.dp)
+        assertSingleNavigation("workspace-nav-sidebar")
+        rule.onNodeWithTag("workspace-sidebar-header").assertIsDisplayed()
+        rule.onAllNodesWithTag("workspace-top-bar").assertCountEquals(0)
+        val sidebar = rule.onNodeWithTag("pane-list").getUnclippedBoundsInRoot()
+        assertTrue("sidebar sits on the start edge: $sidebar", sidebar.left <= 1.dp)
         capture("medium-700dp")
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "w851dp-h882dp-xhdpi")
-    fun unfoldedFoldUsesRailAndCapsSettingsWidth() {
+    fun unfoldedFoldUsesSidebarAndCapsSettingsWidth() {
         launch()
-        assertOnly("navigation-rail")
+        assertSingleNavigation("workspace-nav-sidebar")
         rule.onNodeWithTag("nav-settings").performClick()
         settle()
         // Rows stop at a readable width instead of running across the unfolded screen.
@@ -148,17 +162,18 @@ class AdaptiveNavigationTest {
         assertTrue(widthOf("appearance-preview") <= 640.dp)
         rule.onNodeWithContentDescription("Back").performClick()
         settle()
+        rule.onNodeWithTag("settings-back").performClick()
+        settle()
         capture("fold-unfolded-851dp")
     }
 
     @Test
     @Config(sdk = [35], qualifiers = "w1280dp-h800dp-xhdpi")
-    fun wideTabletUsesPermanentDrawer() {
+    fun wideTabletUsesSidebarNavigation() {
         launch()
-        assertOnly("navigation-drawer")
-        val settings = rule.onNodeWithTag("nav-settings").getUnclippedBoundsInRoot()
-        // A drawer item is a wide row with its label beside the icon, not a 80dp rail item.
-        assertTrue("drawer item is wide: $settings", settings.right - settings.left >= 200.dp)
+        assertSingleNavigation("workspace-nav-sidebar")
+        val sidebar = rule.onNodeWithTag("workspace-sidebar-header").getUnclippedBoundsInRoot()
+        assertTrue("sidebar header is wide: $sidebar", sidebar.right - sidebar.left >= 200.dp)
         capture("expanded-1280dp")
     }
 
@@ -196,10 +211,11 @@ class AdaptiveNavigationTest {
         rule.onNodeWithTag("nav-settings").performClick()
         settle()
         val root = rule.onRoot().getUnclippedBoundsInRoot()
-        val drawer = rule.onNodeWithTag("nav-settings").getUnclippedBoundsInRoot()
         val content = rule.onNodeWithText("Demo mode").getUnclippedBoundsInRoot()
-        // The content column starts well right of the drawer: centered, not pinned to the leading edge.
-        assertTrue("content is centered: $content, drawer: $drawer, root: $root", content.left - drawer.right > 80.dp)
+        // Settings uses the full width without the sidebar, centering its two readable columns.
+        assertTrue("content is centered: $content, root: $root", content.left > 160.dp)
+        rule.onNodeWithTag("settings-back").performClick()
+        settle()
         capture("wide-2000dp")
     }
 
