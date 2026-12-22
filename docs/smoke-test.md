@@ -32,6 +32,32 @@ Each step lists what you should see. If a step fails, stop, note the step and wh
    - Tap **Allow once**. The card closes, the tool runs, and the reply streams with the count.
    - Optional: repeat with **Decline**. The agent reports that it could not run the command, and the turn still ends.
 
+## Additional core-only checks (A through K integration)
+
+Run these checks alongside the live steps above after any change to workspace routing, history, Tasks, Settings, or Wear OS sync.
+
+5. **Core-only workspace and composer.** Keep optional gateway controls disabled until their grants are verified.
+   - Navigation shows **Chat** and **Tasks** once (top bar on compact width, sidebar on unfolded width).
+   - The **Add to chat** menu shows only local quick prompts and omits file/image attachment, skill, and connector items.
+   - Switching between **Chat** and **Tasks**, rotating, or folding preserves unsent draft text.
+6. **Tasks and alert routing.** With an open approval request from step 4, switch to **Tasks**.
+   - The request appears under **Needs input** and the badge count matches the actionable count.
+   - Resolving the request in **Chat**, **Tasks**, or a notification clears the badge in all three surfaces and prevents a second decision.
+   - After disconnect or cancellation, approval controls disappear and session replay does not resurrect a resolved request.
+7. **History drawer and profile isolation.** Open **History** from the top bar.
+   - Cached history is clearly labeled when offline or signed out, and profile-scoped search returns only the active profile's sessions.
+   - When scoped chat creation is unavailable, project filtering stays labeled as history-only without calling `projects.set_active`.
+   - Switching gateway profiles clears visible data and invalidates callbacks from the prior profile.
+   - Pressing Back with the keyboard closed dismisses the drawer cleanly.
+8. **Settings and device preferences.** Tap the avatar to open **Settings**.
+   - Gateway credentials (**Profiles**), **Watch** sync, **Appearance**, **Device preferences** (**Brief artwork**, **In-app alerts**, **Reduce motion**), and **Notifications** appear in distinct sections.
+   - Disabling **In-app alerts** leaves foreground service notifications intact.
+   - Open **Appearance** and verify Light, Dark, System, Dynamic/preset colors, Pure Black, and chat text size apply and survive rotation.
+9. **Wear OS standalone and handoff.** On a paired watch or standalone watch install (`408x408` and `456x456` round screens):
+   - Syncing a native browser sign-in grant to the watch is rejected honestly without claiming success; a compatible token profile syncs to the explicitly selected watch.
+   - Stacked action buttons fill the available width with at least `48 dp` height, and paired actions split the width equally.
+   - Sending a voice reply, canceling dictation, reviewing a stale approval, and continuing the matching session on the phone behave cleanly with enlarged text.
+
 ## Record the result
 
-Note the gateway version (from `/api/status`, or the gateway's release tag), the app build (commit), and pass or fail for each step. Report it on the PR that asks for the smoke test, or on the issue that moves the gateway image.
+Note the gateway version (from `/api/status`, or the gateway's release tag), the app build (commit), and pass or fail for each step. Report it on the PR that asks for the smoke test, or on the issue that moves the gateway image. Keep live gateway evidence separate from simulated/Robolectric results.
