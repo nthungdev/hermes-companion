@@ -171,7 +171,7 @@ internal fun RichMessageBubble(
                         ) {
                             Icon(
                                 imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = readLabel,
+                                contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                                 tint = if (isSpeaking) {
                                     MaterialTheme.colorScheme.primary

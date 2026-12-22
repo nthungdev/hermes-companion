@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -391,6 +392,42 @@ class ChatConversationComposeTest {
 
         rule.onNodeWithContentDescription("Dismiss voice error").performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun readAloudControlHasSingleAccessibilityLabelNode() {
+        var speakingId by mutableStateOf<String?>(null)
+        rule.setContent {
+            HermesTheme(settings = AppearanceSettings(mode = ThemeMode.DARK)) {
+                ChatScreen(
+                    state = ChatUiState(
+                        sessionId = "s-a11y",
+                        messages = listOf(ChatMessage("h1", ChatAuthor.HERMES, "Ready to help.")),
+                        speakingMessageId = speakingId,
+                        connectionState = connectedWs,
+                    ),
+                    onDraftChange = {},
+                    onSendPrompt = {},
+                    onSelectQuickPrompt = {},
+                    onCancelTurn = {},
+                    onRetryLast = {},
+                    onRespondApproval = { _, _ -> },
+                    onToggleApprovalDetails = {},
+                    onNewChat = {},
+                    onOpenSetup = {},
+                    onToggleReadAloud = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodesWithContentDescription("Read message aloud", useUnmergedTree = true).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Read message aloud").assertCountEquals(1)
+
+        rule.runOnIdle { speakingId = "h1" }
+        rule.waitForIdle()
+        rule.onAllNodesWithContentDescription("Stop reading aloud", useUnmergedTree = true).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Stop reading aloud").assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Read message aloud", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
