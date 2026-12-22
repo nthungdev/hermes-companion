@@ -13,6 +13,17 @@ enum class GatewayFeature {
 
     /** Session transcripts over RPC: `session-transcript-v1` in `runtime.describe.capabilities`. */
     SESSION_TRANSCRIPT,
+
+    /** Independently negotiated project listing. */
+    PROJECTS_LIST,
+    /** Independently negotiated session history scoped to a project. */
+    PROJECT_SESSIONS,
+    /** Independently negotiated creation with an explicit project context. */
+    SESSION_CREATE_SCOPED,
+    /** Independently negotiated authority session rename. */
+    SESSION_RENAME,
+    /** Independently negotiated authority session archive and restore. */
+    SESSION_ARCHIVE,
 }
 
 /**
@@ -32,6 +43,11 @@ data class GatewayFeatures(
         GatewayFeature.APPROVALS -> approvals
         GatewayFeature.EVENT_REPLAY -> CAPABILITY_EVENT_REPLAY in capabilities
         GatewayFeature.SESSION_TRANSCRIPT -> CAPABILITY_SESSION_TRANSCRIPT in capabilities
+        GatewayFeature.PROJECTS_LIST -> CAPABILITY_PROJECTS_LIST in capabilities
+        GatewayFeature.PROJECT_SESSIONS -> CAPABILITY_PROJECT_SESSIONS in capabilities
+        GatewayFeature.SESSION_CREATE_SCOPED -> CAPABILITY_SESSION_CREATE_SCOPED in capabilities
+        GatewayFeature.SESSION_RENAME -> CAPABILITY_SESSION_RENAME in capabilities
+        GatewayFeature.SESSION_ARCHIVE -> CAPABILITY_SESSION_ARCHIVE in capabilities
     }
 
     companion object {
@@ -40,5 +56,10 @@ data class GatewayFeatures(
         internal const val AUTH_FLOW_NATIVE_PKCE = "native_pkce"
         internal const val CAPABILITY_EVENT_REPLAY = "event-replay-v1"
         internal const val CAPABILITY_SESSION_TRANSCRIPT = "session-transcript-v1"
+        internal const val CAPABILITY_PROJECTS_LIST = "projects.list"
+        internal const val CAPABILITY_PROJECT_SESSIONS = "projects.project_sessions"
+        internal const val CAPABILITY_SESSION_CREATE_SCOPED = "session.create.scoped"
+        internal const val CAPABILITY_SESSION_RENAME = "session.mutate.rename"
+        internal const val CAPABILITY_SESSION_ARCHIVE = "session.mutate.archive"
     }
 }
