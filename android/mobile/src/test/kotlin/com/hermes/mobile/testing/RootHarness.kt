@@ -25,15 +25,19 @@ class RootHarness(
         demoClient = DemoHermesGatewayClient(scope = scope, stepDelayMs = 15L),
         scope = scope,
     )
+    val appearance = InMemoryAppearanceRepository()
     val companion = CompanionViewModel(
         configStore = configStore,
         gatewayClient = realClient,
         watchSync = FakeWatchSync(),
         gateway = gateway,
+        appearanceStore = appearance,
     )
     val chat = ChatViewModel(gateway = gateway, configStore = configStore)
-    val sessions = SessionsViewModel(gateway = gateway)
-    val appearance = InMemoryAppearanceRepository()
+    val sessions = SessionsViewModel(
+        gateway = gateway,
+        projectOperations = gateway,
+    )
 }
 
 /** Saves a screenshot under `mobile/build/outputs/<folder>` for review in the PR. */

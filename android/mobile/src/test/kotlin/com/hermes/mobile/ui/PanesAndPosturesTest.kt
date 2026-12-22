@@ -14,7 +14,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -140,7 +142,7 @@ class PanesAndPosturesTest {
         saveScreenshot("adaptive-screenshots", name, bitmap)
     }
 
-    private val composerField = hasSetTextAction()
+    private val composerField = hasSetTextAction() and hasAnyAncestor(hasTestTag("composer"))
     private val selected = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
 
     @Test
