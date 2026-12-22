@@ -17,6 +17,54 @@ data class WatchNode(
     val isNearby: Boolean,
 )
 
+/** Outcome of selecting which paired watch receives a config or quick-prompts sync. */
+sealed interface WatchDestinationResolution {
+    data class Selected(val node: WatchNode) : WatchDestinationResolution
+    data object NoWatchConnected : WatchDestinationResolution
+    data class SelectionRequired(val available: List<WatchNode>) : WatchDestinationResolution
+}
+
+/**
+ * Resolves the destination watch explicitly.
+ * - Single connected watch with no conflicting selection resolves directly.
+ * - Multiple connected watches require an explicit match in [selectedNodeId].
+ * - If [selectedNodeId] is no longer connected, never silently reroute credentials to a different watch.
+ */
+fun resolveDestinationWatch(
+    nodes: List<WatchNode>,
+    selectedNodeId: String?,
+): WatchDestinationResolution {
+    if (nodes.isEmpty()) return WatchDestinationResolution.NoWatchConnected
+    if (selectedNodeId != null) {
+        val match = nodes.firstOrNull { it.id == selectedNodeId }
+        return if (match != null) {
+            WatchDestinationResolution.Selected(match)
+        } else {
+            WatchDestinationResolution.SelectionRequired(nodes)
+        }
+    }
+    return if (nodes.size == 1) {
+        WatchDestinationResolution.Selected(nodes.single())
+    } else {
+        WatchDestinationResolution.SelectionRequired(nodes)
+    }
+}
+
+/** Honest state of a phone-to-watch sync operation. Only [Accepted] indicates watch confirmation. */
+sealed interface WatchSyncOutcome {
+    data object Idle : WatchSyncOutcome
+    data class Sending(val nodeName: String) : WatchSyncOutcome
+    data class SentAwaitingConfirmation(val nodeName: String) : WatchSyncOutcome
+    data class Accepted(val message: String) : WatchSyncOutcome
+    data class Disconnected(val message: String) : WatchSyncOutcome
+    data class SelectionRequired(val message: String) : WatchSyncOutcome
+    data class Rejected(val reason: String) : WatchSyncOutcome
+    data class Failed(val message: String) : WatchSyncOutcome
+
+    val isError: Boolean
+        get() = this is Disconnected || this is SelectionRequired || this is Rejected || this is Failed
+}
+
 interface WatchSyncGateway {
     suspend fun connectedWatches(): List<WatchNode>
     suspend fun sendConfig(nodeId: String, payload: WatchSyncContract.ConfigSyncPayload)

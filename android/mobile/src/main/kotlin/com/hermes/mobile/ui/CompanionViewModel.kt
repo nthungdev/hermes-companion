@@ -9,6 +9,9 @@ import com.hermes.mobile.auth.statusFor
 import com.hermes.mobile.config.MobileConfigValidator
 import com.hermes.mobile.config.QrConfigureParseResult
 import com.hermes.mobile.config.QrConfigureParser
+import com.hermes.mobile.data.AppearanceRepository
+import com.hermes.mobile.data.DevicePreferenceBindings
+import com.hermes.mobile.data.DevicePreferences
 import com.hermes.mobile.data.GatewayProfile
 import com.hermes.mobile.data.MobileConfig
 import com.hermes.mobile.data.MobileConfigRepository
@@ -16,8 +19,12 @@ import com.hermes.mobile.data.MobileGateway
 import com.hermes.mobile.data.MobileSettingsState
 import com.hermes.mobile.data.defaultProfileName
 import com.hermes.mobile.data.normalizeQuickPrompts
+import com.hermes.mobile.sync.WatchDestinationResolution
 import com.hermes.mobile.sync.WatchNode
 import com.hermes.mobile.sync.WatchSyncGateway
+import com.hermes.mobile.sync.WatchSyncOutcome
+import com.hermes.mobile.sync.resolveDestinationWatch
+import com.hermes.mobile.ui.chat.BriefArtwork
 import com.hermes.watch.protocol.GatewayConfig
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.HealthResult
@@ -58,9 +65,13 @@ data class CompanionUiState(
     val testing: Boolean = false,
     val health: HealthResult? = null,
     val watches: List<WatchNode> = emptyList(),
+    val selectedWatchId: String? = null,
     val loadingWatches: Boolean = false,
     val syncing: Boolean = false,
     val syncStatus: String? = null,
+    val syncOutcome: WatchSyncOutcome = WatchSyncOutcome.Idle,
+    val promptsSyncOutcome: WatchSyncOutcome = WatchSyncOutcome.Idle,
+    val devicePreferences: DevicePreferences = DevicePreferences(),
     val validationError: String? = null,
     val qrError: String? = null,
     val qrPrefilledBanner: String? = null,
@@ -73,6 +84,40 @@ data class CompanionUiState(
     /** Show the "Sign in with Hermes" block when the gateway offers it or the profile already has a grant. */
     val showNativeSignIn: Boolean
         get() = nativeSignInAvailable || nativeSignIn != NativeSignInStatus.SignedOut
+
+    /** Explicitly selected watch, or the sole connected watch when only one exists. */
+    val selectedWatch: WatchNode?
+        get() = watches.firstOrNull { selectedWatchId != null && it.id == selectedWatchId }
+            ?: watches.singleOrNull()
+
+    /** True when the edited profile has a typed or stored static API token. */
+    val hasStaticTokenConfigured: Boolean
+        get() = token.isNotBlank() || hasSavedToken
+
+    /**
+     * True when the edited profile relies on a phone browser sign-in grant with no static API token.
+     * The watch cannot accept native sign-in grants.
+     */
+    val isWatchSyncBlockedByNativeGrant: Boolean
+        get() = nativeSignIn != NativeSignInStatus.SignedOut && !hasStaticTokenConfigured
+
+    /** Host extracted from the edited gateway URL for clear confirmation UI. */
+    val editedHost: String?
+        get() = runCatching {
+            val trimmed = url.trim()
+            if (GatewayUrls.isAbsolute(trimmed)) GatewayUrls.normalizeBase(trimmed).toHttpUrl().host else null
+        }.getOrNull()
+
+    /** Human-readable authentication summary for the edited profile (never reveals secrets). */
+    val editingAuthSummary: String
+        get() = when {
+            nativeSignIn == NativeSignInStatus.SignInRequired -> "Session ended"
+            nativeSignIn == NativeSignInStatus.SignedIn && hasStaticTokenConfigured -> "Browser sign-in + API token"
+            nativeSignIn == NativeSignInStatus.SignedIn -> "Browser sign-in"
+            token.isNotBlank() -> "API token (unsaved)"
+            hasSavedToken -> "API token saved"
+            else -> "No credentials saved"
+        }
 }
 
 class CompanionViewModel(
@@ -81,19 +126,42 @@ class CompanionViewModel(
     private val watchSync: WatchSyncGateway,
     private val gateway: MobileGateway? = null,
     private val nativeAuth: NativeAuthController? = null,
+    private val appearanceStore: AppearanceRepository? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(CompanionUiState())
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
     private var nativeStatuses: Map<String, NativeSignInStatus> = emptyMap()
     private var authFlowsJob: Job? = null
+    private var modelsJob: Job? = null
+    private var healthJob: Job? = null
+    private var syncJob: Job? = null
+    private var promptsSyncJob: Job? = null
+    private var profileGeneration: Long = 0L
 
     init {
+        if (appearanceStore != null) {
+            viewModelScope.launch {
+                appearanceStore.devicePreferences.collect { prefs ->
+                    _state.update { it.copy(devicePreferences = prefs) }
+                }
+            }
+        }
         if (nativeAuth != null) {
             viewModelScope.launch {
                 nativeAuth.statuses.collect { statuses ->
                     nativeStatuses = statuses
-                    _state.update { it.copy(nativeSignIn = statuses.statusFor(it.editingProfileId)) }
+                    _state.update { current ->
+                        val nextStatus = statuses.statusFor(current.editingProfileId)
+                        current.copy(
+                            nativeSignIn = nextStatus,
+                            health = if (nextStatus == NativeSignInStatus.SignInRequired && current.health?.ok == true) {
+                                null
+                            } else {
+                                current.health
+                            },
+                        )
+                    }
                 }
             }
             viewModelScope.launch {
@@ -136,26 +204,107 @@ class CompanionViewModel(
         }
         viewModelScope.launch {
             watchSync.acks.collect { ack ->
-                val message = if (ack.accepted) {
+                if (ack.accepted) {
                     val host = ack.host ?: "gateway"
-                    "Saved on watch ($host)"
+                    val message = "Saved on watch ($host)"
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            syncStatus = message,
+                            syncOutcome = WatchSyncOutcome.Accepted(message),
+                        )
+                    }
                 } else {
-                    ack.reason ?: "Cancelled on watch"
+                    val reason = ack.reason?.takeIf { it.isNotBlank() } ?: "Watch rejected configuration"
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            syncStatus = reason,
+                            syncOutcome = WatchSyncOutcome.Rejected(reason),
+                        )
+                    }
                 }
-                _state.update { it.copy(syncing = false, syncStatus = message) }
             }
         }
         viewModelScope.launch {
             watchSync.quickPromptsAcks.collect { ack ->
-                val message = if (ack.accepted) {
-                    "Synced ${ack.count} quick prompts to watch"
+                if (ack.accepted) {
+                    val message = "Synced ${ack.count} quick prompts to watch"
+                    _state.update {
+                        it.copy(
+                            syncingPrompts = false,
+                            promptsSyncStatus = message,
+                            promptsSyncOutcome = WatchSyncOutcome.Accepted(message),
+                        )
+                    }
                 } else {
-                    ack.reason ?: "Watch rejected quick prompts"
+                    val reason = ack.reason?.takeIf { it.isNotBlank() } ?: "Watch rejected quick prompts"
+                    _state.update {
+                        it.copy(
+                            syncingPrompts = false,
+                            promptsSyncStatus = reason,
+                            promptsSyncOutcome = WatchSyncOutcome.Rejected(reason),
+                        )
+                    }
                 }
-                _state.update { it.copy(syncingPrompts = false, promptsSyncStatus = message) }
             }
         }
         refreshWatches()
+    }
+
+    /** Immutable preference bindings exposed for Assignment K to wire E and G cleanly. */
+    fun devicePreferenceBindings(): DevicePreferenceBindings = DevicePreferenceBindings(
+        preferences = _state.value.devicePreferences,
+        onBriefArtworkChange = ::setBriefArtwork,
+        onReduceMotionChange = ::setReduceMotion,
+        onInAppAlertsEnabledChange = ::setInAppAlertsEnabled,
+    )
+
+    fun setBriefArtwork(artwork: BriefArtwork) {
+        _state.update { it.copy(devicePreferences = it.devicePreferences.copy(briefArtwork = artwork)) }
+        val store = appearanceStore ?: return
+        viewModelScope.launch { store.setBriefArtwork(artwork) }
+    }
+
+    fun setReduceMotion(enabled: Boolean) {
+        _state.update { it.copy(devicePreferences = it.devicePreferences.copy(reduceMotion = enabled)) }
+        val store = appearanceStore ?: return
+        viewModelScope.launch { store.setReduceMotion(enabled) }
+    }
+
+    fun setInAppAlertsEnabled(enabled: Boolean) {
+        _state.update { it.copy(devicePreferences = it.devicePreferences.copy(inAppAlertsEnabled = enabled)) }
+        val store = appearanceStore ?: return
+        viewModelScope.launch { store.setInAppAlertsEnabled(enabled) }
+    }
+
+    fun selectWatch(nodeId: String) {
+        _state.update { current ->
+            val match = current.watches.firstOrNull { it.id == nodeId } ?: return@update current
+            current.copy(
+                selectedWatchId = match.id,
+                syncOutcome = if (current.syncOutcome is WatchSyncOutcome.SelectionRequired) {
+                    WatchSyncOutcome.Idle
+                } else {
+                    current.syncOutcome
+                },
+                syncStatus = if (current.syncOutcome is WatchSyncOutcome.SelectionRequired) {
+                    null
+                } else {
+                    current.syncStatus
+                },
+                promptsSyncOutcome = if (current.promptsSyncOutcome is WatchSyncOutcome.SelectionRequired) {
+                    WatchSyncOutcome.Idle
+                } else {
+                    current.promptsSyncOutcome
+                },
+                promptsSyncStatus = if (current.promptsSyncOutcome is WatchSyncOutcome.SelectionRequired) {
+                    null
+                } else {
+                    current.promptsSyncStatus
+                },
+            )
+        }
     }
 
     fun onProfileNameChange(value: String) =
@@ -195,13 +344,13 @@ class CompanionViewModel(
 
     /**
      * Saves the edited profile, then hands its id to [launch], which opens the sign-in screen.
-     * The status updates from the grant store when the sign-in finishes.
+     * The status updates from the grant store when the sign-in finishes; never marks signed-in early.
      */
     fun signInWithHermes(launch: (profileId: String) -> Unit) {
         viewModelScope.launch {
             val validated = validateInputs() ?: return@launch
             val saved = saveValidatedProfile(validated)
-            _state.update { it.copy(nativeSignInMessage = null) }
+            _state.update { it.copy(nativeSignInMessage = null, health = null) }
             launch(saved.id)
         }
     }
@@ -210,25 +359,53 @@ class CompanionViewModel(
     fun signOutOfHermes() {
         val controller = nativeAuth ?: return
         val profileId = _state.value.editingProfileId ?: return
+        healthJob?.cancel()
         viewModelScope.launch {
             controller.signOut(profileId)
-            _state.update { it.copy(nativeSignInMessage = "Signed out on this phone", health = null) }
+            _state.update {
+                it.copy(
+                    testing = false,
+                    nativeSignInMessage = "Signed out on this phone",
+                    health = null,
+                )
+            }
         }
     }
 
     fun onUrlChange(value: String) {
+        var originChanged = false
         _state.update { current ->
             val oldOrigin = originOf(current.url)
             val newOrigin = originOf(value)
-            val originChanged = oldOrigin != null && oldOrigin != newOrigin
-            current.copy(
-                url = value,
-                token = if (originChanged) "" else current.token,
-                hasSavedToken = if (originChanged) false else current.hasSavedToken,
-                validationError = null,
-                qrPrefilledBanner = null,
-            )
+            originChanged = oldOrigin != null && oldOrigin != newOrigin
+            if (originChanged) {
+                cancelProfileScopedJobs()
+                current.copy(
+                    url = value,
+                    token = "",
+                    hasSavedToken = false,
+                    availableModels = emptyList(),
+                    loadingModels = false,
+                    modelError = null,
+                    testing = false,
+                    health = null,
+                    syncing = false,
+                    syncStatus = null,
+                    syncOutcome = WatchSyncOutcome.Idle,
+                    nativeSignInAvailable = false,
+                    nativeSignInMessage = null,
+                    validationError = null,
+                    qrPrefilledBanner = null,
+                )
+            } else {
+                current.copy(
+                    url = value,
+                    validationError = null,
+                    qrPrefilledBanner = null,
+                )
+            }
         }
+        if (originChanged) profileGeneration++
     }
 
     fun onTokenChange(value: String) =
@@ -259,11 +436,22 @@ class CompanionViewModel(
         }
     }
 
+    private fun cancelProfileScopedJobs() {
+        authFlowsJob?.cancel()
+        modelsJob?.cancel()
+        healthJob?.cancel()
+        syncJob?.cancel()
+        promptsSyncJob?.cancel()
+    }
+
     fun selectProfile(profileId: String) {
+        val generation = ++profileGeneration
+        cancelProfileScopedJobs()
         viewModelScope.launch {
             val target = _state.value.profiles.firstOrNull { it.id == profileId } ?: return@launch
             configStore.selectProfile(profileId)
             val hasToken = configStore.hasTokenFor(profileId)
+            if (generation != profileGeneration) return@launch
             _state.update {
                 it.copy(
                     activeProfileId = profileId,
@@ -277,8 +465,19 @@ class CompanionViewModel(
                     nativeSignInAvailable = false,
                     model = target.modelOverride.orEmpty(),
                     ticketEndpoint = target.ticketEndpoint.orEmpty(),
+                    availableModels = emptyList(),
+                    loadingModels = false,
+                    modelError = null,
+                    testing = false,
                     health = null,
+                    syncing = false,
+                    syncStatus = null,
+                    syncOutcome = WatchSyncOutcome.Idle,
+                    syncingPrompts = false,
+                    promptsSyncStatus = null,
+                    promptsSyncOutcome = WatchSyncOutcome.Idle,
                     validationError = null,
+                    qrError = null,
                     qrPrefilledBanner = null,
                 )
             }
@@ -288,6 +487,8 @@ class CompanionViewModel(
     }
 
     fun startNewProfile() {
+        profileGeneration++
+        cancelProfileScopedJobs()
         _state.update {
             it.copy(
                 editingProfileId = UUID.randomUUID().toString(),
@@ -297,10 +498,19 @@ class CompanionViewModel(
                 hasSavedToken = false,
                 nativeSignIn = NativeSignInStatus.SignedOut,
                 nativeSignInMessage = null,
+                nativeSignInAvailable = false,
                 model = "",
                 ticketEndpoint = "",
+                availableModels = emptyList(),
+                loadingModels = false,
+                modelError = null,
+                testing = false,
                 health = null,
+                syncing = false,
+                syncStatus = null,
+                syncOutcome = WatchSyncOutcome.Idle,
                 validationError = null,
+                qrError = null,
                 qrPrefilledBanner = null,
             )
         }
@@ -310,16 +520,24 @@ class CompanionViewModel(
         viewModelScope.launch {
             val validated = validateInputs() ?: return@launch
             saveValidatedProfile(validated)
-            _state.update { it.copy(syncStatus = "Saved profile \"${validated.profileName}\"") }
+            _state.update {
+                it.copy(
+                    syncStatus = "Saved profile \"${validated.profileName}\"",
+                    syncOutcome = WatchSyncOutcome.Idle,
+                )
+            }
         }
     }
 
     fun deleteProfile(profileId: String) {
+        val generation = ++profileGeneration
+        cancelProfileScopedJobs()
         viewModelScope.launch {
             configStore.deleteProfile(profileId)
             val settings = configStore.settings.first()
             val next = settings.activeProfile
             val hasToken = next?.let { configStore.hasTokenFor(it.id) } ?: false
+            if (generation != profileGeneration) return@launch
             _state.update {
                 it.copy(
                     profiles = settings.profiles,
@@ -331,24 +549,38 @@ class CompanionViewModel(
                     hasSavedToken = hasToken,
                     nativeSignIn = nativeStatuses.statusFor(next?.id),
                     nativeSignInMessage = null,
+                    nativeSignInAvailable = false,
                     model = next?.modelOverride.orEmpty(),
                     ticketEndpoint = next?.ticketEndpoint.orEmpty(),
+                    availableModels = emptyList(),
+                    loadingModels = false,
+                    modelError = null,
+                    testing = false,
                     health = null,
+                    syncing = false,
+                    syncStatus = null,
+                    syncOutcome = WatchSyncOutcome.Idle,
                     validationError = null,
+                    qrError = null,
+                    qrPrefilledBanner = null,
                 )
             }
+            retryAuthFlowsIfUnavailable()
         }
     }
 
     fun loadRuntimeModels() {
+        val generation = profileGeneration
+        modelsJob?.cancel()
         _state.update { it.copy(loadingModels = true, modelError = null) }
-        viewModelScope.launch {
+        modelsJob = viewModelScope.launch {
             try {
                 val runtime = if (gateway != null) {
                     if (!state.value.demoMode) {
                         val validated = validateInputs()
                         if (validated != null) {
                             saveValidatedProfile(validated)
+                            if (generation != profileGeneration) return@launch
                             if (_state.value.editingProfileId != _state.value.activeProfileId) {
                                 _state.update {
                                     it.copy(loadingModels = false, modelError = "Select this gateway to fetch its models")
@@ -361,6 +593,7 @@ class CompanionViewModel(
                 } else {
                     gatewayClient.describeRuntime()
                 }
+                if (generation != profileGeneration) return@launch
                 _state.update {
                     it.copy(
                         loadingModels = false,
@@ -371,6 +604,7 @@ class CompanionViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (generation != profileGeneration) return@launch
                 _state.update {
                     it.copy(
                         loadingModels = false,
@@ -427,41 +661,89 @@ class CompanionViewModel(
     }
 
     fun syncQuickPromptsToWatch(nodeId: String? = null) {
-        viewModelScope.launch {
+        promptsSyncJob?.cancel()
+        val generation = profileGeneration
+        promptsSyncJob = viewModelScope.launch {
             val cleaned = normalizeQuickPrompts(_state.value.quickPrompts)
             configStore.setQuickPrompts(cleaned)
             val payload = WatchSyncContract.QuickPromptsSyncPayload(cleaned)
             val bytes = try {
                 WatchSyncContract.encodeQuickPrompts(payload)
             } catch (_: IllegalArgumentException) {
-                _state.update { it.copy(promptsSyncStatus = "Quick prompts exceed ${WatchSyncContract.MAX_PAYLOAD_BYTES} byte limit") }
+                val message = "Quick prompts exceed ${WatchSyncContract.MAX_PAYLOAD_BYTES} byte limit"
+                _state.update {
+                    it.copy(
+                        promptsSyncStatus = message,
+                        promptsSyncOutcome = WatchSyncOutcome.Rejected(message),
+                    )
+                }
                 return@launch
             }
             if (bytes.size > WatchSyncContract.MAX_PAYLOAD_BYTES) {
-                _state.update { it.copy(promptsSyncStatus = "Quick prompts exceed ${WatchSyncContract.MAX_PAYLOAD_BYTES} byte limit") }
+                val message = "Quick prompts exceed ${WatchSyncContract.MAX_PAYLOAD_BYTES} byte limit"
+                _state.update {
+                    it.copy(
+                        promptsSyncStatus = message,
+                        promptsSyncOutcome = WatchSyncOutcome.Rejected(message),
+                    )
+                }
                 return@launch
             }
 
-            _state.update { it.copy(syncingPrompts = true, promptsSyncStatus = null) }
-            val target = resolveWatchNode(nodeId) ?: run {
-                _state.update { it.copy(syncingPrompts = false, promptsSyncStatus = "No connected watch found") }
-                return@launch
+            _state.update {
+                it.copy(
+                    syncingPrompts = true,
+                    promptsSyncStatus = null,
+                    promptsSyncOutcome = WatchSyncOutcome.Sending("watch"),
+                )
+            }
+            val resolution = resolveWatchDestination(nodeId ?: _state.value.selectedWatchId)
+            if (generation != profileGeneration) return@launch
+            val target = when (resolution) {
+                is WatchDestinationResolution.Selected -> resolution.node
+                WatchDestinationResolution.NoWatchConnected -> {
+                    val message = "No connected watch found"
+                    _state.update {
+                        it.copy(
+                            syncingPrompts = false,
+                            promptsSyncStatus = message,
+                            promptsSyncOutcome = WatchSyncOutcome.Disconnected(message),
+                        )
+                    }
+                    return@launch
+                }
+                is WatchDestinationResolution.SelectionRequired -> {
+                    val message = "Select a destination watch before syncing"
+                    _state.update {
+                        it.copy(
+                            syncingPrompts = false,
+                            promptsSyncStatus = message,
+                            promptsSyncOutcome = WatchSyncOutcome.SelectionRequired(message),
+                        )
+                    }
+                    return@launch
+                }
             }
             try {
                 watchSync.sendQuickPrompts(target.id, payload)
+                if (generation != profileGeneration) return@launch
                 _state.update {
                     it.copy(
                         syncingPrompts = false,
                         promptsSyncStatus = "Sent ${cleaned.size} prompts to ${target.displayName}",
+                        promptsSyncOutcome = WatchSyncOutcome.SentAwaitingConfirmation(target.displayName),
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (generation != profileGeneration) return@launch
+                val message = "Sync failed: ${e.message ?: e::class.simpleName}"
                 _state.update {
                     it.copy(
                         syncingPrompts = false,
-                        promptsSyncStatus = "Sync failed: ${e.message ?: e::class.simpleName}",
+                        promptsSyncStatus = message,
+                        promptsSyncOutcome = WatchSyncOutcome.Failed(message),
                     )
                 }
             }
@@ -478,6 +760,11 @@ class CompanionViewModel(
                 val cfg = result.config
                 val existing = _state.value.profiles.firstOrNull { it.gatewayUrl == cfg.url }
                 val editingId = existing?.id ?: UUID.randomUUID().toString()
+                val sameEditing = existing != null && existing.id == _state.value.editingProfileId
+                if (!sameEditing) {
+                    profileGeneration++
+                    cancelProfileScopedJobs()
+                }
                 _state.update {
                     it.copy(
                         editingProfileId = editingId,
@@ -486,8 +773,18 @@ class CompanionViewModel(
                         token = cfg.token.orEmpty(),
                         hasSavedToken = false,
                         nativeSignIn = nativeStatuses.statusFor(editingId),
+                        nativeSignInAvailable = if (sameEditing) it.nativeSignInAvailable else false,
+                        nativeSignInMessage = null,
                         model = (cfg.model ?: existing?.modelOverride).orEmpty(),
                         ticketEndpoint = (cfg.ticketEndpoint ?: existing?.ticketEndpoint).orEmpty(),
+                        availableModels = if (sameEditing) it.availableModels else emptyList(),
+                        loadingModels = false,
+                        modelError = null,
+                        testing = false,
+                        health = null,
+                        syncing = false,
+                        syncStatus = null,
+                        syncOutcome = WatchSyncOutcome.Idle,
                         validationError = null,
                         qrError = null,
                         qrPrefilledBanner = "Imported ${cfg.host}. Tap Sync to Watch to push without typing.",
@@ -521,23 +818,63 @@ class CompanionViewModel(
                 emptyList()
             }
             _state.update { current ->
+                val nextSelected = when {
+                    nodes.isEmpty() -> null
+                    nodes.size == 1 -> nodes.single().id
+                    current.selectedWatchId != null && nodes.any { it.id == current.selectedWatchId } -> current.selectedWatchId
+                    else -> null
+                }
+                val emptyMessage = if (nodes.isEmpty() && current.syncStatus == null) {
+                    "No connected watch found"
+                } else {
+                    current.syncStatus
+                }
+                val nextOutcome = if (nodes.isEmpty() && current.syncOutcome is WatchSyncOutcome.Idle) {
+                    WatchSyncOutcome.Disconnected("No connected watch found")
+                } else if (nodes.isNotEmpty() && current.syncOutcome is WatchSyncOutcome.Disconnected) {
+                    WatchSyncOutcome.Idle
+                } else {
+                    current.syncOutcome
+                }
                 current.copy(
                     watches = nodes,
+                    selectedWatchId = nextSelected,
                     loadingWatches = false,
-                    syncStatus = if (nodes.isEmpty() && current.syncStatus == null) {
-                        "No connected watch found"
-                    } else {
-                        current.syncStatus
-                    },
+                    syncStatus = emptyMessage,
+                    syncOutcome = nextOutcome,
                 )
             }
         }
     }
 
     fun testConnection() {
-        viewModelScope.launch {
+        val generation = profileGeneration
+        healthJob?.cancel()
+        healthJob = viewModelScope.launch {
             val validated = validateInputs() ?: return@launch
             val saved = saveValidatedProfile(validated)
+            if (generation != profileGeneration) return@launch
+
+            val signInStatus = nativeStatuses.statusFor(saved.id)
+            if (signInStatus == NativeSignInStatus.SignInRequired) {
+                // Never fall back to a static API key when browser sign-in has expired.
+                _state.update {
+                    it.copy(
+                        testing = false,
+                        health = HealthResult(
+                            ok = false,
+                            mode = null,
+                            latencyMs = null,
+                            serverVersion = null,
+                            message = "Session ended. Sign in again to reconnect.",
+                        ),
+                        nativeSignInMessage = "Session ended. Sign in again before testing this connection.",
+                        validationError = null,
+                    )
+                }
+                return@launch
+            }
+
             _state.update { it.copy(testing = true, health = null, validationError = null) }
             val config = GatewayConfig(
                 baseUrl = validated.url,
@@ -553,39 +890,93 @@ class CompanionViewModel(
             } catch (e: Exception) {
                 HealthResult(false, null, null, null, e.message ?: "Health check failed")
             }
+            if (generation != profileGeneration) return@launch
             _state.update { it.copy(testing = false, health = result) }
         }
     }
 
     fun syncToWatch(nodeId: String? = null) {
-        viewModelScope.launch {
+        val generation = profileGeneration
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             val validated = validateInputs() ?: return@launch
             val savedProfile = saveValidatedProfile(validated)
+            if (generation != profileGeneration) return@launch
 
-            _state.update { it.copy(syncing = true, syncStatus = null, validationError = null) }
+            val signInStatus = nativeStatuses.statusFor(savedProfile.id)
+            if (signInStatus != NativeSignInStatus.SignedOut && validated.token.isNullOrBlank()) {
+                val reason = "Watch cannot accept the phone's browser sign-in. Choose a token profile or add an API token."
+                _state.update {
+                    it.copy(
+                        syncing = false,
+                        syncStatus = reason,
+                        syncOutcome = WatchSyncOutcome.Rejected(reason),
+                    )
+                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    syncing = true,
+                    syncStatus = null,
+                    syncOutcome = WatchSyncOutcome.Sending("watch"),
+                    validationError = null,
+                )
+            }
             val nodes = try {
                 watchSync.connectedWatches()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (generation != profileGeneration) return@launch
+                val message = e.message ?: "Could not query connected watches"
                 _state.update {
                     it.copy(
                         syncing = false,
-                        syncStatus = e.message ?: "Could not query connected watches",
+                        syncStatus = message,
+                        syncOutcome = WatchSyncOutcome.Disconnected(message),
                     )
                 }
                 return@launch
             }
-            _state.update { it.copy(watches = nodes) }
+            if (generation != profileGeneration) return@launch
+            val requestedId = nodeId ?: _state.value.selectedWatchId
+            val nextSelected = when {
+                nodes.isEmpty() -> null
+                nodes.size == 1 -> nodes.single().id
+                requestedId != null && nodes.any { it.id == requestedId } -> requestedId
+                else -> null
+            }
+            _state.update { it.copy(watches = nodes, selectedWatchId = nextSelected) }
 
-            val target = nodes.firstOrNull { nodeId != null && it.id == nodeId }
-                ?: nodes.firstOrNull { it.isNearby }
-                ?: nodes.firstOrNull()
-            if (target == null) {
-                _state.update { it.copy(syncing = false, syncStatus = "No connected watch found") }
-                return@launch
+            val target = when (val resolution = resolveDestinationWatch(nodes, requestedId)) {
+                is WatchDestinationResolution.Selected -> resolution.node
+                WatchDestinationResolution.NoWatchConnected -> {
+                    val message = "No connected watch found"
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            syncStatus = message,
+                            syncOutcome = WatchSyncOutcome.Disconnected(message),
+                        )
+                    }
+                    return@launch
+                }
+                is WatchDestinationResolution.SelectionRequired -> {
+                    val message = "Select a destination watch before syncing"
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            syncStatus = message,
+                            syncOutcome = WatchSyncOutcome.SelectionRequired(message),
+                        )
+                    }
+                    return@launch
+                }
             }
 
+            // Never send native sign-in grant fields (authKind=native, refreshToken, expiresAt) to the watch.
             val payload = WatchSyncContract.ConfigSyncPayload(
                 url = validated.url,
                 token = validated.token,
@@ -595,38 +986,47 @@ class CompanionViewModel(
             )
             try {
                 watchSync.sendConfig(target.id, payload)
+                if (generation != profileGeneration) return@launch
                 _state.update {
                     it.copy(
                         syncing = false,
                         qrPrefilledBanner = null,
                         syncStatus = "Sent to ${target.displayName}. Tap Save on watch.",
+                        syncOutcome = WatchSyncOutcome.SentAwaitingConfirmation(target.displayName),
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (generation != profileGeneration) return@launch
+                val message = "Sync failed: ${e.message ?: e::class.simpleName}"
                 _state.update {
                     it.copy(
                         syncing = false,
-                        syncStatus = "Sync failed: ${e.message ?: e::class.simpleName}",
+                        syncStatus = message,
+                        syncOutcome = WatchSyncOutcome.Failed(message),
                     )
                 }
             }
         }
     }
 
-    private suspend fun resolveWatchNode(nodeId: String?): WatchNode? {
+    private suspend fun resolveWatchDestination(nodeId: String?): WatchDestinationResolution {
         val nodes = try {
             watchSync.connectedWatches()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            return null
+            return WatchDestinationResolution.NoWatchConnected
         }
-        _state.update { it.copy(watches = nodes) }
-        return nodes.firstOrNull { nodeId != null && it.id == nodeId }
-            ?: nodes.firstOrNull { it.isNearby }
-            ?: nodes.firstOrNull()
+        val nextSelected = when {
+            nodes.isEmpty() -> null
+            nodes.size == 1 -> nodes.single().id
+            nodeId != null && nodes.any { it.id == nodeId } -> nodeId
+            else -> null
+        }
+        _state.update { it.copy(watches = nodes, selectedWatchId = nextSelected) }
+        return resolveDestinationWatch(nodes, nodeId)
     }
 
     private suspend fun saveValidatedProfile(validated: ValidatedInput): GatewayProfile {

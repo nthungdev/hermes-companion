@@ -226,14 +226,14 @@ class MobileFlowsComposeTest {
 
         // Wrong scheme stays on QR screen and surfaces error.
         rule.onNodeWithText("Configure link").performScrollTo().performTextInput("https://example.com")
-        rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
+        rule.onNodeWithText("Review gateway").performScrollTo().performClick()
         rule.onNodeWithText("Not a hermes-watch://configure link").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Scan setup QR").assertIsDisplayed()
 
         // Public HTTP URL inside QR link is rejected.
         rule.onNodeWithText("Configure link").performScrollTo()
             .performTextReplacement("hermes-watch://configure?url=http%3A%2F%2Fexample.com")
-        rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
+        rule.onNodeWithText("Review gateway").performScrollTo().performClick()
         rule.onNodeWithText("Use https for public hosts (http is allowed only on LAN or Tailscale)")
             .performScrollTo()
             .assertIsDisplayed()
@@ -243,15 +243,19 @@ class MobileFlowsComposeTest {
             .performTextReplacement(
                 "hermes-watch://configure?url=https%3A%2F%2Fhermes.example.com&ticket_endpoint=https%3A%2F%2Fevil.example%2Ft",
             )
-        rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
+        rule.onNodeWithText("Review gateway").performScrollTo().performClick()
         rule.onNodeWithText("Ticket endpoint must stay on the gateway origin").performScrollTo().assertIsDisplayed()
 
-        // Valid QR link navigates back to Settings, prefills fields, and saves cleanly.
+        // Valid QR link opens host confirmation first, then navigates back to Settings and prefills fields.
         rule.onNodeWithText("Configure link").performScrollTo()
             .performTextReplacement(
                 "hermes-watch://configure?url=https%3A%2F%2Fqr.example.com&token=qr-secret&model=gpt-5-mini&ticket_endpoint=%2Fapi%2Fauth%2Fws-ticket",
             )
-        rule.onNodeWithText("Import & prefill").performScrollTo().performClick()
+        rule.onNodeWithText("Review gateway").performScrollTo().performClick()
+        rule.onNodeWithTag("qr-confirmation-card").assertIsDisplayed()
+        rule.onNodeWithText("qr.example.com").assertIsDisplayed()
+        rule.onNodeWithText("Gateway token · Hidden").assertIsDisplayed()
+        rule.onNodeWithTag("qr-confirm-save").performScrollTo().performClick()
 
         rule.onNodeWithTag("settings-screen").assertIsDisplayed()
         rule.onNodeWithText("Imported qr.example.com. Tap Sync to Watch to push without typing.")

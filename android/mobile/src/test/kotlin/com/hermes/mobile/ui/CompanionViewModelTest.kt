@@ -1,22 +1,35 @@
 package com.hermes.mobile.ui
 
 import androidx.lifecycle.viewModelScope
+import com.hermes.mobile.auth.GatewayAuthFlows
+import com.hermes.mobile.auth.NativeAuthController
+import com.hermes.mobile.auth.NativeSignInStatus
+import com.hermes.mobile.data.ChatPreferenceBinding
 import com.hermes.mobile.data.GatewayProfile
+import com.hermes.mobile.data.InMemoryAppearanceRepository
 import com.hermes.mobile.data.MobileConfig
 import com.hermes.mobile.data.MobileConfigRepository
+import com.hermes.mobile.data.TasksPreferenceBinding
 import com.hermes.mobile.sync.WatchNode
+import com.hermes.mobile.sync.WatchSyncOutcome
 import com.hermes.mobile.testing.FakeMobileConfigStore
 import com.hermes.mobile.testing.FakeMobileGateway
 import com.hermes.mobile.testing.FakeRawGatewayClient
 import com.hermes.mobile.testing.FakeWatchSync
+import com.hermes.mobile.ui.chat.BriefArtwork
 import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.WatchSyncContract
+import com.hermes.watch.protocol.auth.CredentialSource
+import com.hermes.watch.protocol.auth.StaticToken
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import java.io.IOException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -406,6 +419,215 @@ class CompanionViewModelTest {
         assertEquals(1, sync.sentConfigs.size)
         assertEquals("p2", sync.sentConfigs.single().second.profileId)
         assertEquals("https://office.example.com", sync.sentConfigs.single().second.url)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun multiWatchRequiresExplicitSelectionAndSendsToChosenNode() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://studio.example.test"),
+            initialToken = "static-tok",
+        )
+        val watchA = WatchNode("w-a", "Pixel Watch A", isNearby = true)
+        val watchB = WatchNode("w-b", "Pixel Watch B", isNearby = true)
+        val sync = FakeWatchSync(watches = listOf(watchA, watchB))
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), sync)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.selectedWatchId)
+
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertTrue(sync.sentConfigs.isEmpty())
+        assertTrue(vm.state.value.syncOutcome is WatchSyncOutcome.SelectionRequired)
+
+        vm.selectWatch("w-b")
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertEquals(1, sync.sentConfigs.size)
+        assertEquals("w-b", sync.sentConfigs.single().first)
+        assertTrue(vm.state.value.syncOutcome is WatchSyncOutcome.SentAwaitingConfirmation)
+
+        // If the selected watch disappears, refuse to reroute silently to the other watch.
+        sync.watches = listOf(watchA)
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertEquals(1, sync.sentConfigs.size)
+        assertTrue(vm.state.value.syncOutcome is WatchSyncOutcome.SelectionRequired)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun syncRejectsNativeGrantOnlyProfileAndPreservesStaticTokenSyncOnly() = runTest {
+        val profile = GatewayProfile("p-native", "Home", "https://home.example.test")
+        val controller = object : NativeAuthController {
+            override val statuses = MutableStateFlow(mapOf("p-native" to NativeSignInStatus.SignedIn))
+            override suspend fun authFlows(baseUrl: String) = setOf(GatewayAuthFlows.NATIVE_PKCE)
+            override suspend fun credentialsFor(profileId: String?, gatewayUrl: String): CredentialSource =
+                StaticToken("native-access-should-never-sync")
+            override suspend fun signOut(profileId: String) {
+                statuses.value = emptyMap()
+            }
+        }
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch", isNearby = true)))
+        val vm = CompanionViewModel(
+            configStore = FakeMobileConfigStore(initialProfiles = listOf(profile)),
+            gatewayClient = FakeRawGatewayClient(),
+            watchSync = sync,
+            nativeAuth = controller,
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isWatchSyncBlockedByNativeGrant)
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertTrue(sync.sentConfigs.isEmpty())
+        assertTrue(vm.state.value.syncOutcome is WatchSyncOutcome.Rejected)
+        assertTrue(vm.state.value.syncStatus!!.contains("browser sign-in", ignoreCase = true))
+
+        // When the user explicitly enters a static API token, only that static token is sent.
+        vm.onTokenChange("explicit-static-token")
+        assertFalse(vm.state.value.isWatchSyncBlockedByNativeGrant)
+        vm.syncToWatch()
+        advanceUntilIdle()
+        assertEquals(1, sync.sentConfigs.size)
+        val payload = sync.sentConfigs.single().second
+        assertEquals("explicit-static-token", payload.token)
+        assertNull(payload.authKind)
+        assertNull(payload.refreshToken)
+        assertNull(payload.expiresAt)
+        assertFalse(payload.isNativeGrant)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun rejectedAckAndTransportFailureNeverReportSuccess() = runTest {
+        val store = FakeMobileConfigStore(
+            initial = MobileConfig(gatewayUrl = "https://studio.example.test"),
+            initialToken = "static-tok",
+        )
+        val sync = FakeWatchSync(watches = listOf(WatchNode("w1", "Pixel Watch", isNearby = true)))
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), sync)
+        advanceUntilIdle()
+
+        vm.syncToWatch()
+        advanceUntilIdle()
+        sync.acksFlow.emit(
+            WatchSyncContract.ConfigAckPayload(
+                accepted = false,
+                reason = "Watch does not support native sign-in grants yet",
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(vm.state.value.syncOutcome is WatchSyncOutcome.Rejected)
+        assertEquals("Watch does not support native sign-in grants yet", vm.state.value.syncStatus)
+
+        sync.promptsAcksFlow.emit(
+            WatchSyncContract.QuickPromptsAckPayload(accepted = false, reason = "Invalid quick prompts payload"),
+        )
+        advanceUntilIdle()
+        assertTrue(vm.state.value.promptsSyncOutcome is WatchSyncOutcome.Rejected)
+        assertEquals("Invalid quick prompts payload", vm.state.value.promptsSyncStatus)
+
+        val failingSync = object : com.hermes.mobile.sync.WatchSyncGateway by sync {
+            override suspend fun sendConfig(nodeId: String, payload: WatchSyncContract.ConfigSyncPayload) {
+                throw IOException("Bluetooth disconnected")
+            }
+        }
+        val failingVm = CompanionViewModel(store, FakeRawGatewayClient(), failingSync)
+        advanceUntilIdle()
+        failingVm.syncToWatch()
+        advanceUntilIdle()
+        assertTrue(failingVm.state.value.syncOutcome is WatchSyncOutcome.Failed)
+        assertTrue(failingVm.state.value.syncStatus!!.contains("Bluetooth disconnected"))
+        vm.viewModelScope.cancel()
+        failingVm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun switchingProfilesIsolatesStateAndCancelsStaleInFlightCallbacks() = runTest {
+        val p1 = GatewayProfile("p1", "Home", "https://home.example.test")
+        val p2 = GatewayProfile("p2", "Studio", "https://studio.example.test")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(p1, p2))
+        val gate = CompletableDeferred<RuntimeInfo>()
+        val gateway = object : com.hermes.mobile.data.MobileGateway by FakeMobileGateway() {
+            override suspend fun describeRuntime(): RuntimeInfo = gate.await()
+        }
+        val vm = CompanionViewModel(store, FakeRawGatewayClient(), FakeWatchSync(), gateway)
+        advanceUntilIdle()
+
+        vm.loadRuntimeModels()
+        assertTrue(vm.state.value.loadingModels)
+
+        vm.selectProfile("p2")
+        advanceUntilIdle()
+
+        assertEquals("p2", vm.state.value.activeProfileId)
+        assertFalse(vm.state.value.loadingModels)
+        assertTrue(vm.state.value.availableModels.isEmpty())
+        assertNull(vm.state.value.health)
+        assertNull(vm.state.value.syncStatus)
+
+        // Late response from p1 must not populate p2.
+        gate.complete(RuntimeInfo("1.0.8", "v1", listOf("stale-p1-model")))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.availableModels.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun expiredNativeSignInRefusesStaticTokenFallbackOnTestConnection() = runTest {
+        val profile = GatewayProfile("p-exp", "Home", "https://home.example.test")
+        val store = FakeMobileConfigStore(initialProfiles = listOf(profile))
+        store.saveProfile(profile, "static-fallback-key", activate = true)
+        val controller = object : NativeAuthController {
+            override val statuses = MutableStateFlow(mapOf("p-exp" to NativeSignInStatus.SignInRequired))
+            override suspend fun authFlows(baseUrl: String) = setOf(GatewayAuthFlows.NATIVE_PKCE)
+            override suspend fun credentialsFor(profileId: String?, gatewayUrl: String): CredentialSource? = null
+            override suspend fun signOut(profileId: String) {
+                statuses.value = emptyMap()
+            }
+        }
+        val client = FakeRawGatewayClient(
+            health = HealthResult(true, TransportMode.WEBSOCKET_RPC, 10, "1.0.8", "should-not-run"),
+        )
+        val vm = CompanionViewModel(store, client, FakeWatchSync(), nativeAuth = controller)
+        advanceUntilIdle()
+
+        vm.testConnection()
+        advanceUntilIdle()
+
+        assertNull("Expired sign-in must not probe with fallback static key", client.lastHealthConfig)
+        assertEquals(false, vm.state.value.health?.ok)
+        assertTrue(vm.state.value.health!!.message.contains("Sign in again", ignoreCase = true))
+        assertEquals(NativeSignInStatus.SignInRequired, vm.state.value.nativeSignIn)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun devicePreferencesPersistThroughAppearanceStoreAndExposeBindings() = runTest {
+        val appearance = InMemoryAppearanceRepository()
+        val vm = CompanionViewModel(
+            configStore = FakeMobileConfigStore(),
+            gatewayClient = FakeRawGatewayClient(),
+            watchSync = FakeWatchSync(),
+            appearanceStore = appearance,
+        )
+        advanceUntilIdle()
+
+        vm.setBriefArtwork(BriefArtwork.MOONLIGHT)
+        vm.setReduceMotion(true)
+        vm.setInAppAlertsEnabled(false)
+        advanceUntilIdle()
+
+        val stored = appearance.devicePreferences.first()
+        assertEquals(BriefArtwork.MOONLIGHT, stored.briefArtwork)
+        assertTrue(stored.reduceMotion)
+        assertFalse(stored.inAppAlertsEnabled)
+
+        val bindings = vm.devicePreferenceBindings()
+        assertEquals(ChatPreferenceBinding(BriefArtwork.MOONLIGHT, reduceMotion = true), bindings.forChat)
+        assertEquals(TasksPreferenceBinding(inAppAlertsEnabled = false, reduceMotion = true), bindings.forTasks)
         vm.viewModelScope.cancel()
     }
 }
