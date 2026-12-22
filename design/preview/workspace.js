@@ -251,12 +251,6 @@ function addRoutine(title,schedule,brief=false){
  if(brief)add('Artwork',()=>{
    showSheet('Brief artwork',[['Display preference for this device. Changing the cover leaves the schedule untouched.']])
    dialog.append(coverPicker())
- const alertsRow=document.createElement('label')
- alertsRow.innerHTML='In-app alerts<input type="checkbox">'
- const toggle=alertsRow.querySelector('input')
- toggle.checked=alerts
- toggle.onchange=()=>{alerts=toggle.checked;if(!alerts)$('.notice').hidden=true}
- dialog.append(alertsRow)
  })
  add('Remove',()=>showSheet('Remove '+title+'?',[
    ['This only removes the sample schedule. Previous chats and open requests stay available.'],
@@ -272,6 +266,7 @@ addRoutine('Weekly recap','Fridays at 5 PM · Next run June 12 at 5 PM')
 const gateway=setupScenarios()
 function makeThread(i){
  const item=data[i]
+ const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
  const thread=document.createElement('article')
  thread.className=i===0?'brief':'conversation'
  thread.innerHTML=`
@@ -279,11 +274,11 @@ function makeThread(i){
   <button class="sessionInfo"><span></span>${icon('down')}</button>
   <div class="scroll">
    ${i===0?briefBody:`
-    ${item.question?`<div class="prompt">${item.question}</div>
-     <details class="trace"><summary>${icon('check')} ${item.note} ${icon('down')}</summary><ol>${item.steps.map(step=>`<li>${step}</li>`).join('')}</ol></details>
-     <h2>${item.heading}</h2><p>${item.text}</p>
-     <details class="artifact" open><summary>${icon('file')}${item.file} ${icon('down')}</summary><pre>${item.body}</pre></details>
-     <p>${item.conclusion}</p>${i===1?'<small>Reply interrupted</small>':''}`:
+    ${item.question?`<div class="prompt">${escapeHtml(item.question)}</div>
+     <details class="trace"><summary>${icon('check')} ${escapeHtml(item.note)} ${icon('down')}</summary><ol>${item.steps.map(step=>`<li>${escapeHtml(step)}</li>`).join('')}</ol></details>
+     <h2>${escapeHtml(item.heading)}</h2><p>${escapeHtml(item.text)}</p>
+     <details class="artifact" open><summary>${icon('file')}${escapeHtml(item.file)} ${icon('down')}</summary><pre>${escapeHtml(item.body)}</pre></details>
+     <p>${escapeHtml(item.conclusion)}</p>${i===1?'<small>Reply interrupted</small>':''}`:
      `<div class="empty">${avatar}<h2>What's on your mind?</h2><p>Try a sample question below.</p></div>`}`}
    <div class="messages" aria-live="polite"></div>
    <div class="suggestions"></div>
