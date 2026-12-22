@@ -11,7 +11,18 @@ import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.hermes.mobile.HermesMobileApp
 import com.hermes.mobile.MainActivity
+import com.hermes.mobile.ui.activity.ActivityCategory
+import com.hermes.mobile.ui.activity.ActivityState
+import com.hermes.mobile.ui.activity.ObservedActivity
+import com.hermes.mobile.ui.activity.ObservedApproval
+import com.hermes.mobile.ui.activity.RequestKey
+import com.hermes.mobile.ui.activity.RequestStatus
+import com.hermes.mobile.ui.activity.ToolOutcome
+import com.hermes.mobile.ui.tasks.deriveApprovalAlert
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.ConnectionState
+import com.hermes.watch.protocol.RuntimeInfo
+import com.hermes.watch.protocol.TransportMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -357,6 +368,118 @@ class TurnNotificationsTest {
         notifications.started()
         notifications.finished(TurnResult.Failed)
         assertNull(shadowNm.getNotification(REPLY_NOTIFICATION_ID))
+    }
+
+    @Test
+    fun approvalTargetRequiresExactProfileSessionAndRequestMatch() {
+        val shadowNm = shadowOf(notificationManager)
+        notifications.setForeground(false)
+        notifications.started()
+        val activeKey = notifications.activeKey.value!!
+
+        val request = ApprovalRequest(
+            requestId = "req-exact",
+            sessionId = "s1",
+            turnId = "t1",
+            toolName = "terminal",
+            summary = "uptime",
+            argumentsJson = "{}",
+            actionable = true,
+        )
+
+        // Unbound (sessionReady not called yet) cannot yield a strict RequestKey action target.
+        notifications.approvalChanged(request, "uptime")
+        val notifUnbound = shadowNm.getNotification(APPROVAL_NOTIFICATION_ID)!!
+        val unboundKey = shadowOf(NotificationCompat.getAction(notifUnbound, 0)!!.actionIntent).savedIntent.data?.lastPathSegment
+        assertNull(notifications.approvalTargetForAction(unboundKey))
+
+        // Binding matching destination produces exact (profileId, sessionId, requestId).
+        val destination = ChatDestination(
+            gateway = ChatGateway(profileId = "prof-a", gatewayUrl = "https://a.example", demo = false),
+            sessionId = "s1",
+        )
+        notifications.sessionReady(destination)
+        val expected = NotificationApprovalTarget(
+            requestKey = RequestKey("prof-a", "s1", "req-exact"),
+            destination = destination,
+        )
+        assertEquals(expected, notifications.approvalTargetForAction(unboundKey))
+        val tapIntent = Intent(OPEN_CHAT).setData(Uri.parse("hermes-notification://chat/$activeKey"))
+        assertEquals(expected, notifications.approvalTargetForIntent(tapIntent))
+
+        // Switching destination clears the previous profile's pending approval even with identical requestId.
+        val otherDestination = ChatDestination(
+            gateway = ChatGateway(profileId = "prof-b", gatewayUrl = "https://b.example", demo = false),
+            sessionId = "s1",
+        )
+        notifications.sessionReady(otherDestination)
+        assertNull(notifications.approvalTargetForAction(unboundKey))
+        assertNull(notifications.approvalTargetForIntent(tapIntent))
+        assertNull(shadowNm.getNotification(APPROVAL_NOTIFICATION_ID))
+
+        // Posting same requestId under prof-b produces a fresh notification and prof-b target.
+        notifications.approvalChanged(request, "uptime")
+        val notifB = shadowNm.getNotification(APPROVAL_NOTIFICATION_ID)!!
+        assertEquals(Notification.GROUP_ALERT_ALL, notifB.groupAlertBehavior)
+        val keyB = shadowOf(NotificationCompat.getAction(notifB, 0)!!.actionIntent).savedIntent.data?.lastPathSegment
+        assertEquals(
+            NotificationApprovalTarget(RequestKey("prof-b", "s1", "req-exact"), otherDestination),
+            notifications.approvalTargetForAction(keyB),
+        )
+    }
+
+    @Test
+    fun disablingInAppAlertsLeavesAndroidNotificationsAndActiveTurnKeyIntact() {
+        val shadowNm = shadowOf(notificationManager)
+        notifications.setForeground(false)
+        notifications.started()
+        val activeKey = notifications.activeKey.value
+        assertNotNull(activeKey)
+
+        val destination = ChatDestination(
+            gateway = ChatGateway(profileId = "prof-1", gatewayUrl = "https://gw.example", demo = false),
+            sessionId = "s1",
+        )
+        notifications.sessionReady(destination)
+        val request = ApprovalRequest("req-alert-off", "s1", "t1", "shell", "Check status", "{}", actionable = true)
+        notifications.approvalChanged(request, "Check status")
+
+        val activityState = ActivityState(
+            items = listOf(
+                ObservedActivity(
+                    id = "turn:prof-1/s1/t1",
+                    profileId = "prof-1",
+                    sessionId = "s1",
+                    turnId = "t1",
+                    category = ActivityCategory.NEEDS_INPUT,
+                    summary = "Check status",
+                    approval = ObservedApproval(
+                        key = RequestKey("prof-1", "s1", "req-alert-off"),
+                        turnId = "t1",
+                        toolName = "shell",
+                        summary = "Check status",
+                        argumentsJson = "{}",
+                        status = RequestStatus.OPEN,
+                        decision = null,
+                        sending = false,
+                        block = null,
+                    ),
+                    toolOutcome = ToolOutcome.NONE,
+                    order = 1,
+                ),
+            ),
+            actionableCount = 1,
+        )
+        val banner = deriveApprovalAlert(
+            activityState = activityState,
+            activeProfileId = "prof-1",
+            connectionState = ConnectionState.Connected(TransportMode.WEBSOCKET_RPC, RuntimeInfo(), approvalsSupported = true),
+            inAppAlertsEnabled = false,
+        )
+        assertNull(banner)
+        // Android notification and foreground service key stay completely unaffected.
+        assertEquals(activeKey, notifications.activeKey.value)
+        assertNotNull(shadowNm.getNotification(APPROVAL_NOTIFICATION_ID))
     }
 
     private companion object {

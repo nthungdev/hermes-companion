@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.hermes.mobile.MainActivity
 import com.hermes.mobile.R
+import com.hermes.mobile.ui.activity.RequestKey
 import com.hermes.mobile.ui.markdown.MarkdownPlainText
 import com.hermes.watch.protocol.ApprovalRequest
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,12 @@ internal const val DENY = "com.hermes.mobile.notification.DENY"
 
 internal data class NotificationChat(val destination: ChatDestination?)
 
+/** Exact approval identity targeted by a notification action or tap intent. */
+internal data class NotificationApprovalTarget(
+    val requestKey: RequestKey,
+    val destination: ChatDestination,
+)
+
 internal class TurnNotifications(private val context: Context) : ChatTurnNotifications {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val routes = context.getSharedPreferences("notification_chat", Context.MODE_PRIVATE)
@@ -45,15 +52,22 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
     private var foreground = false
     private var destination: ChatDestination? = null
     private var pendingApproval: PendingApproval? = null
-    private val notifiedApprovalIds = mutableSetOf<String>()
+    private val notifiedApprovalKeys = mutableSetOf<String>()
 
     private data class PendingApproval(
         val key: String,
+        val sessionId: String?,
         val requestId: String,
+        val requestKey: RequestKey?,
+        val destination: ChatDestination?,
         val summary: String,
         val actionable: Boolean,
         var posted: Boolean = false,
-    )
+    ) {
+        val alertDedupKey: String
+            get() = requestKey?.let { "${it.profileId}/${it.sessionId}/${it.requestId}" }
+                ?: "unbound/${sessionId.orEmpty()}/$requestId"
+    }
 
     init {
         manager.cancel(APPROVAL_NOTIFICATION_ID)
@@ -68,8 +82,9 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
 
     override fun started() {
         val key = UUID.randomUUID().toString()
+        destination = null
         pendingApproval = null
-        notifiedApprovalIds.clear()
+        notifiedApprovalKeys.clear()
         _activeKey.value = key
         try {
             ContextCompat.startForegroundService(
@@ -84,18 +99,64 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
     }
 
     override fun sessionReady(destination: ChatDestination) {
+        val previous = this.destination
         this.destination = destination
+        val pending = pendingApproval ?: return
+        if (previous != null && previous != destination) {
+            pendingApproval = null
+            manager.cancel(APPROVAL_NOTIFICATION_ID)
+            return
+        }
+        if (pending.requestKey == null && pending.sessionId != null && pending.sessionId == destination.sessionId) {
+            pendingApproval = pending.copy(
+                requestKey = RequestKey(
+                    profileId = destination.gateway.resolvedProfileId(),
+                    sessionId = destination.sessionId,
+                    requestId = pending.requestId,
+                ),
+                destination = destination,
+            )
+        } else if (pending.sessionId != destination.sessionId) {
+            pendingApproval = null
+            manager.cancel(APPROVAL_NOTIFICATION_ID)
+        }
     }
 
     override fun approvalChanged(approval: ApprovalRequest?, safeSummary: String) {
         val previous = pendingApproval
-        if (approval != null && approval.requestId == previous?.requestId) {
+        val resolvedDestination = approval?.let { req ->
+            val reqSessionId = req.sessionId?.takeIf { it.isNotBlank() } ?: return@let null
+            destination?.takeIf { it.sessionId == reqSessionId }
+        }
+        val resolvedKey = if (approval != null && resolvedDestination != null) {
+            RequestKey(
+                profileId = resolvedDestination.gateway.resolvedProfileId(),
+                sessionId = resolvedDestination.sessionId,
+                requestId = approval.requestId,
+            )
+        } else {
+            null
+        }
+        val sameRequest = approval != null &&
+            previous != null &&
+            previous.requestId == approval.requestId &&
+            previous.sessionId == approval.sessionId &&
+            previous.requestKey == resolvedKey
+        if (sameRequest) {
             if (previous.actionable == approval.actionable) return
         } else {
             manager.cancel(APPROVAL_NOTIFICATION_ID)
         }
         pendingApproval = approval?.let {
-            PendingApproval(UUID.randomUUID().toString(), it.requestId, notificationPreview(safeSummary), it.actionable)
+            PendingApproval(
+                key = UUID.randomUUID().toString(),
+                sessionId = it.sessionId,
+                requestId = it.requestId,
+                requestKey = resolvedKey,
+                destination = resolvedDestination,
+                summary = notificationPreview(safeSummary),
+                actionable = it.actionable,
+            )
         }
         maybePostApproval()
     }
@@ -104,13 +165,43 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
         val key = _activeKey.value ?: return
         _activeKey.value = null
         approvalChanged(null)
-        notifiedApprovalIds.clear()
+        notifiedApprovalKeys.clear()
         if (!foreground && result != TurnResult.Cancelled) postResult(key, result)
         destination = null
     }
 
     fun approvalForAction(key: String?): String? =
         pendingApproval?.takeIf { it.key == key && it.actionable && it.posted }?.requestId
+
+    /**
+     * Returns the exact `(profileId, sessionId, requestId)` target for an approval notification action,
+     * or null when the action key is stale, non-actionable, unbound to a session destination, or
+     * mismatched against the active turn destination.
+     */
+    fun approvalTargetForAction(key: String?): NotificationApprovalTarget? {
+        if (key == null || _activeKey.value == null) return null
+        val pending = pendingApproval ?: return null
+        if (pending.key != key || !pending.actionable || !pending.posted) return null
+        val requestKey = pending.requestKey ?: return null
+        val pendingDestination = pending.destination ?: return null
+        if (pendingDestination != destination) return null
+        return NotificationApprovalTarget(requestKey = requestKey, destination = pendingDestination)
+    }
+
+    /**
+     * Returns the exact `(profileId, sessionId, requestId)` target when an `OPEN_CHAT` intent refers
+     * to the active turn and a matching open approval is still bound to that destination.
+     */
+    fun approvalTargetForIntent(intent: Intent?): NotificationApprovalTarget? {
+        if (intent?.action != OPEN_CHAT) return null
+        val key = intent.data?.lastPathSegment ?: return null
+        if (key != _activeKey.value) return null
+        val pending = pendingApproval ?: return null
+        val requestKey = pending.requestKey ?: return null
+        val pendingDestination = pending.destination ?: return null
+        if (pendingDestination != destination) return null
+        return NotificationApprovalTarget(requestKey = requestKey, destination = pendingDestination)
+    }
 
     fun chatForIntent(intent: Intent?): NotificationChat? {
         if (intent?.action != OPEN_CHAT) return null
@@ -155,7 +246,7 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
         val notification = builder(APPROVAL_CHANNEL, title, text, title)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            .setSilent(!notifiedApprovalIds.add(pending.requestId))
+            .setSilent(!notifiedApprovalKeys.add(pending.alertDedupKey))
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(chatIntent(key))
         if (pending.actionable) {
