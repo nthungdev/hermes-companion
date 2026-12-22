@@ -20,6 +20,9 @@ internal object V1Names {
     const val SESSION_INTERRUPT = "session.interrupt"
     const val SESSION_RESUME = "session.resume"
     const val PROMPT_SUBMIT = "prompt.submit"
+    const val PROJECTS_LIST = "projects.list"
+    const val PROJECT_SESSIONS = "projects.project_sessions"
+    const val SESSION_MUTATE = "session.mutate"
 
     /** The server request that asks for a tool approval. */
     const val APPROVAL = "approval"

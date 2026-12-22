@@ -49,7 +49,12 @@ open class GatewayException(
      * The gateway answered the request with a JSON-RPC error ([rpcCode]): it received the request and
      * did not act on it. The connection is fine, and a prompt it refused was not admitted.
      */
-    class Refused(val rpcCode: Int, message: String) : GatewayException(message)
+    class Refused(
+        val rpcCode: Int,
+        message: String,
+        val reason: String? = null,
+        val currentRevision: Long? = null,
+    ) : GatewayException(message)
 
     /**
      * The gateway answered `prompt.submit` with `status = "cancelled"` before starting a turn. The
@@ -57,6 +62,8 @@ open class GatewayException(
      * `session.interrupt`.
      */
     class PromptCancelled(message: String) : GatewayException(message)
+
+    class Malformed(message: String) : GatewayException(message)
 
     class Unsupported(val compatibility: GatewayCompatibility.Unsupported) : GatewayException(compatibility.message) {
         val serverVersion: String? get() = compatibility.serverVersion
