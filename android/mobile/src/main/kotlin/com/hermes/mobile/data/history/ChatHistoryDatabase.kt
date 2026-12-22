@@ -1,5 +1,6 @@
 package com.hermes.mobile.data.history
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -7,6 +8,7 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.hermes.watch.protocol.SessionSummary
 import kotlinx.coroutines.flow.Flow
 
@@ -21,6 +23,17 @@ internal data class CachedSessionEntity(
     val history: String? = null,
     val latestReply: String? = null,
     val latestReplyAt: Long? = null,
+    val projectId: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val archived: Boolean = false,
+    val revision: Long? = null,
+)
+
+internal data class SessionMetadataRow(
+    val sessionId: String,
+    val projectId: String?,
+    val archived: Boolean,
+    val revision: Long?,
 )
 
 @Entity(tableName = "active_chat", primaryKeys = ["profileId"])
@@ -30,20 +43,36 @@ internal data class ActiveChatEntity(val profileId: String, val sessionId: Strin
 internal interface ChatHistoryDao {
     @Query("""
         SELECT sessionId AS id, title, updatedAtEpochMs, preview
-        FROM cached_session WHERE profileId = :profileId
+        FROM cached_session WHERE profileId = :profileId AND archived = 0
         ORDER BY lastActivityAt DESC, sessionId
     """)
     fun sessions(profileId: String): Flow<List<SessionSummary>>
 
     @Query("""
-        SELECT latestReply FROM cached_session WHERE profileId = :profileId AND latestReply IS NOT NULL
+        SELECT sessionId AS id, title, updatedAtEpochMs, preview
+        FROM cached_session WHERE profileId = :profileId AND archived = 1
+        ORDER BY lastActivityAt DESC, sessionId
+    """)
+    fun archivedSessions(profileId: String): Flow<List<SessionSummary>>
+
+    @Query("""
+        SELECT sessionId, projectId, archived, revision
+        FROM cached_session WHERE profileId = :profileId
+    """)
+    fun sessionMetadata(profileId: String): Flow<List<SessionMetadataRow>>
+
+    @Query("SELECT * FROM cached_session WHERE profileId = :profileId ORDER BY lastActivityAt DESC, sessionId")
+    suspend fun allSessions(profileId: String): List<CachedSessionEntity>
+
+    @Query("""
+        SELECT latestReply FROM cached_session WHERE profileId = :profileId AND archived = 0 AND latestReply IS NOT NULL
         ORDER BY latestReplyAt DESC, sessionId LIMIT 1
     """)
     fun latestReply(profileId: String): Flow<String?>
 
     @Query("""
         SELECT sessionId, latestReply AS text, latestReplyAt AS repliedAtEpochMs
-        FROM cached_session WHERE profileId = :profileId AND latestReply IS NOT NULL
+        FROM cached_session WHERE profileId = :profileId AND archived = 0 AND latestReply IS NOT NULL
         ORDER BY latestReplyAt DESC, sessionId LIMIT 1
     """)
     fun latestReplyDetails(profileId: String): Flow<LatestReply?>
@@ -59,6 +88,24 @@ internal interface ChatHistoryDao {
 
     @Upsert
     suspend fun putActiveChat(state: ActiveChatEntity)
+
+    @Query("""
+        UPDATE cached_session
+        SET title = COALESCE(:title, title),
+            archived = COALESCE(:archived, archived),
+            revision = :revision
+        WHERE profileId = :profileId AND sessionId = :sessionId
+    """)
+    suspend fun updateSessionReceipt(
+        profileId: String,
+        sessionId: String,
+        title: String?,
+        archived: Boolean?,
+        revision: Long,
+    ): Int
+
+    @Query("UPDATE cached_session SET revision = :revision WHERE profileId = :profileId AND sessionId = :sessionId")
+    suspend fun updateKnownRevision(profileId: String, sessionId: String, revision: Long): Int
 
     @Query("DELETE FROM active_chat WHERE profileId = :profileId")
     suspend fun clearActiveChat(profileId: String)
@@ -87,12 +134,21 @@ internal interface ChatHistoryDao {
     suspend fun deleteAllActiveChats()
 }
 
-@Database(entities = [CachedSessionEntity::class, ActiveChatEntity::class], version = 1, exportSchema = true)
+@Database(entities = [CachedSessionEntity::class, ActiveChatEntity::class], version = 2, exportSchema = true)
 internal abstract class ChatHistoryDatabase : RoomDatabase() {
     abstract fun history(): ChatHistoryDao
 
     companion object {
         const val DATABASE_NAME = "chat_history.db"
-        val MIGRATIONS: Array<Migration> = emptyArray()
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cached_session` ADD COLUMN `projectId` TEXT")
+                db.execSQL("ALTER TABLE `cached_session` ADD COLUMN `archived` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cached_session` ADD COLUMN `revision` INTEGER")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
     }
 }
