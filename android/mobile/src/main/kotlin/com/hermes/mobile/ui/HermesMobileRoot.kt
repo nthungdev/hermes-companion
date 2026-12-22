@@ -634,6 +634,10 @@ internal fun HermesMobileRoot(
                 event.type == KeyEventType.KeyDown && MobileShortcuts.match(event)?.let(::handleShortcut) == true
             },
     ) {
+        // Disposing ChatScreen while Settings is open is intentional so DisposableEffect calls
+        // onChatActiveChange(false) and avoids suppressing reply notifications or trapping IME focus.
+        // Draft text survives via ChatViewModel; local scroll/selection persistence inside ChatScreen.kt
+        // is tracked under Linear OMA-184 (Assignment E).
         if (settingsOpen) {
             when (settingsPage) {
                 SettingsPage.QR_SCANNER -> QrScannerScreen(
