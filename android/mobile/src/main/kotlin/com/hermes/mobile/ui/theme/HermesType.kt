@@ -64,6 +64,9 @@ val LocalChatTextScale = staticCompositionLocalOf { 1f }
 
 /** Theme accessors that M3 does not cover. */
 object HermesTheme {
+    val roles: HermesRoles
+        @Composable @ReadOnlyComposable get() = LocalHermesRoles.current
+
     val spacing: HermesSpacing
         @Composable @ReadOnlyComposable get() = LocalHermesSpacing.current
 

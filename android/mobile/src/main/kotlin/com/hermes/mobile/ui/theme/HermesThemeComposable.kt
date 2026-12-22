@@ -46,7 +46,11 @@ fun HermesTheme(
     val scheme = remember(context, settings.colors, settings.pureBlack, dark) {
         resolveColorScheme(context, settings, dark)
     }
+    val roles = remember(scheme, settings.colors, settings.pureBlack, dark) {
+        resolveHermesRoles(scheme, settings, dark)
+    }
     CompositionLocalProvider(
+        LocalHermesRoles provides roles,
         LocalHermesStatusColors provides HermesStatusColors.forMode(dark),
         LocalHermesSpacing provides HermesSpacing(),
         LocalChatTextScale provides settings.chatTextSize.scale,
