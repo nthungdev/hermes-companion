@@ -6,6 +6,7 @@ import com.hermes.watch.protocol.GatewayDialects
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
+import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.ReplayCheckpoint
 import com.hermes.watch.protocol.RoutineStatus
 import com.hermes.watch.protocol.TurnEvent
@@ -301,6 +302,22 @@ class V1DialectContractTest {
         assertEquals("image/png", staged.mimeType)
         val submit = dialect.submitPrompt("sess-fixture-1", "hi", null, submissionId = "sub-1", images = listOf(staged))
         assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("canonical/prompt.submit", "params"), submit.params!!))
+    }
+
+    /** The `skills.manage` request and recorded result, checked against the pinned 1.0.3 shapes. */
+    @Test
+    fun skillListRequestAndResultMatchThe103Contract() {
+        val call = dialect.listSkills()
+        assertEquals("skills.manage", call.method)
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("method/skills.manage", "params"), call.params!!))
+        assertEquals(mapOf("action" to "list"), call.params!!.jsonObject.mapValues { it.value.jsonPrimitive.content })
+
+        val recorded = result("rpc/skills.manage.list.json")!!
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("method/skills.manage", "result"), recorded))
+        assertEquals(
+            GatewaySkill("meeting-notes", "general"),
+            dialect.decodeSkills(recorded).first(),
+        )
     }
 
     /** The phone and watch modules talk to the gateway only through the root package. */

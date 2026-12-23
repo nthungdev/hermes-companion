@@ -26,7 +26,8 @@ interface TransportListener {
 interface GatewayTransport :
     com.hermes.watch.protocol.ProjectOperations,
     com.hermes.watch.protocol.RoutineOperations,
-    com.hermes.watch.protocol.AttachmentOperations {
+    com.hermes.watch.protocol.AttachmentOperations,
+    com.hermes.watch.protocol.SkillOperations {
     val mode: TransportMode
 
     /** Opens the connection and completes the handshake. Throws [com.hermes.watch.protocol.GatewayException]. */

@@ -39,6 +39,8 @@ enum class GatewayFeature {
      * prompt names the images it carries, so a removed one is never sent.
      */
     IMAGE_ATTACH,
+    /** Independently negotiated `skills.manage` listing. No other `skills.manage` action is used. */
+    SKILLS_LIST,
 }
 
 /**
@@ -71,6 +73,7 @@ data class GatewayFeatures(
         GatewayFeature.ROUTINE_REMOVE -> CAPABILITY_ROUTINE_REMOVE in capabilities
         GatewayFeature.FILE_ATTACH -> CAPABILITY_FILE_ATTACH in capabilities
         GatewayFeature.IMAGE_ATTACH -> sessionAuthority && CAPABILITY_IMAGE_ATTACH in capabilities
+        GatewayFeature.SKILLS_LIST -> CAPABILITY_SKILLS_LIST in capabilities
     }
 
     companion object {
@@ -90,5 +93,6 @@ data class GatewayFeatures(
         internal const val CAPABILITY_ROUTINE_REMOVE = "cron.manage.remove"
         internal const val CAPABILITY_FILE_ATTACH = "file.attach"
         internal const val CAPABILITY_IMAGE_ATTACH = "image.attach_bytes"
+        internal const val CAPABILITY_SKILLS_LIST = "skills.manage.list"
     }
 }

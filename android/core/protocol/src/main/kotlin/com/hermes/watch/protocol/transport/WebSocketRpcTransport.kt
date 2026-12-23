@@ -16,6 +16,7 @@ import com.hermes.watch.protocol.GatewayMutationResult
 import com.hermes.watch.protocol.GatewayOpResult
 import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.GatewayRoutine
+import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayRoutes
@@ -1057,6 +1058,12 @@ class WebSocketRpcTransport internal constructor(
             { dialect.decodeRoutineRemoval(it, jobId) },
         )
     }
+
+    override suspend fun listSkills(): GatewayOpResult<List<GatewaySkill>> = projectOperation(
+        GatewayFeature.SKILLS_LIST,
+        dialect::listSkills,
+        dialect::decodeSkills,
+    )
 
     override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutateProjectSession(GatewayFeature.SESSION_RENAME, "rename", sessionId, expectedRevision, requestId, JsonObject(mapOf("title" to JsonPrimitive(title))))
