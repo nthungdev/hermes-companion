@@ -90,8 +90,11 @@ internal class ContentAttachmentSource(private val context: Context, private val
     private fun requireForeignContent() {
         // Without the user ID prefix Android accepts, as in `0@authority`.
         val authority = uri.authority.orEmpty().substringAfterLast('@')
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT || authority == context.packageName ||
-            authority.startsWith(context.packageName + ".")
+        // Any provider this app declares, whatever its authority is called.
+        val owner = context.packageManager.resolveContentProvider(authority, 0)?.packageName
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || owner == context.packageName ||
+            authority.equals(context.packageName, ignoreCase = true) ||
+            authority.startsWith(context.packageName + ".", ignoreCase = true)
         ) {
             throw SecurityException("Only another app's content can be attached")
         }

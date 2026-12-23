@@ -2,6 +2,7 @@ package com.hermes.mobile.ui.chat
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -341,7 +342,18 @@ class AttachmentsRootTest {
         launch()
         val own = "content://${rule.activity.packageName}.provider/private.txt"
         val prefixed = "content://0@${rule.activity.packageName}.provider/private.txt"
-        for (uri in listOf("file:///data/data/${rule.activity.packageName}/files/private.txt", own, prefixed)) {
+        val shouting = "content://${rule.activity.packageName.uppercase()}.provider/private.txt"
+        // A provider of this app whose authority does not start with the package name.
+        Shadows.shadowOf(rule.activity.packageManager).addOrUpdateProvider(
+            ProviderInfo().apply {
+                authority = "hermes-files"
+                name = "PrivateFiles"
+                packageName = rule.activity.packageName
+            },
+        )
+        val unprefixed = "content://hermes-files/private.txt"
+        val path = "file:///data/data/${rule.activity.packageName}/files/private.txt"
+        for (uri in listOf(path, own, prefixed, shouting, unprefixed)) {
             openMenu()
             tap("add-option-attach-document")
             answerPicker(startedPicker(), content(uri, textBytes))
