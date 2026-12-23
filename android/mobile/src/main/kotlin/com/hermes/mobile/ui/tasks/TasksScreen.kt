@@ -549,9 +549,12 @@ private fun TaskActivityRow(
 }
 
 @Composable
-private fun TasksLoadingCard(
+internal fun TasksLoadingCard(
     roles: HermesRoles,
     reduceMotion: Boolean,
+    title: String = "Loading task activity",
+    body: String = "Syncing turns and open requests observed by this device.",
+    tag: String = "tasks-loading-state",
 ) {
     Surface(
         color = roles.panel,
@@ -560,7 +563,7 @@ private fun TasksLoadingCard(
             .fillMaxWidth()
             .padding(top = roles.spacing.lg)
             .semantics { liveRegion = LiveRegionMode.Polite }
-            .testTag("tasks-loading-state"),
+            .testTag(tag),
     ) {
         Row(
             modifier = Modifier
@@ -578,12 +581,12 @@ private fun TasksLoadingCard(
             }
             Column(verticalArrangement = Arrangement.spacedBy(roles.spacing.xs)) {
                 Text(
-                    text = "Loading task activity",
+                    text = title,
                     style = roles.typography.body.copy(fontWeight = FontWeight.Medium),
                     color = roles.text,
                 )
                 Text(
-                    text = "Syncing turns and open requests observed by this device.",
+                    text = body,
                     style = roles.typography.label.copy(fontWeight = FontWeight.Normal),
                     color = roles.secondary,
                 )
@@ -593,7 +596,7 @@ private fun TasksLoadingCard(
 }
 
 @Composable
-private fun TasksMessageCard(
+internal fun TasksMessageCard(
     statusKind: HermesStatusKind,
     statusText: String,
     title: String,

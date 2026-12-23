@@ -8,6 +8,7 @@ import com.hermes.mobile.data.MobileGatewayManager
 import com.hermes.mobile.ui.CompanionViewModel
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.sessions.SessionsViewModel
+import com.hermes.watch.protocol.HermesGatewayClient
 import kotlinx.coroutines.CoroutineScope
 import java.io.File
 
@@ -16,9 +17,9 @@ class RootHarness(
     scope: CoroutineScope,
     initialDemoMode: Boolean = true,
     profiles: List<GatewayProfile>? = null,
+    private val realClient: HermesGatewayClient = FakeRawGatewayClient(),
 ) {
     val configStore = FakeMobileConfigStore(initialDemoMode = initialDemoMode, initialProfiles = profiles)
-    private val realClient = FakeRawGatewayClient()
     val gateway = MobileGatewayManager(
         configStore = configStore,
         realClient = realClient,
