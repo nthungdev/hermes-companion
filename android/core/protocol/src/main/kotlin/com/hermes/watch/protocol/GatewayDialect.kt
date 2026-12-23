@@ -69,6 +69,12 @@ internal interface GatewayDialect {
     /** Throws [GatewayException] when [result] is malformed. */
     fun decodeSkills(result: JsonElement?): List<GatewaySkill>
 
+    /** `connectors.list` for the session that owns the chat. */
+    fun listConnectors(sessionId: String): RpcCall
+
+    /** Throws [GatewayException] when [result] is malformed. */
+    fun decodeConnectors(result: JsonElement?): SessionConnectorStatus
+
     /** `file.attach` with the bytes inline. A phone path means nothing to the gateway, so none is sent. */
     fun attachDocument(sessionId: String, name: String, mimeType: String, bytes: ByteArray): RpcCall
 

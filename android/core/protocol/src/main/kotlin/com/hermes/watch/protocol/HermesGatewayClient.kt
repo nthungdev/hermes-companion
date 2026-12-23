@@ -17,7 +17,8 @@ import kotlinx.serialization.Serializable
  * - [TransportMode.HTTP_SSE]: the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`)
  *   or OpenAI-compatible `/v1/chat/completions`. Interactive approvals are unavailable in this mode.
  */
-interface HermesGatewayClient : ProjectOperations, RoutineOperations, AttachmentOperations, SkillOperations {
+interface HermesGatewayClient : ProjectOperations, RoutineOperations, AttachmentOperations, SkillOperations,
+    ConnectorOperations {
     /** Current connection state. */
     val connectionState: StateFlow<ConnectionState>
 

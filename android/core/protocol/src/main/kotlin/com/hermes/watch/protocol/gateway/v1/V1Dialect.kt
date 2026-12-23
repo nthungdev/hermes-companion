@@ -5,6 +5,8 @@ import com.hermes.watch.protocol.AttachmentRules
 import com.hermes.watch.protocol.DialectHandshake
 import com.hermes.watch.protocol.GatewayDialect
 import com.hermes.watch.protocol.GatewayException
+import com.hermes.watch.protocol.ConnectorStatus
+import com.hermes.watch.protocol.GatewayConnector
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayProject
@@ -13,6 +15,7 @@ import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.OpenRequest
 import com.hermes.watch.protocol.ProjectSession
 import com.hermes.watch.protocol.ReplayCheckpoint
+import com.hermes.watch.protocol.SessionConnectorStatus
 import com.hermes.watch.protocol.ReplayPage
 import com.hermes.watch.protocol.RoutineStatus
 import com.hermes.watch.protocol.RpcCall
@@ -62,6 +65,9 @@ internal object V1Dialect : GatewayDialect {
     private val json = JsonRpcCodec.json
 
     private const val MAX_SKILL_TEXT = 200
+    private const val MAX_CONNECTOR_NAME = 64
+    /** The gateway's own slug format. It has no room for an address, an email or a sentence. */
+    private val CONNECTOR_SLUG = Regex("[a-z0-9][a-z0-9_-]*")
     private val HIDDEN_CHARACTERS = setOf(
         Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
     )
@@ -345,6 +351,51 @@ internal object V1Dialect : GatewayDialect {
 
     private fun isPlainLine(text: String): Boolean =
         text.length <= MAX_SKILL_TEXT && text.codePoints().noneMatch { Character.getType(it).toByte() in HIDDEN_CHARACTERS }
+
+    /** A session owner, never the account one, and no `profile`: the session decides both. */
+    override fun listConnectors(sessionId: String) = RpcCall(
+        V1Names.CONNECTORS_LIST,
+        JsonObject(
+            mapOf(
+                "owner" to JsonObject(mapOf("type" to JsonPrimitive("session"), "session_id" to JsonPrimitive(sessionId))),
+            ),
+        ),
+    )
+
+    override fun decodeConnectors(result: JsonElement?): SessionConnectorStatus {
+        val method = V1Names.CONNECTORS_LIST
+        val obj = result as? JsonObject ?: throw malformed(method)
+        val available = requiredBoolean(obj, "available", method)
+        val rows = obj["connectors"] as? JsonArray ?: throw malformed(method)
+        val connectors = rows.mapNotNull { entry ->
+            val row = entry as? JsonObject ?: throw malformed(method)
+            val name = string(row, "connector", method)
+            val status = connectorStatus(row, method)
+            // A name that is not a slug could be anything, so the row is left out.
+            GatewayConnector(name, status).takeIf { name.length <= MAX_CONNECTOR_NAME && CONNECTOR_SLUG.matches(name) }
+        }.distinctBy(GatewayConnector::name)
+        return SessionConnectorStatus(available, if (available) connectors else emptyList())
+    }
+
+    private fun connectorStatus(row: JsonObject, method: String): ConnectorStatus {
+        val enabled = requiredBoolean(row, "enabled", method)
+        val connected = requiredBoolean(row, "connected", method)
+        if ("connection_status" !in row) throw malformed(method)
+        val account = optionalString(row, "connection_status", method)
+        return when {
+            !enabled -> ConnectorStatus.TURNED_OFF
+            account == null || account == "active" ->
+                if (connected) ConnectorStatus.CONNECTED else ConnectorStatus.NOT_CONNECTED
+            account == "pending" -> ConnectorStatus.PENDING
+            account == "expired" -> ConnectorStatus.EXPIRED
+            account == "failed" -> ConnectorStatus.FAILED
+            account == "revoked" || account == "inactive" -> ConnectorStatus.NOT_CONNECTED
+            else -> ConnectorStatus.UNKNOWN
+        }
+    }
+
+    private fun requiredBoolean(obj: JsonObject, key: String, method: String): Boolean =
+        (obj[key] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull ?: throw malformed(method)
 
     /** 1.0.3 rejects a per-prompt model, so [model] is not sent. */
     override fun attachDocument(sessionId: String, name: String, mimeType: String, bytes: ByteArray) = RpcCall(

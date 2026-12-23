@@ -70,15 +70,15 @@ internal class ContractFixtures(private val dialect: String) {
 
 /**
  * The JSON Schema subset the generated OpenRPC contract uses: boolean schemas, `type`, `enum`,
- * `const`, `anyOf`, `properties`, `required`, `additionalProperties`, `items`, `maxItems` and the
- * length bounds. `pattern` and `default` are read but not checked. Any other keyword, such as an
+ * `const`, `anyOf`, `oneOf`, `properties`, `required`, `additionalProperties`, `items`, `maxItems`
+ * and the length bounds. `pattern`, `default` and `discriminator` are read but not checked. Any other keyword, such as an
  * unresolved `$ref`, or an unknown `type` is reported as a violation, so a schema the checker cannot
  * read never passes. Returns one message per violation, prefixed with its JSON path.
  */
 internal object SchemaCheck {
     private val KEYWORDS = setOf(
         "type", "enum", "const", "anyOf", "properties", "required", "additionalProperties", "items",
-        "maxItems", "minLength", "maxLength", "pattern", "default",
+        "maxItems", "minLength", "maxLength", "pattern", "default", "oneOf", "discriminator",
     )
     private val TYPES = setOf("object", "array", "null", "string", "boolean", "integer", "number")
 
@@ -93,6 +93,10 @@ internal object SchemaCheck {
         (s.keys - KEYWORDS).forEach { out += "$path schema uses unsupported keyword $it" }
         s["anyOf"]?.jsonArray?.let { options ->
             if (options.none { violations(it, value, path).isEmpty() }) out += "$path matches no anyOf option"
+        }
+        // A discriminator only names the branch oneOf already picks, so it is not checked.
+        s["oneOf"]?.jsonArray?.let { options ->
+            if (options.count { violations(it, value, path).isEmpty() } != 1) out += "$path does not match exactly one oneOf option"
         }
         s["const"]?.let { if (it != value) out += "$path is not $it" }
         s["enum"]?.jsonArray?.let { if (value !in it) out += "$path is not one of $it" }

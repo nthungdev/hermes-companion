@@ -2,6 +2,8 @@ package com.hermes.watch.protocol.gateway.v1
 
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.GatewayCompatibility
+import com.hermes.watch.protocol.ConnectorStatus
+import com.hermes.watch.protocol.GatewayConnector
 import com.hermes.watch.protocol.GatewayDialects
 import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayHello
@@ -317,6 +319,25 @@ class V1DialectContractTest {
         assertEquals(
             GatewaySkill("meeting-notes", "general"),
             dialect.decodeSkills(recorded).first(),
+        )
+    }
+
+    /** The `connectors.list` request and recorded result, checked against the pinned 1.0.3 shapes. */
+    @Test
+    fun connectorListRequestAndResultMatchThe103Contract() {
+        val call = dialect.listConnectors("sess-fixture-1")
+        assertEquals("connectors.list", call.method)
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("method/connectors.list", "params"), call.params!!))
+
+        val recorded = result("rpc/connectors.list.json")!!
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("method/connectors.list", "result"), recorded))
+        assertEquals(
+            listOf(
+                GatewayConnector("gmail", ConnectorStatus.CONNECTED),
+                GatewayConnector("google-calendar", ConnectorStatus.EXPIRED),
+                GatewayConnector("notion", ConnectorStatus.NOT_CONNECTED),
+            ),
+            dialect.decodeConnectors(recorded).connectors,
         )
     }
 

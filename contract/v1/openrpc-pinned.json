@@ -6043,6 +6043,145 @@
     "type": "object"
    }
   },
+  "method/connectors.list": {
+   "app": false,
+   "sha256": "53884acf405bf2da83f1bfcc0db0abfc71229679e1258038196d27ec5ae1c3c3",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "owner": {
+      "discriminator": {
+       "mapping": {
+        "account": "#/components/schemas/AccountOwner",
+        "session": "#/components/schemas/SessionOwner"
+       },
+       "propertyName": "type"
+      },
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "type": {
+          "const": "session",
+          "type": "string"
+         },
+         "session_id": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "type",
+         "session_id"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "type": {
+          "const": "account",
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ],
+        "type": "object"
+       }
+      ]
+     }
+    },
+    "required": [
+     "owner"
+    ],
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "available": {
+      "type": "boolean"
+     },
+     "connectors": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "connector": {
+         "type": "string"
+        },
+        "enabled": {
+         "type": "boolean"
+        },
+        "connected": {
+         "type": "boolean"
+        },
+        "connection_status": {
+         "anyOf": [
+          {
+           "enum": [
+            "pending",
+            "active",
+            "failed",
+            "expired",
+            "revoked",
+            "inactive"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "status_reason": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "gateway_disabled_tools": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        }
+       },
+       "required": [
+        "connector",
+        "enabled",
+        "connected",
+        "connection_status",
+        "status_reason",
+        "gateway_disabled_tools"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "available",
+     "connectors"
+    ],
+    "type": "object"
+   }
+  },
   "canonical/session.create": {
    "app": false,
    "sha256": "b9d4f9524f4a0de0dcc337db6ea5959271d093c3dc41abd45854518f54549dae",

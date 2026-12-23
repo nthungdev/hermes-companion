@@ -387,6 +387,9 @@ class DefaultHermesGatewayClient(
 
     override suspend fun listSkills(): GatewayOpResult<List<GatewaySkill>> = projectOperation { it.listSkills() }
 
+    override suspend fun listConnectors(sessionId: String): GatewayOpResult<SessionConnectorStatus> =
+        projectOperation { it.listConnectors(sessionId) }
+
     private suspend fun <T> projectOperation(
         invoke: suspend (GatewayTransport) -> GatewayOpResult<T>,
     ): GatewayOpResult<T> = transport?.let { invoke(it) } ?: GatewayOpResult.Failed("Not connected")
