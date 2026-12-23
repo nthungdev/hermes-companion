@@ -47,6 +47,22 @@ internal interface GatewayDialect {
     fun mutateSession(sessionId: String, operation: String, payload: JsonObject, expectedRevision: Long, requestId: String): RpcCall
     fun decodeMutation(result: JsonElement?, sessionId: String, operation: String, payload: JsonObject): SessionMutationReceipt
 
+    /** `cron.manage` list, including paused jobs. */
+    fun listRoutines(): RpcCall
+
+    /** Throws [GatewayException] when [result] is malformed or reports a failure. */
+    fun decodeRoutines(result: JsonElement?): List<GatewayRoutine>
+
+    fun setRoutinePaused(jobId: String, paused: Boolean): RpcCall
+
+    /** The updated job. Throws [GatewayException] unless it is [jobId] in the requested state. */
+    fun decodeRoutineToggle(result: JsonElement?, jobId: String, paused: Boolean): GatewayRoutine
+
+    fun removeRoutine(jobId: String): RpcCall
+
+    /** Throws [GatewayException] unless [result] confirms that [jobId] was removed. */
+    fun decodeRoutineRemoval(result: JsonElement?, jobId: String)
+
     /**
      * [submissionId] is set only on a gateway with a session authority, which requires one per prompt
      * as its idempotency key. An older dispatcher refuses the key.

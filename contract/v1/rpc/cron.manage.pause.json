@@ -1,0 +1,28 @@
+{
+  "jsonrpc": "2.0",
+  "id": "id1",
+  "result": {
+    "success": true,
+    "job": {
+      "job_id": "job-fixture-1",
+      "name": "Weekly recap",
+      "skill": null,
+      "skills": [],
+      "prompt_preview": "Fixture prompt",
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "schedule": "0 17 * * 5",
+      "repeat": "forever",
+      "deliver": "local",
+      "next_run_at": null,
+      "last_run_at": null,
+      "last_status": null,
+      "last_delivery_error": null,
+      "enabled": false,
+      "state": "paused",
+      "paused_at": "2026-12-22T09:00:00+00:00",
+      "paused_reason": null
+    }
+  }
+}

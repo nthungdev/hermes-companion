@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "id1",
+  "result": {
+    "success": true,
+    "message": "Cron job 'Inbox check' removed.",
+    "removed_job": {
+      "id": "job-fixture-2",
+      "name": "Inbox check",
+      "schedule": "every 30m"
+    }
+  }
+}

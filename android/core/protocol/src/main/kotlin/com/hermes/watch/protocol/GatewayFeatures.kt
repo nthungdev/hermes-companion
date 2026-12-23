@@ -24,6 +24,14 @@ enum class GatewayFeature {
     SESSION_RENAME,
     /** Independently negotiated authority session archive and restore. */
     SESSION_ARCHIVE,
+    /** Independently negotiated `cron.manage` listing. */
+    ROUTINES_LIST,
+    /** Independently negotiated `cron.manage` pause. */
+    ROUTINE_PAUSE,
+    /** Independently negotiated `cron.manage` resume. */
+    ROUTINE_RESUME,
+    /** Independently negotiated `cron.manage` removal. */
+    ROUTINE_REMOVE,
 }
 
 /**
@@ -48,6 +56,10 @@ data class GatewayFeatures(
         GatewayFeature.SESSION_CREATE_SCOPED -> CAPABILITY_SESSION_CREATE_SCOPED in capabilities
         GatewayFeature.SESSION_RENAME -> CAPABILITY_SESSION_RENAME in capabilities
         GatewayFeature.SESSION_ARCHIVE -> CAPABILITY_SESSION_ARCHIVE in capabilities
+        GatewayFeature.ROUTINES_LIST -> CAPABILITY_ROUTINES_LIST in capabilities
+        GatewayFeature.ROUTINE_PAUSE -> CAPABILITY_ROUTINE_PAUSE in capabilities
+        GatewayFeature.ROUTINE_RESUME -> CAPABILITY_ROUTINE_RESUME in capabilities
+        GatewayFeature.ROUTINE_REMOVE -> CAPABILITY_ROUTINE_REMOVE in capabilities
     }
 
     companion object {
@@ -61,5 +73,9 @@ data class GatewayFeatures(
         internal const val CAPABILITY_SESSION_CREATE_SCOPED = "session.create.scoped"
         internal const val CAPABILITY_SESSION_RENAME = "session.mutate.rename"
         internal const val CAPABILITY_SESSION_ARCHIVE = "session.mutate.archive"
+        internal const val CAPABILITY_ROUTINES_LIST = "cron.manage.list"
+        internal const val CAPABILITY_ROUTINE_PAUSE = "cron.manage.pause"
+        internal const val CAPABILITY_ROUTINE_RESUME = "cron.manage.resume"
+        internal const val CAPABILITY_ROUTINE_REMOVE = "cron.manage.remove"
     }
 }

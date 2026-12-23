@@ -359,6 +359,14 @@ class DefaultHermesGatewayClient(
     override suspend fun setArchived(sessionId: String, archived: Boolean, expectedRevision: Long, requestId: String): GatewayMutationResult =
         transport?.setArchived(sessionId, archived, expectedRevision, requestId) ?: GatewayMutationResult.Failed("Not connected")
 
+    override suspend fun listRoutines(): GatewayOpResult<List<GatewayRoutine>> = projectOperation { it.listRoutines() }
+
+    override suspend fun pauseRoutine(jobId: String): GatewayOpResult<GatewayRoutine> = projectOperation { it.pauseRoutine(jobId) }
+
+    override suspend fun resumeRoutine(jobId: String): GatewayOpResult<GatewayRoutine> = projectOperation { it.resumeRoutine(jobId) }
+
+    override suspend fun removeRoutine(jobId: String): GatewayOpResult<Unit> = projectOperation { it.removeRoutine(jobId) }
+
     private suspend fun <T> projectOperation(
         invoke: suspend (GatewayTransport) -> GatewayOpResult<T>,
     ): GatewayOpResult<T> = transport?.let { invoke(it) } ?: GatewayOpResult.Failed("Not connected")
