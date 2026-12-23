@@ -38,7 +38,7 @@ Run these checks alongside the live steps above after any change to workspace ro
 
 5. **Core-only workspace and composer.** Keep optional gateway controls disabled until their grants are verified.
    - Navigation shows **Chat** and **Tasks** once (top bar on compact width, sidebar on unfolded width).
-   - The **Add to chat** menu shows only local quick prompts and omits file/image attachment, skill, and connector items.
+   - The **Add to chat** menu shows only local quick prompts and omits skill and connector items. **Add image** and **Add document** appear only when the gateway advertises `image.attach_bytes` or `file.attach`, which Hermes 1.0.3 and 1.0.8 do not.
    - Switching between **Chat** and **Tasks**, rotating, or folding preserves unsent draft text.
 6. **Tasks and alert routing.** With an open approval request from step 4, switch to **Tasks**.
    - The request appears under **Needs input** and the badge count matches the actionable count.
