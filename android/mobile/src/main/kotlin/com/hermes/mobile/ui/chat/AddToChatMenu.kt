@@ -2,6 +2,7 @@ package com.hermes.mobile.ui.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -19,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import com.hermes.mobile.ui.theme.HermesRoles
 
 /**
@@ -58,14 +60,18 @@ internal fun AddToChatButton(
             options.forEach { option ->
                 DropdownMenuItem(
                     text = {
-                        Column {
+                        Column(modifier = Modifier.padding(vertical = if (option.supportingText == null) 0.dp else roles.spacing.sm)) {
                             Text(text = option.label, style = roles.typography.label, color = roles.text)
                             option.supportingText?.takeIf { it.isNotBlank() }?.let { sub ->
                                 Text(text = sub, style = roles.typography.metadata, color = roles.secondary)
                             }
                         }
                     },
+                    leadingIcon = option.icon?.let { icon ->
+                        { Icon(imageVector = icon, contentDescription = null, tint = roles.secondary) }
+                    },
                     enabled = option.enabled,
+                    modifier = Modifier.testTag("add-option-${option.id}"),
                     onClick = {
                         expanded = false
                         option.onSelect()

@@ -77,6 +77,9 @@ import com.hermes.mobile.ui.adaptive.workspaceNavPlacementFor
 import com.hermes.mobile.ui.chat.ChatProjectContext
 import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
+import com.hermes.mobile.ui.chat.allowsStaging
+import com.hermes.mobile.ui.chat.attachmentOptions
+import com.hermes.mobile.ui.chat.rememberAttachmentPicker
 import com.hermes.mobile.ui.qr.QrScannerScreen
 import com.hermes.mobile.ui.sessions.SessionsScreen
 import com.hermes.mobile.ui.sessions.SessionsViewModel
@@ -611,6 +614,14 @@ internal fun HermesMobileRoot(
         onDispose { shortcuts?.handler = null }
     }
 
+    val attachmentsState by chatViewModel.attachments.state.collectAsStateWithLifecycle()
+    val pickAttachment = rememberAttachmentPicker(chatViewModel.attachments)
+    val addToChatOptions = if (allowsStaging(chatState.sessionId, activeDraftKey)) {
+        attachmentOptions(attachmentsState, pickAttachment)
+    } else {
+        emptyList()
+    }
+
     val chatContent: @Composable () -> Unit = {
         ChatScreen(
             state = chatState,
@@ -656,10 +667,13 @@ internal fun HermesMobileRoot(
             },
             briefMetadata = null,
             briefArtwork = preferenceBindings.forChat.briefArtwork,
-            attachmentsByMessageId = emptyMap(),
-            stagedAttachments = emptyList(),
-            onRemoveStagedAttachment = {},
-            addToChatOptions = emptyList(),
+            attachmentsByMessageId = chatState.messageAttachments,
+            stagedAttachments = attachmentsState.items.map { it.toChatAttachment() },
+            onRemoveStagedAttachment = chatViewModel.attachments::remove,
+            stagingInProgress = attachmentsState.uploading,
+            attachmentError = attachmentsState.error,
+            onDismissAttachmentError = chatViewModel.attachments::dismissError,
+            addToChatOptions = addToChatOptions,
             voiceMessageIds = emptySet(),
             reduceMotion = preferenceBindings.forChat.reduceMotion,
         )

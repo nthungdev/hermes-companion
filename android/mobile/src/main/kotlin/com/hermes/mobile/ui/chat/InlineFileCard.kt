@@ -23,16 +23,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,8 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -209,7 +215,44 @@ internal fun InlineFileCard(
     }
 }
 
-/** Staged attachment chips shown above the composer before sending. */
+/** Why a file was not staged, kept beside the composer until dismissed or the next file. */
+@Composable
+internal fun AttachmentNotice(message: String, roles: HermesRoles, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(roles.radii.row),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = roles.spacing.lg, vertical = roles.spacing.xs)
+            .testTag("attachment-error"),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = roles.spacing.md, end = roles.spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = roles.spacing.sm)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.sizeIn(minWidth = roles.controls.target, minHeight = roles.controls.target),
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "Dismiss attachment error", modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Staged attachment chips shown above the composer before sending. A chip shows progress until the
+ * gateway acknowledges the file, then its type icon.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StagedAttachmentsRow(
@@ -217,11 +260,15 @@ internal fun StagedAttachmentsRow(
     roles: HermesRoles,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
+    reduceMotion: Boolean = false,
 ) {
     if (attachments.isEmpty()) return
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
+            // Ten chips scroll instead of pushing the composer off a short screen.
+            .heightIn(max = 172.dp)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = roles.spacing.lg, vertical = roles.spacing.xs)
             .testTag("staged-attachments"),
         horizontalArrangement = Arrangement.spacedBy(roles.spacing.sm),
@@ -232,27 +279,54 @@ internal fun StagedAttachmentsRow(
                 color = roles.panel,
                 shape = RoundedCornerShape(roles.radii.row),
                 border = BorderStroke(1.dp, roles.separator),
+                modifier = Modifier.testTag("staged-${item.id}"),
             ) {
                 Row(
                     modifier = Modifier
                         .heightIn(min = roles.controls.target)
                         .padding(start = roles.spacing.md, end = roles.spacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(roles.spacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(roles.spacing.sm),
                 ) {
-                    Icon(
-                        imageVector = if (item.isImage) Icons.Outlined.Image else Icons.Outlined.Description,
-                        contentDescription = null,
-                        tint = roles.secondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = item.name,
-                        style = roles.typography.label,
-                        color = roles.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (item.uploading && !reduceMotion) {
+                        CircularProgressIndicator(
+                            color = roles.action,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                item.uploading -> Icons.Outlined.HourglassEmpty
+                                item.isImage -> Icons.Outlined.Image
+                                else -> Icons.Outlined.Description
+                            },
+                            contentDescription = null,
+                            tint = roles.secondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(vertical = roles.spacing.xs)
+                            .semantics(mergeDescendants = true) {},
+                    ) {
+                        Text(
+                            text = item.name,
+                            style = roles.typography.label,
+                            color = roles.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                        )
+                        val detail = listOfNotNull(
+                            "Uploading".takeIf { item.uploading },
+                            formatAttachmentSize(item.byteSize),
+                        ).joinToString(" · ")
+                        if (detail.isNotEmpty()) {
+                            Text(text = detail, style = roles.typography.metadata, color = roles.secondary, maxLines = 1)
+                        }
+                    }
                     IconButton(
                         onClick = { onRemove(item.id) },
                         modifier = Modifier.sizeIn(

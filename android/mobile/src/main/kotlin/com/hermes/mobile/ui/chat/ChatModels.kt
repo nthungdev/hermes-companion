@@ -1,6 +1,7 @@
 package com.hermes.mobile.ui.chat
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.hermes.mobile.ui.activity.RequestKey
 import com.hermes.watch.protocol.ToolStatus
 import java.util.Locale
@@ -52,6 +53,10 @@ data class ChatAttachment(
     val previewText: String? = null,
     val byteSize: Long? = null,
     val isImage: Boolean = false,
+    /** The `@file:` line a sent prompt carries for this file. The card stands in for it on screen. */
+    val promptReference: String? = null,
+    /** Staged chips only: true until the gateway acknowledged the upload. */
+    val uploading: Boolean = false,
 )
 
 /** Extension-point item for Assignment J's Add-to-chat menu. Only caller-verified options are shown. */
@@ -61,6 +66,7 @@ data class AddToChatOption(
     val label: String,
     val supportingText: String? = null,
     val enabled: Boolean = true,
+    val icon: ImageVector? = null,
     val onSelect: () -> Unit,
 )
 
