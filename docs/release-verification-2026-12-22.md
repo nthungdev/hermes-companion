@@ -128,6 +128,9 @@ Status: `PASS (live)` on `0a8b5ca`. Opening History with the keyboard up hides i
 | `./android/gradlew -p android :mobile:assembleDebug` (JDK 21) | Exit 0 | `PASS (live)` |
 | `./android/gradlew -p android :core:protocol:test testDebugUnitTest lintDebug` | Exit 0. 1,030 tests in 122 suites, 0 failed (`:core:protocol` 227, `:mobile` 588, `:app` 215). 0 lint errors. Lint's SARIF writer printed a non-fatal stack trace. | `PASS (live)` |
 | `design/build_tokens.py --check`, `design/check_native_tokens.py`, `design/check_gateway.py` | Exit 0 | `PASS (live)` |
+| `./android/gradlew -p android assembleDebug assembleRelease -PallowDebugSigning=true` | Exit 0 | `PASS (live)` |
+| `./scripts/check-release-config.sh` | Exit 0, 9 checks | `PASS (live)` |
+| `python3 -m unittest discover -s scripts/contract`, `scripts/contract/openrpc.py drift` | 12 tests passed, no drift in watched names | `PASS (live)` |
 
 The earlier preview failure was a missing module, not a test failure. `playwright-core` stays outside the repository. To rerun:
 
@@ -218,8 +221,7 @@ No production code changed. Route each to its own fix PR.
 
 | Checklist area | Status | Label |
 | --- | --- | --- |
-| Unit, Compose, protocol, lint, token, and preview schema checks | Complete on `0a8b5ca` | `PASS (live)` / `SIMULATED` |
-| Contract drift and release configuration checks | Last run on `a1d973d` | `PASS (verified)` |
+| Unit, Compose, protocol, lint, token, contract, and release configuration checks | Complete on `0a8b5ca` | `PASS (live)` / `SIMULATED` |
 | Node preview browser test | Complete | `PASS (live)` |
 | Pixel 7 non-destructive QA | Complete, Defects 3 and 5 open | `PASS (live)` / `FAIL (defect)` |
 | Pixel 10 Pro Fold cover and unfolded | Complete, Defects 3 and 4 open | `PASS (live)` / `FAIL (defect)` |
