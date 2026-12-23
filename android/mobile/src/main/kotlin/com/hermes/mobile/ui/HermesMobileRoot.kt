@@ -79,6 +79,7 @@ import com.hermes.mobile.ui.chat.ChatScreen
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.chat.allowsStaging
 import com.hermes.mobile.ui.chat.attachmentOptions
+import com.hermes.mobile.ui.chat.connectorOptions
 import com.hermes.mobile.ui.chat.rememberAttachmentPicker
 import com.hermes.mobile.ui.chat.skillOptions
 import com.hermes.mobile.ui.qr.QrScannerScreen
@@ -623,7 +624,10 @@ internal fun HermesMobileRoot(
     } else {
         emptyList()
     }
-    val addToChatOptions = attachOptions + skillOptions(skillsState, chatViewModel.skills::open)
+    val connectorsState by chatViewModel.connectors.state.collectAsStateWithLifecycle()
+    val addToChatOptions = attachOptions +
+        skillOptions(skillsState, chatViewModel.skills::open) +
+        connectorOptions(connectorsState, chatViewModel.connectors::open)
 
     val chatContent: @Composable () -> Unit = {
         ChatScreen(
@@ -680,6 +684,9 @@ internal fun HermesMobileRoot(
             skills = skillsState,
             onRetrySkills = chatViewModel.skills::retry,
             onDismissSkills = chatViewModel.skills::close,
+            connectors = connectorsState,
+            onRetryConnectors = chatViewModel.connectors::retry,
+            onDismissConnectors = chatViewModel.connectors::close,
             voiceMessageIds = emptySet(),
             reduceMotion = preferenceBindings.forChat.reduceMotion,
         )
@@ -773,9 +780,12 @@ internal fun HermesMobileRoot(
             )
         }
     }
-    // A notification or shortcut can leave chat under the skill list, which must not reappear later.
+    // A notification or shortcut can leave chat under a list, which must not reappear later.
     LaunchedEffect(selectedTab, settingsOpen) {
-        if (settingsOpen || selectedTab != MobileDestination.CHAT) chatViewModel.skills.close()
+        if (settingsOpen || selectedTab != MobileDestination.CHAT) {
+            chatViewModel.skills.close()
+            chatViewModel.connectors.close()
+        }
     }
 
     // Read the list again when Tasks opens. Leaving drops an unconfirmed removal.

@@ -25,6 +25,7 @@ internal object V1Names {
     const val SESSION_MUTATE = "session.mutate"
     const val CRON_MANAGE = "cron.manage"
     const val SKILLS_MANAGE = "skills.manage"
+    const val CONNECTORS_LIST = "connectors.list"
     const val FILE_ATTACH = "file.attach"
     const val IMAGE_ATTACH_BYTES = "image.attach_bytes"
 

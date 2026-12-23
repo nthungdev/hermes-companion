@@ -18,6 +18,7 @@ import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.GatewayRoutine
 import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.GatewayHello
+import com.hermes.watch.protocol.SessionConnectorStatus
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.GatewayUrls
@@ -1065,6 +1066,36 @@ class WebSocketRpcTransport internal constructor(
         dialect::decodeSkills,
     )
 
+    override suspend fun listConnectors(sessionId: String): GatewayOpResult<SessionConnectorStatus> {
+        if (!hasProjectFeature(GatewayFeature.CONNECTORS_LIST)) return GatewayOpResult.Unavailable
+        if (sessionId.isBlank()) return GatewayOpResult.Failed(CONNECTORS_FAILED)
+        return try {
+            GatewayOpResult.Ok(call(current(), dialect.listConnectors(sessionId), dialect::decodeConnectors))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mapConnectorFailure(e)
+        }
+    }
+
+    /**
+     * Connector refusals use their own codes and reasons. Gateway text is dropped, because it can
+     * name an account or a link.
+     */
+    private fun <T> mapConnectorFailure(error: Exception): GatewayOpResult<T> {
+        val refused = error as? GatewayException.Refused
+        return when {
+            refused?.rpcCode == 4030 || refused?.rpcCode == 4032 -> GatewayOpResult.Denied
+            refused?.reason == "INVALID_PARAMS" -> GatewayOpResult.Malformed
+            // Shares code 4001 with invalid parameters: the session is not attached to this connection.
+            refused?.reason == "NOT_OWNER" -> GatewayOpResult.Failed(CONNECTORS_FAILED, rejected = true)
+            else -> when (val mapped = mapProjectFailure<T>(error)) {
+                is GatewayOpResult.Failed -> mapped.copy(redactedMessage = CONNECTORS_FAILED)
+                else -> mapped
+            }
+        }
+    }
+
     override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutateProjectSession(GatewayFeature.SESSION_RENAME, "rename", sessionId, expectedRevision, requestId, JsonObject(mapOf("title" to JsonPrimitive(title))))
 
@@ -1252,6 +1283,7 @@ class WebSocketRpcTransport internal constructor(
 
     companion object {
         const val APPROVAL_EXPIRED = "Approval expired after reconnect"
+        private const val CONNECTORS_FAILED = "Couldn't load connectors"
 
         /** What a refusal means when the app sent no credential at all. */
         internal fun noSignInMessage(code: Int): String =

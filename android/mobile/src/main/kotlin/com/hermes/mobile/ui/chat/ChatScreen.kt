@@ -225,6 +225,10 @@ fun ChatScreen(
     skills: ComposerSkillsState = ComposerSkillsState(),
     onRetrySkills: () -> Unit = {},
     onDismissSkills: () -> Unit = {},
+    /** Read-only connector status of this chat's session, shown while open. */
+    connectors: ChatConnectorsState = ChatConnectorsState(),
+    onRetryConnectors: () -> Unit = {},
+    onDismissConnectors: () -> Unit = {},
     /** Message IDs originated from voice input, rendered with a collapsible transcript header. */
     voiceMessageIds: Set<String> = emptySet(),
     /** Local reduced-motion preference. System animator scale 0 also enables reduced motion. */
@@ -1115,6 +1119,16 @@ fun ChatScreen(
             },
             onRetry = onRetrySkills,
             onDismiss = onDismissSkills,
+        )
+    }
+
+    if (connectors.open) {
+        ConnectorStatusDialog(
+            state = connectors,
+            roles = roles,
+            reduceMotion = effectiveReduceMotion,
+            onRetry = onRetryConnectors,
+            onDismiss = onDismissConnectors,
         )
     }
 

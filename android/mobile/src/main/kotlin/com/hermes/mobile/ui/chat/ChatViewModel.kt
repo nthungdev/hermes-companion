@@ -8,6 +8,7 @@ import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.data.GatewayProfileScope
 import com.hermes.mobile.data.MobileAttachments
+import com.hermes.mobile.data.MobileConnectors
 import com.hermes.mobile.data.MobileSkills
 import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.gatewayScope
@@ -61,6 +62,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -243,6 +245,9 @@ class ChatViewModel internal constructor(
 
     /** Skill suggestions for the composer. Declared before any reset, like [attachments]. */
     val skills = ComposerSkills(viewModelScope, gateway as? MobileSkills)
+
+    /** Connector status of the chat's session. Declared before any reset, like [attachments]. */
+    val connectors = ChatConnectors(viewModelScope, gateway as? MobileConnectors, _state.map { it.sessionId })
 
     init {
         viewModelScope.launch {
@@ -1453,6 +1458,7 @@ class ChatViewModel internal constructor(
         untitledSessionId = null
         attachments.reset()
         skills.reset()
+        connectors.reset()
         resumedSessionId = null
         submission?.cancel()
         cancellation?.cancel()

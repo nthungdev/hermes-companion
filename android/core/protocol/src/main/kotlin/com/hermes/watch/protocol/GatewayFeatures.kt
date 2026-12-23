@@ -41,6 +41,8 @@ enum class GatewayFeature {
     IMAGE_ATTACH,
     /** Independently negotiated `skills.manage` listing. No other `skills.manage` action is used. */
     SKILLS_LIST,
+    /** Independently negotiated `connectors.list` for one session. No other connector method is used. */
+    CONNECTORS_LIST,
 }
 
 /**
@@ -74,6 +76,7 @@ data class GatewayFeatures(
         GatewayFeature.FILE_ATTACH -> CAPABILITY_FILE_ATTACH in capabilities
         GatewayFeature.IMAGE_ATTACH -> sessionAuthority && CAPABILITY_IMAGE_ATTACH in capabilities
         GatewayFeature.SKILLS_LIST -> CAPABILITY_SKILLS_LIST in capabilities
+        GatewayFeature.CONNECTORS_LIST -> CAPABILITY_CONNECTORS_LIST in capabilities
     }
 
     companion object {
@@ -94,5 +97,6 @@ data class GatewayFeatures(
         internal const val CAPABILITY_FILE_ATTACH = "file.attach"
         internal const val CAPABILITY_IMAGE_ATTACH = "image.attach_bytes"
         internal const val CAPABILITY_SKILLS_LIST = "skills.manage.list"
+        internal const val CAPABILITY_CONNECTORS_LIST = "connectors.list"
     }
 }
