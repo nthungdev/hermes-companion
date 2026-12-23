@@ -116,6 +116,16 @@ class ChatConnectorsTest {
     }
 
     @Test
+    fun theHiddenCountLastsOnlyAsLongAsItsList() = holder { source, connectors ->
+        source.access.value = access()
+        source.answer = GatewayOpResult.Ok(SessionConnectorStatus(true, emptyList(), hidden = 2))
+        connectors.open()
+        assertEquals(2, connectors.state.value.hidden)
+        connectors.close()
+        assertEquals(0, connectors.state.value.hidden)
+    }
+
+    @Test
     fun failuresCanBeRetried() = holder { source, connectors ->
         source.access.value = access()
         source.answer = GatewayOpResult.Failed("timed out")

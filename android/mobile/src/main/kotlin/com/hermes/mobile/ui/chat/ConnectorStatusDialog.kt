@@ -55,9 +55,13 @@ internal fun ConnectorStatusDialog(
             state.phase == ConnectorsPhase.UNAVAILABLE ->
                 item { PaddedNote("This gateway doesn't report connectors.", roles, "connectors-unavailable") }
             state.off -> item { PaddedNote("Connectors aren't available in this chat.", roles, "connectors-off") }
-            state.connectors.isEmpty() ->
+            state.connectors.isEmpty() && state.hidden == 0 ->
                 item { PaddedNote("The gateway listed no connectors for this chat.", roles, "connectors-empty") }
-            else -> items(state.connectors, key = GatewayConnector::name) { ConnectorRow(it, roles) }
+            else -> {
+                // Above the rows, so a long list does not bury it.
+                if (state.hidden > 0) item { PaddedNote(hiddenText(state.hidden), roles, "connectors-hidden") }
+                items(state.connectors, key = GatewayConnector::name) { ConnectorRow(it, roles) }
+            }
         }
     }
 }
@@ -87,6 +91,12 @@ private fun ConnectorRow(connector: GatewayConnector, roles: HermesRoles) {
         Text(text = connector.name, style = roles.typography.body, color = roles.text)
         HermesStatusLabel(status = kind, text = label, roles = roles)
     }
+}
+
+private fun hiddenText(count: Int): String = if (count == 1) {
+    "1 connector isn't shown because its name has an unexpected format."
+} else {
+    "$count connectors aren't shown because their names have an unexpected format."
 }
 
 private fun statusText(status: ConnectorStatus): Pair<String, HermesStatusKind> = when (status) {

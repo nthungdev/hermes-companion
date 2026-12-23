@@ -161,16 +161,21 @@ class ConnectorOperationsTransportTest {
 
     /** Only a slug is shown, so an address or a sentence in the name field never reaches the screen. */
     @Test
-    fun namesThatAreNotSlugsAreLeftOut() = runBlocking {
+    fun namesThatAreNotSlugsAreLeftOutAndCounted() = runBlocking {
         val long = "n".repeat(65)
         answer {
             listed(
                 row("person@example.com"), row("https://private.example.com"), row("Two Words"),
-                row("over\u202eride"), row(long), row("kept"), row("kept"),
+                row("over\u202eride"), row(long), row("Gmail"), row("google.calendar"), row("kept"), row("kept"),
             )
         }
         connect()
-        assertEquals(listOf("kept"), ok(client.listConnectors("sess-1")).connectors.map { it.name })
+        val result = ok(client.listConnectors("sess-1"))
+        assertEquals(listOf("kept"), result.connectors.map { it.name })
+        assertEquals(7, result.hidden)
+        // A list of only such names is not an empty one.
+        answer { listed(row("Gmail")) }
+        assertEquals(SessionConnectorStatus(true, emptyList(), hidden = 1), ok(client.listConnectors("sess-1")))
     }
 
     /** Neither another connector method nor another optional feature grants the list. */

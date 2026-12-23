@@ -30,6 +30,8 @@ data class ChatConnectorsState(
     /** The gateway said this chat has no connector tools. */
     val off: Boolean = false,
     val connectors: List<GatewayConnector> = emptyList(),
+    /** Listed connectors whose names the app does not show. */
+    val hidden: Int = 0,
 )
 
 /**
@@ -101,7 +103,7 @@ class ChatConnectors internal constructor(
         val session = sessionId ?: return
         drop()
         val started = epoch
-        _state.update { it.copy(phase = ConnectorsPhase.LOADING, off = false, connectors = emptyList()) }
+        _state.update { it.copy(phase = ConnectorsPhase.LOADING, off = false, connectors = emptyList(), hidden = 0) }
         load = scope.launch {
             val result = try {
                 withContext(offered.profile) { source.listConnectors(session) }
@@ -118,6 +120,7 @@ class ChatConnectors internal constructor(
                         phase = ConnectorsPhase.LOADED,
                         off = !result.value.available,
                         connectors = result.value.connectors.sortedBy(GatewayConnector::status),
+                        hidden = result.value.hidden,
                     )
                     // A refusal hides the control until the next connection.
                     GatewayOpResult.Denied -> it.copy(phase = ConnectorsPhase.DENIED, available = false)

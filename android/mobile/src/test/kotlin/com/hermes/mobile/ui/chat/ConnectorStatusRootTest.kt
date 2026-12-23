@@ -247,6 +247,26 @@ class ConnectorStatusRootTest {
     }
 
     @Test
+    fun hiddenNamesAreCountedAboveTheRows() {
+        client.answer = GatewayOpResult.Ok(
+            SessionConnectorStatus(true, listOf(GatewayConnector("gmail", ConnectorStatus.CONNECTED)), hidden = 1),
+        )
+        launch()
+        openConnectors()
+        rule.onNodeWithText("1 connector isn't shown because its name has an unexpected format.").assertIsDisplayed()
+        rule.onNodeWithTag("connector-row-gmail").assertIsDisplayed()
+    }
+
+    @Test
+    fun onlyHiddenNamesNeverReadAsAnEmptyList() {
+        client.answer = GatewayOpResult.Ok(SessionConnectorStatus(true, emptyList(), hidden = 2))
+        launch()
+        openConnectors()
+        rule.onNodeWithText("2 connectors aren't shown because their names have an unexpected format.").assertIsDisplayed()
+        assertEquals(0, count("connectors-empty"))
+    }
+
+    @Test
     fun aChatWithoutConnectorToolsSaysSo() {
         client.answer = GatewayOpResult.Ok(SessionConnectorStatus(false, emptyList()))
         launch()

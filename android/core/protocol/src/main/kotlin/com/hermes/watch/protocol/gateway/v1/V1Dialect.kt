@@ -66,7 +66,10 @@ internal object V1Dialect : GatewayDialect {
 
     private const val MAX_SKILL_TEXT = 200
     private const val MAX_CONNECTOR_NAME = 64
-    /** The gateway's own slug format. It has no room for an address, an email or a sentence. */
+    /**
+     * The slug format the gateway accepts in `connectors.connect`. Its list result does not enforce
+     * it. A slug has no room for an address, an email or a sentence.
+     */
     private val CONNECTOR_SLUG = Regex("[a-z0-9][a-z0-9_-]*")
     private val HIDDEN_CHARACTERS = setOf(
         Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
@@ -367,14 +370,15 @@ internal object V1Dialect : GatewayDialect {
         val obj = result as? JsonObject ?: throw malformed(method)
         val available = requiredBoolean(obj, "available", method)
         val rows = obj["connectors"] as? JsonArray ?: throw malformed(method)
-        val connectors = rows.mapNotNull { entry ->
+        val (shown, unshown) = rows.map { entry ->
             val row = entry as? JsonObject ?: throw malformed(method)
             val name = string(row, "connector", method)
-            val status = connectorStatus(row, method)
-            // A name that is not a slug could be anything, so the row is left out.
-            GatewayConnector(name, status).takeIf { name.length <= MAX_CONNECTOR_NAME && CONNECTOR_SLUG.matches(name) }
+            GatewayConnector(name, connectorStatus(row, method))
         }.distinctBy(GatewayConnector::name)
-        return SessionConnectorStatus(available, if (available) connectors else emptyList())
+            // A name that is not a slug could be anything, so the row is only counted.
+            .partition { it.name.length <= MAX_CONNECTOR_NAME && CONNECTOR_SLUG.matches(it.name) }
+        if (!available) return SessionConnectorStatus(false, emptyList())
+        return SessionConnectorStatus(true, shown, unshown.size)
     }
 
     private fun connectorStatus(row: JsonObject, method: String): ConnectorStatus {

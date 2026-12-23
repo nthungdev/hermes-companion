@@ -9,8 +9,12 @@ enum class ConnectorStatus { CONNECTED, PENDING, EXPIRED, FAILED, NOT_CONNECTED,
  */
 data class GatewayConnector(val name: String, val status: ConnectorStatus)
 
-/** [available] is false when the chat has no connector tools. [connectors] is empty then. */
-data class SessionConnectorStatus(val available: Boolean, val connectors: List<GatewayConnector>)
+/**
+ * [available] is false when the chat has no connector tools. [connectors] is empty then. [hidden]
+ * counts the listed connectors left out because their names are not slugs, so no list looks complete
+ * when it is not.
+ */
+data class SessionConnectorStatus(val available: Boolean, val connectors: List<GatewayConnector>, val hidden: Int = 0)
 
 /**
  * The read-only part of the connector calls. Implementations check [GatewayFeature.CONNECTORS_LIST]
