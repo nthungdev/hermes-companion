@@ -1,6 +1,8 @@
 # Release verification report (2026-12-22)
 
-Recommendation: **hold** for public distribution. Candidate `a1d973d9664cd394fb190154e61e6011ffd5815d` passes the automated Android, protocol, contract, token, and release configuration checks, and passes non-destructive Pixel 7 QA with zero crashes or database errors. Public release remains blocked on live authenticated gateway verification, physical Pixel Fold and Wear OS hardware QA, manual TalkBack and Pure Black OLED sign-off, production keystore signing, and the `playwright-core` preview test run.
+Recommendation: **hold** for public distribution. The [follow-up run](#follow-up-run-fold-pixel-7-preview-and-gateway-status-oma-190) on `0a8b5ca6358fef70a0e5d97687df1bd13d8cc6f8` passed the preview browser test and most Pixel 10 Pro Fold and Pixel 7 checks, and reproduced three new defects. Public release remains blocked on authenticated gateway verification, the landscape keyboard defect (Defect 3), physical hinge and posture checks, manual TalkBack and Pure Black OLED sign-off, and production keystore signing. Wear OS is skipped and deferred by the owner.
+
+The sections from "Verification scope" through "Confirmed defects and visual observations" record the earlier run on `a1d973d9664cd394fb190154e61e6011ffd5815d`, except the `Status:` lines under Defects 1 and 2, which report the follow-up run. The "Follow-up run" section and everything after it, including "Release checklist coverage", describe `0a8b5ca6358fef70a0e5d97687df1bd13d8cc6f8`.
 
 ## Verification scope
 
@@ -68,14 +70,18 @@ Device metadata and baseline settings were recorded before installing the candid
 
 No production code was changed in this verification PR. Route the items below to separate follow-up PRs.
 
-### Defect 1: duplicate read-aloud accessibility label (LOW)
+### Defect 1: duplicate read-aloud accessibility label (LOW, fixed in PR #63)
+
+Status: `PASS (live)` on `0a8b5ca`. The Pixel 7 and the Fold cover each report one `Read message aloud` node. The text below describes the earlier candidate.
 
 - Location: [MessageActions.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/MessageActions.kt#L166-L175).
 - Evidence: `IconButton` sets `.semantics { contentDescription = readLabel }` on line 170 and its child `Icon` also sets `contentDescription = readLabel` on line 174. On Pixel 7, `uiautomator` reported two nested nodes with `desc='Read message aloud'` (`[719,862][845,988]` and `[759,902][806,949]`).
 - Reproduction: open any conversation containing a Hermes reply on Pixel 7 and run `uiautomator dump`.
 - Suggested fix (owner: E): set `contentDescription = null` on the nested `Icon`.
 
-### Defect 2: History drawer IME behavior requires two Back presses (LOW)
+### Defect 2: History drawer IME behavior requires two Back presses (LOW, fixed in PR #63)
+
+Status: `PASS (live)` on `0a8b5ca`. Opening History with the keyboard up hides it, and one Back closes the drawer, on the Pixel 7 and the Fold cover. The text below describes the earlier candidate.
 
 - Location: History drawer opened from `Open history` (no explicit `requestFocus` call exists in `ui/sessions/*.kt`).
 - Evidence: logcat recorded `ImeTracker: app.hungnguyen.hermes:92c25d54: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API` when opening History from Tasks, shortening the drawer bounds to `y=1447`. Sending `keyevent 4` once hid the soft keyboard and restored drawer bounds to `y=2337`, leaving the drawer open.
@@ -102,31 +108,141 @@ No production code was changed in this verification PR. Route the items below to
   - Pure Black `selectedSupporting` (`#B4BCFF`) vs `selectedFill`: `7.55:1`.
 - Label: `SIMULATED/ROBOLECTRIC`. The automated test passes because Pure Black separation meets or exceeds Midnight on all three surfaces, but non-text selection separation (`1.35:1` to `1.53:1`) is below `3.0:1`. The owner must inspect Pure Black selection states on a physical OLED panel before approving release.
 
+## Follow-up run: Fold, Pixel 7, preview, and gateway status (`OMA-190`)
+
+### Scope
+
+- Candidate commit: `0a8b5ca6358fef70a0e5d97687df1bd13d8cc6f8` on `main` (includes PR #63).
+- Installed APK: `mobile-debug.apk`, SHA-256 `4cbef8c062e35a73f8a1d787255ca1b248026726ca587129fb650abfc2164443`, `versionName=0.2.0` (`versionCode=2`).
+- Devices: Pixel 10 Pro Fold (`rango`, Android 17, SDK 37, build `CP4A.261205.008.B3`, inner `2076x2152`, cover `1080x2364`, `390dpi`, `fontScale 1.2`) and Pixel 7 (`panther`, Android 17, SDK 37, build `CP4A.261205.008.B2`, `1080x2400`, `420dpi`, `fontScale 1.15`). Both over wireless adb, both in dark mode.
+- Both phones showed `Session ended` for the gateway profile, so every app check used cached history. No prompt was sent and no sign-in was attempted.
+- No emulator was started, no app data was wiped, no credential was changed, and no mutation RPC was sent. No production source changed.
+- Screenshots are not committed. Checks used hierarchy dumps and captures with every non-UI string masked.
+- Labels in this section: `PASS (live)`, `FAIL (defect)`, `SIMULATED` (software posture or window override, or Robolectric and MockWebServer fixtures), `UNTESTED`.
+
+### Commands
+
+| Command | Result | Label |
+| --- | --- | --- |
+| `NODE_PATH=<scratch>/node_modules node design/test-preview.cjs` | Exit 0 in 3 of 3 runs, `Preview checks passed across five widths.` (`playwright-core` 1.66.1, Chrome 159.0.8154.113, Node v26.13.1) | `PASS (live)` |
+| `./android/gradlew -p android :mobile:assembleDebug` (JDK 21) | Exit 0 | `PASS (live)` |
+| `./android/gradlew -p android :core:protocol:test testDebugUnitTest lintDebug`: unit, Compose, and protocol tests | Exit 0. 1,030 tests in 122 suites, 0 failed (`:core:protocol` 227, `:mobile` 588, `:app` 215). | `SIMULATED` |
+| Same run: `lintDebug` | 0 lint errors. Lint's SARIF writer printed a non-fatal stack trace. | `PASS (live)` |
+| `design/build_tokens.py --check`, `design/check_native_tokens.py`, `design/check_gateway.py` | Exit 0 | `PASS (live)` |
+| `./android/gradlew -p android assembleDebug assembleRelease -PallowDebugSigning=true` | Exit 0 | `PASS (live)` |
+| `./scripts/check-release-config.sh` | Exit 0, 9 checks | `PASS (live)` |
+| `python3 -m unittest discover -s scripts/contract`, `scripts/contract/openrpc.py drift` | 12 tests passed, no drift in watched names | `PASS (live)` |
+
+The earlier preview failure was a missing module, not a test failure. `playwright-core` stays outside the repository. To rerun:
+
+```bash
+scratch=$(mktemp -d)
+npm install --prefix "$scratch" playwright-core
+NODE_PATH="$scratch/node_modules" node design/test-preview.cjs
+```
+
+### Pixel 10 Pro Fold
+
+The hinge cannot be moved over adb. Cover checks first ran under `cmd device_state state 0`, which drives the real outer panel but is a software override (`SIMULATED`). Later in the run `dumpsys device_state` reported base state `CLOSED` with no override, meaning the phone had been folded by hand, and the cover checks marked "physical" below were repeated then. No physical hinge transition was observed with a draft open.
+
+| Check | Label | Result |
+| --- | --- | --- |
+| `install -r` over the 2026-12-17 build | `PASS (live)` | Success. Cached sessions were listed after the upgrade. |
+| Cold launch | `PASS (live)` | Inner `COLD`, `1058 ms`. Cover (simulated posture) `COLD`, `809 ms`. |
+| Unfolded layout | `PASS (live)` | Sidebar plus chat pane, one Chat/Tasks control in the sidebar. Tasks, Settings, and Appearance rendered. |
+| Keyboard on the unfolded chat | `FAIL (defect)` | Opens without a tap. See Defect 4. |
+| Cover layout | `PASS (live)`, physical | One top-bar Chat/Tasks control, one `Read message aloud` node, no keyboard on cold launch. |
+| History drawer on the cover | `PASS (live)`, physical | Keyboard did not open and one Back closed the drawer. Closing with the keyboard already up ran under the simulated posture. |
+| Unsent draft across inner, cover, inner, cover | `SIMULATED` | Draft preserved. Swipe up resumed the app after each simulated fold. |
+| Physical hinge transition, half-open, tabletop, split screen | `UNTESTED` | |
+| Settings round-trip | `PASS (live)` inner, `SIMULATED` cover | Draft preserved. Scroll position `UNTESTED` on the Fold because the inner transcript was too short. |
+| Rotation, inner | `PASS (live)` | Draft preserved, no crash. |
+| Rotation, cover landscape | `FAIL (defect)` | Keyboard cannot be dismissed, reproduced on the physically closed phone. See Defect 3. |
+| Logcat | `PASS (live)` | From `19:47:11`: 0 `AndroidRuntime`, `SQLiteDatabase`, `SQLiteLog`, or `Room` errors, and 0 app entries in the crash buffer. |
+
+### Pixel 7
+
+| Check | Label | Result |
+| --- | --- | --- |
+| `install -r` and cold launch | `PASS (live)` | Success, `COLD`, `1115 ms`, no keyboard. |
+| PR #63 read-aloud label | `PASS (live)` | One `Read message aloud` node. |
+| PR #63 drawer keyboard and Back | `PASS (live)` | From Chat and from Tasks. |
+| `font_scale 1.4`: Chat, Tasks, Settings, Appearance | `PASS (live)` | No crash. `No artwork` wraps to two lines and stays readable. |
+| `font_scale 1.3` and `1.4`: History drawer | `FAIL (defect)` | `Retry` wraps. See Defect 5. |
+| Reduce motion (app setting) | `PASS (live)` | Turned on, persisted across a restart, tabs and drawer worked, turned off again. The visual motion difference was not measured. |
+| Pure Black | `PASS (live)` for rendered pixels | User bubble (`selectedFill` `#252957`) on `#000000` measured `1.53:1` and is distinguishable in the capture. Selected rows on sidebar and panel surfaces were not on screen. Visibility on the OLED panel by eye is `UNTESTED`. |
+| Settings round-trip with draft and scroll | `SIMULATED` | Same position and draft preserved in a `wm size 1080x1500` window with the keyboard hidden. |
+| Rotation to landscape | `FAIL (defect)` | See Defect 3. |
+| Logcat | `PASS (live)` | 0 matching errors and 0 app entries in the crash buffer. The main buffer had rotated; the final read starts at `20:03:50` and covers a pass through Chat, History, Tasks, Settings, and Appearance. |
+
+### Read-only gateway check
+
+Both phones point at the same gateway. The URL was read into memory and not printed or stored.
+
+| Check | Label | Result |
+| --- | --- | --- |
+| Public `GET /api/status`, no credentials | `PASS (live)` | HTTP 200. `version` 1.0.3, `release_date` 2026.9.24, `gateway_running` true, `auth_required` true. |
+| Authenticated protocol and capability inspection | `UNTESTED` | Both sessions had ended. All 7 rows stay `Unverified`. |
+
+### New defects
+
+No production code changed. Route each to its own fix PR.
+
+#### Defect 3: keyboard cannot be dismissed in short landscape (MEDIUM)
+
+- Location: [HermesMobileRoot.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/HermesMobileRoot.kt#L505-L512) and `workspaceNavPlacementFor` in [AdaptiveLayout.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/adaptive/AdaptiveLayout.kt#L58).
+- Reproduction: on the Pixel 7, or the Fold cover, open Chat in portrait and rotate to landscape. The composer takes focus and the keyboard opens. Press Back or use the back gesture.
+- Result: the keyboard hides and the app requests it again. Pixel 7 logcat shows `HIDE_SOFT_INPUT_REQUEST_HIDE_WITH_CONTROL` (`fromUser true`), then `SHOW_SOFT_INPUT_BY_INSETS_API` (`fromUser false`) 451 ms later. Chat/Tasks, History, the chat header, and the transcript stay off screen until the phone returns to portrait.
+- Likely cause, inferred from code and not yet proven by a test: keyboard visibility feeds `workspaceNavPlacementFor`. A visible keyboard in a short window selects `HIDDEN` and one pane. Hiding it restores two panes, the focused composer moves between containers, and its input session restarts.
+- Suggested fix: choose the pane count without reading keyboard visibility, hide only the navigation chrome, and add a Compose test that dismisses the keyboard in a short expanded window.
+
+#### Defect 4: unfolded Fold opens the keyboard without a tap (LOW)
+
+- Location: not identified. The only explicit composer focus calls are in `ChatScreen.kt`, at [line 437](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatScreen.kt#L437) and [line 951](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatScreen.kt#L951), and no action in these reproductions should reach either one.
+- Reproduction: unfold, force-stop the app, and launch it from the launcher intent. The composer is focused and the keyboard covers more than a third of the screen. It reproduced on every inner-display cold launch, including after dismissing the keyboard first. It also appeared once on returning from Settings, and once on a simulated unfold with a previously focused composer. It did not appear on the Pixel 7 or the cover.
+
+#### Defect 5: History drawer `Retry` wraps at large text (LOW, accessibility)
+
+- Location: the status row in [ProjectAndDetailsComponents.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/sessions/ProjectAndDetailsComponents.kt#L370-L389). The label takes its full width before the button is measured.
+- Reproduction: on the Pixel 7 set `font_scale` to `1.4` while offline with cached history and open History. `Retry` renders one letter per line. Its bounds were `103x62 px` at `1.15`, `84x142 px` at `1.3`, and `36x385 px` at `1.4`.
+- Suggested fix: give the status label `Modifier.weight(1f)` or use `FlowRow`.
+
+#### Observations
+
+- Unsent drafts live in memory only ([ChatLocalUiState.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatLocalUiState.kt)), so process death discards them. This matches the code. The owner can decide whether drafts should persist.
+- The palette split in [Observation 3](#observation-3-materialtheme-vs-hermesthemeroles-hue-split-non-blocking-follow-up) is visibly jarring on the unfolded display in dark mode: the charcoal sidebar sits directly against the navy chat pane, with a mauve selection pill and lilac `New chat` beside the indigo send button. The Appearance preview also draws a purple user bubble while real bubbles are navy. Only the default Hermes preset is affected, because `resolveHermesRoles` derives roles from the color scheme for other presets. Recommended follow-up PR: map the Hermes preset's Material `ColorScheme` onto the design tokens in `HermesColorSchemes.kt`, without touching the 206 call sites. Light mode was not inspected on a device.
+
+### Device state after the run
+
+- Pixel 7: `1080x2400`, `420dpi`, `font_scale 1.15`, `accelerometer_rotation=0`, `user_rotation=0`, night mode on, `animator_duration_scale` unset, Pure black off, Reduce motion off, home screen.
+- Fold: `font_scale 1.2`, `accelerometer_rotation=0`, `user_rotation=0`, night mode on, `animator_duration_scale 1.0`, no `device_state` override, home screen. It started the run unfolded and was folded by hand during it.
+- Both phones keep the candidate debug build. Test drafts were deleted.
+
 ## Release checklist coverage
 
 | Checklist area | Status | Label |
 | --- | --- | --- |
-| Automated unit, Compose, protocol, contract, token, and release-config checks | Complete except preview test | `PASS (verified)` / `SIMULATED/ROBOLECTRIC` |
-| Pixel 7 non-destructive QA (cold launch, Chat, Tasks, History, Settings, Appearance, rotation, resize, logcat) | Complete | `PASS (verified)` |
-| True Android dual-app split screen | Not run via CLI (`set-windowing-mode` removed in Android 17) | `UNTESTED` |
-| Node preview browser test (`node design/test-preview.cjs`) | Missing `playwright-core` | `UNTESTED` |
-| Live authenticated gateway 7-row capability matrix (`docs/smoke-test.md`) | No test credentials authorized | `UNTESTED` |
-| Physical Pixel Fold (cover, unfolded, hinge posture) | Hardware unavailable | `UNTESTED` |
-| Physical Wear OS watches (`408x408`, `456x456`, live Data Layer, mic/TTS) | Hardware unavailable | `UNTESTED` |
-| Manual TalkBack / assistive tech walkthrough and Pure Black OLED sign-off | Owner review required | `UNTESTED` |
+| Unit, Compose, and protocol tests | Passed on `0a8b5ca` | `SIMULATED` |
+| Lint, token, contract, release configuration, and release build checks | Passed on `0a8b5ca` | `PASS (live)` |
+| Node preview browser test | Passed, local HTML and sample data only | `PASS (live)` |
+| Pixel 7 non-destructive QA | Partial: Defects 3 and 5 open, Settings round-trip simulated, Pure Black on the OLED panel not judged | `PASS (live)` / `FAIL (defect)` / `SIMULATED` / `UNTESTED` |
+| Pixel 10 Pro Fold cover and unfolded | Partial: Defects 3 and 4 open, draft continuity across fold simulated, scroll position not tested | `PASS (live)` / `FAIL (defect)` / `SIMULATED` / `UNTESTED` |
+| Physical hinge transition, tabletop, split screen | Not run | `UNTESTED` |
+| Public gateway status | Passed, public endpoint only; authenticated checks not run | `PASS (live)` |
+| Authenticated gateway 7-row capability matrix | No signed-in session | `UNTESTED` |
+| Physical Wear OS watches | Skipped / deferred by owner | `UNTESTED` |
+| Manual TalkBack and Pure Black OLED sign-off | Owner review required | `UNTESTED` |
 
 ## Remaining blockers and owner-only items
 
-1. **Live authenticated gateway verification (7 rows in [execution-tracker.md](execution-tracker.md#gateway-verification))**: no test credentials were authorized for this run. Keep all 7 rows `Unverified` until an authorized test gateway is exercised with [smoke-test.md](smoke-test.md).
-2. **Physical Pixel Fold and Wear OS hardware QA**: verify cover/unfolded/hinge posture transitions, small phone width, and both `408x408` and `456x456` Wear OS round watches with live Data Layer sync, microphone input, and TTS playback.
-3. **Manual TalkBack and Pure Black OLED sign-off**: complete a spoken navigation walkthrough (after fixing Defect 1 if desired) and confirm Pure Black `selectedFill` visibility (`1.35:1` to `1.53:1`) on OLED hardware.
-4. **Avatar distribution rights (`OMA-191`)**: resolve licensing/distribution rights for `design/preview/hermes-avatar.png` before bundling any copy in a public build. `design/check_native_tokens.py` confirms no copy is bundled in the Android modules today.
-5. **Production release keystore signing**: follow [release-and-signing.md](release-and-signing.md) before distribution. This verification built release APKs with `-PallowDebugSigning=true` for local inspection only.
-6. **Node preview browser test**: install or make `playwright-core` resolvable and run `node design/test-preview.cjs`.
-7. **Deferred scope (not holding up core chat)**:
-   - Milestone 4 (`OMA-189`, Assignment J: optional routines, attachments, skills, and connectors) remains deferred until live gateway grants are confirmed.
-   - Milestone 6 (`OMA-192`: Apple clients) remains exploration only.
+1. **Sign in and verify the gateway.** On one phone open Settings, tap **Sign in again**, then run [smoke-test.md](smoke-test.md). For Project history, open History and confirm that projects and their sessions list. Scoped chat creation, rename, and archive/restore change gateway data, so run them on a disposable chat. Routines, attachments, skills, and connectors have no client until Assignment J, so those three rows cannot be verified from the app.
+2. **Fix Defect 3** before public release. Defects 4 and 5 are low severity.
+3. **Physical posture checks**: fold and unfold by hand with a draft and the keyboard open, half-open and tabletop posture, split screen, and microphone and TTS input on a phone.
+4. **Manual TalkBack and Pure Black OLED sign-off.**
+5. **Avatar distribution rights (`OMA-191`)** for `design/preview/hermes-avatar.png`.
+6. **Production release keystore signing** per [release-and-signing.md](release-and-signing.md).
+7. **Deferred scope**: Wear OS hardware QA (skipped / deferred by owner), Milestone 4 (`OMA-189`), and Milestone 6 (`OMA-192`).
 
 ## Release decision
 
-**Hold** for public release until items 1 through 6 above are cleared or explicitly waived by the owner. Internal core-only testing of candidate `a1d973d9664cd394fb190154e61e6011ffd5815d` on Pixel 7 can proceed.
+**Hold** for public release until items 1 through 6 above are cleared or explicitly waived by the owner. Internal core-only testing on both phones can proceed, keeping them in portrait while typing.
