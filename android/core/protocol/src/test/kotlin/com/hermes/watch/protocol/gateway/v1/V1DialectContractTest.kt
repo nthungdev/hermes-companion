@@ -275,6 +275,34 @@ class V1DialectContractTest {
         dialect.decodeRoutineRemoval(result("rpc/cron.manage.remove.json"), "job-fixture-2")
     }
 
+    /**
+     * Attachment requests and acknowledgements. A session authority answers `image.attach_bytes` with
+     * its canonical result, and takes the image back in the canonical `prompt.submit`.
+     */
+    @Test
+    fun attachmentRequestsAndResultsMatchThe103Contract() {
+        val file = dialect.attachDocument("sess-fixture-1", "agenda.txt", "text/plain", "hi".toByteArray())
+        val image = dialect.attachImage("sess-fixture-1", "trail.png", byteArrayOf(1, 2, 3))
+        assertEquals("file.attach", file.method)
+        assertEquals("image.attach_bytes", image.method)
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("method/file.attach", "params"), file.params!!))
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("canonical/image.attach_bytes", "params"), image.params!!))
+        assertEquals(
+            emptyList<String>(),
+            SchemaCheck.violations(contract.schema("method/file.attach", "result"), result("rpc/file.attach.json")!!),
+        )
+        assertEquals(
+            emptyList<String>(),
+            SchemaCheck.violations(contract.schema("canonical/image.attach_bytes", "result"), result("rpc/image.attach_bytes.json")!!),
+        )
+        val document = dialect.decodeDocumentAttachment(result("rpc/file.attach.json"), "sess-fixture-1")
+        assertEquals("@file:attachments/agenda.txt", document.reference)
+        val staged = dialect.decodeImageAttachment(result("rpc/image.attach_bytes.json"), "sess-fixture-1", "trail.png")
+        assertEquals("image/png", staged.mimeType)
+        val submit = dialect.submitPrompt("sess-fixture-1", "hi", null, submissionId = "sub-1", images = listOf(staged))
+        assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("canonical/prompt.submit", "params"), submit.params!!))
+    }
+
     /** The phone and watch modules talk to the gateway only through the root package. */
     @Test
     fun appModulesNeverImportADialect() {

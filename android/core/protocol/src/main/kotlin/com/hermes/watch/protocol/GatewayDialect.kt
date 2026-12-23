@@ -63,11 +63,28 @@ internal interface GatewayDialect {
     /** Throws [GatewayException] unless [result] confirms that [jobId] was removed. */
     fun decodeRoutineRemoval(result: JsonElement?, jobId: String)
 
+    /** `file.attach` with the bytes inline. A phone path means nothing to the gateway, so none is sent. */
+    fun attachDocument(sessionId: String, name: String, mimeType: String, bytes: ByteArray): RpcCall
+
+    /** Throws [GatewayException] unless [result] acknowledges the file with an `@file:` reference. */
+    fun decodeDocumentAttachment(result: JsonElement?, sessionId: String): StagedDocument
+
+    fun attachImage(sessionId: String, name: String, bytes: ByteArray): RpcCall
+
+    /** Throws [GatewayException] unless [result] acknowledges the image with its path and type. */
+    fun decodeImageAttachment(result: JsonElement?, sessionId: String, name: String): StagedImage
+
     /**
      * [submissionId] is set only on a gateway with a session authority, which requires one per prompt
      * as its idempotency key. An older dispatcher refuses the key.
      */
-    fun submitPrompt(sessionId: String, text: String, model: String?, submissionId: String? = null): RpcCall
+    fun submitPrompt(
+        sessionId: String,
+        text: String,
+        model: String?,
+        submissionId: String? = null,
+        images: List<StagedImage> = emptyList(),
+    ): RpcCall
 
     /**
      * The new turn's id, or null when the result has none and the id arrives in the first turn event

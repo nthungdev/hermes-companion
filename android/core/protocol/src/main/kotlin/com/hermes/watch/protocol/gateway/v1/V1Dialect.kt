@@ -1,6 +1,7 @@
 package com.hermes.watch.protocol.gateway.v1
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.AttachmentRules
 import com.hermes.watch.protocol.DialectHandshake
 import com.hermes.watch.protocol.GatewayDialect
 import com.hermes.watch.protocol.GatewayException
@@ -17,6 +18,8 @@ import com.hermes.watch.protocol.RpcCall
 import com.hermes.watch.protocol.RuntimeDescription
 import com.hermes.watch.protocol.SessionMutationReceipt
 import com.hermes.watch.protocol.SessionSummary
+import com.hermes.watch.protocol.StagedDocument
+import com.hermes.watch.protocol.StagedImage
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.WireApproval
 import com.hermes.watch.protocol.WireTurnEvent
@@ -33,6 +36,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.Base64
 
 /**
  * The Hermes 1.0.x gateway contract, as pinned in `contract/v1/openrpc-pinned.json`:
@@ -317,9 +321,79 @@ internal object V1Dialect : GatewayDialect {
     private fun malformed(method: String) = GatewayException.Malformed("$method returned a malformed result")
 
     /** 1.0.3 rejects a per-prompt model, so [model] is not sent. */
-    override fun submitPrompt(sessionId: String, text: String, model: String?, submissionId: String?) = RpcCall(
+    override fun attachDocument(sessionId: String, name: String, mimeType: String, bytes: ByteArray) = RpcCall(
+        V1Names.FILE_ATTACH,
+        JsonObject(
+            mapOf(
+                "session_id" to JsonPrimitive(sessionId),
+                "name" to JsonPrimitive(name),
+                "data_url" to JsonPrimitive("data:$mimeType;base64,${base64(bytes)}"),
+            ),
+        ),
+    )
+
+    override fun decodeDocumentAttachment(result: JsonElement?, sessionId: String): StagedDocument {
+        val method = V1Names.FILE_ATTACH
+        val body = acknowledged(result, method)
+        // The reference goes into the prompt text, so only a single `@file:` line is taken from the server.
+        val reference = string(body, "ref_text", method)
+        if (!reference.startsWith(FILE_REF) || reference.length == FILE_REF.length || !isOneLine(reference)) {
+            throw malformed(method)
+        }
+        return StagedDocument(sessionId, AttachmentRules.displayName(string(body, "name", method)), reference)
+    }
+
+    override fun attachImage(sessionId: String, name: String, bytes: ByteArray) = RpcCall(
+        V1Names.IMAGE_ATTACH_BYTES,
+        JsonObject(
+            mapOf(
+                "session_id" to JsonPrimitive(sessionId),
+                "content_base64" to JsonPrimitive(base64(bytes)),
+                "filename" to JsonPrimitive(name),
+            ),
+        ),
+    )
+
+    override fun decodeImageAttachment(result: JsonElement?, sessionId: String, name: String): StagedImage {
+        val method = V1Names.IMAGE_ATTACH_BYTES
+        val body = acknowledged(result, method)
+        val path = string(body, "path", method)
+        val mime = string(body, "mime", method)
+        if (!isOneLine(path) || mime !in AttachmentRules.IMAGE_TYPES) throw malformed(method)
+        return StagedImage(sessionId, name, path, mime)
+    }
+
+    /** `attached: true`, or the upload did not happen. */
+    private fun acknowledged(result: JsonElement?, method: String): JsonObject {
+        val body = result as? JsonObject ?: throw malformed(method)
+        return when (boolean(body, "attached", method)) {
+            true -> body
+            false -> throw GatewayException.Rejected("$method did not attach the file")
+            null -> throw malformed(method)
+        }
+    }
+
+    private fun isOneLine(value: String) = value.length <= MAX_REFERENCE_CHARS && value.none { it.isISOControl() }
+
+    private fun base64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+    override fun submitPrompt(
+        sessionId: String,
+        text: String,
+        model: String?,
+        submissionId: String?,
+        images: List<StagedImage>,
+    ) = RpcCall(
         V1Names.PROMPT_SUBMIT,
-        encode(PromptSubmitParams.serializer(), PromptSubmitParams(sessionId, text, submissionId)),
+        encode(
+            PromptSubmitParams.serializer(),
+            PromptSubmitParams(
+                sessionId,
+                text,
+                submissionId,
+                images.map { PromptAttachment(it.path, it.mimeType) }.takeIf { it.isNotEmpty() },
+            ),
+        ),
     )
 
     override fun decodeTurnId(result: JsonElement?): String? {
@@ -475,6 +549,8 @@ internal object V1Dialect : GatewayDialect {
 
     private const val STATUS_ERROR = "error"
     private const val STATUS_INTERRUPTED = "interrupted"
+    private const val FILE_REF = "@file:"
+    private const val MAX_REFERENCE_CHARS = 2048
 
     /** Throws "Malformed [method] result" when [result] does not decode. */
     private fun <T> decodeResult(method: String, serializer: KSerializer<T>, result: JsonElement?): T = try {

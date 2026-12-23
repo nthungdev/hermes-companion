@@ -17,7 +17,7 @@ import kotlinx.serialization.Serializable
  * - [TransportMode.HTTP_SSE]: the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`)
  *   or OpenAI-compatible `/v1/chat/completions`. Interactive approvals are unavailable in this mode.
  */
-interface HermesGatewayClient : ProjectOperations, RoutineOperations {
+interface HermesGatewayClient : ProjectOperations, RoutineOperations, AttachmentOperations {
     /** Current connection state. */
     val connectionState: StateFlow<ConnectionState>
 
@@ -69,6 +69,20 @@ interface HermesGatewayClient : ProjectOperations, RoutineOperations {
 
     /** Submits [text] to [sessionId] and returns the turn id. Progress arrives on [events]. */
     suspend fun submitPrompt(sessionId: String, text: String, model: String? = null): String
+
+    /**
+     * [submitPrompt] with images staged in [sessionId]. Throws [GatewayException.NotSent] without
+     * sending anything when an image belongs to another session or the connection cannot carry it.
+     */
+    suspend fun submitPromptWithImages(
+        sessionId: String,
+        text: String,
+        images: List<StagedImage>,
+        model: String? = null,
+    ): String {
+        if (images.isNotEmpty()) throw GatewayException.NotSent("This connection cannot send images")
+        return submitPrompt(sessionId, text, model)
+    }
 
     /** Re-attaches to [sessionId] after a reconnect or process restart and replays missed events. */
     suspend fun resumeSession(sessionId: String)

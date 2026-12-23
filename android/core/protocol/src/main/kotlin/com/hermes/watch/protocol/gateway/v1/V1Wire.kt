@@ -24,6 +24,8 @@ internal object V1Names {
     const val PROJECT_SESSIONS = "projects.project_sessions"
     const val SESSION_MUTATE = "session.mutate"
     const val CRON_MANAGE = "cron.manage"
+    const val FILE_ATTACH = "file.attach"
+    const val IMAGE_ATTACH_BYTES = "image.attach_bytes"
 
     /** The server request that asks for a tool approval. */
     const val APPROVAL = "approval"
@@ -95,7 +97,12 @@ internal data class PromptSubmitParams(
     @SerialName("session_id") val sessionId: String,
     val text: String,
     @SerialName("submission_id") val submissionId: String? = null,
+    /** Only a session authority takes these, in its canonical `prompt.submit` shape. */
+    val attachments: List<PromptAttachment>? = null,
 )
+
+@Serializable
+internal data class PromptAttachment(val path: String, val mime: String)
 
 /** No turn id: it arrives in `message.start`. */
 @Serializable

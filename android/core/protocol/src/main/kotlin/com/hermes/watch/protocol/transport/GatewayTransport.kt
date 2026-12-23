@@ -23,7 +23,10 @@ interface TransportListener {
 }
 
 /** One way of talking to a Hermes gateway. [com.hermes.watch.protocol.DefaultHermesGatewayClient] picks one. */
-interface GatewayTransport : com.hermes.watch.protocol.ProjectOperations, com.hermes.watch.protocol.RoutineOperations {
+interface GatewayTransport :
+    com.hermes.watch.protocol.ProjectOperations,
+    com.hermes.watch.protocol.RoutineOperations,
+    com.hermes.watch.protocol.AttachmentOperations {
     val mode: TransportMode
 
     /** Opens the connection and completes the handshake. Throws [com.hermes.watch.protocol.GatewayException]. */
@@ -43,6 +46,16 @@ interface GatewayTransport : com.hermes.watch.protocol.ProjectOperations, com.he
     suspend fun createSession(title: String?): String
 
     suspend fun submitPrompt(sessionId: String, text: String, model: String?): String
+
+    suspend fun submitPromptWithImages(
+        sessionId: String,
+        text: String,
+        images: List<com.hermes.watch.protocol.StagedImage>,
+        model: String?,
+    ): String {
+        if (images.isNotEmpty()) throw com.hermes.watch.protocol.GatewayException.NotSent("This connection cannot send images")
+        return submitPrompt(sessionId, text, model)
+    }
 
     suspend fun resumeSession(sessionId: String)
 
@@ -69,6 +82,8 @@ data class ClientIdentity(
 data class TransportTimings(
     val requestTimeoutMs: Long = 15_000,
     val handshakeTimeoutMs: Long = 10_000,
+    /** An upload of several megabytes needs longer than an ordinary request. */
+    val uploadTimeoutMs: Long = 120_000,
     val reconnectBaseDelayMs: Long = 1_000,
     val reconnectMaxDelayMs: Long = 30_000,
     val maxReconnectAttempts: Int = Int.MAX_VALUE,

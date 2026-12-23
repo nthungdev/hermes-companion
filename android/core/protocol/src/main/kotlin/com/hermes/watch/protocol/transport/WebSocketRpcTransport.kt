@@ -2,6 +2,8 @@ package com.hermes.watch.protocol.transport
 
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
+import com.hermes.watch.protocol.AttachmentKind
+import com.hermes.watch.protocol.AttachmentRules
 import com.hermes.watch.protocol.AuthRequiredException
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.GatewayConfig
@@ -25,6 +27,8 @@ import com.hermes.watch.protocol.RpcCall
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
+import com.hermes.watch.protocol.StagedDocument
+import com.hermes.watch.protocol.StagedImage
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
@@ -37,10 +41,13 @@ import com.hermes.watch.protocol.rpc.RpcInbound
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.utf8Size
 import kotlinx.serialization.json.JsonArray
@@ -126,6 +133,7 @@ class WebSocketRpcTransport internal constructor(
     /** Request ids dropped when their socket closed, so a late answer gets a clear error. Guarded by [emitLock]. */
     private val expiredApprovals = BoundedLruMap<String, Unit>(64)
     private val emitLock = Any()
+    private val uploads = Mutex()
 
     @Volatile private var conn: Connection? = null
     @Volatile private var closedByUser = false
@@ -279,6 +287,7 @@ class WebSocketRpcTransport internal constructor(
                 approvalsSupported,
                 replayEpoch = epoch,
                 replayGeneration = gen,
+                features = GatewayFeatures(sessionAuthority = c.sessionAuthority),
             )
         } catch (e: Throwable) {
             discard(c, e.message ?: "Handshake failed")
@@ -744,7 +753,7 @@ class WebSocketRpcTransport internal constructor(
 
     override suspend fun createSession(title: String?): String {
         val c = current()
-        val result = rawCall(c, dialect.createSession(title), null)
+        val result = rawCall(c, dialect.createSession(title), inline = null)
         val sessionId = dialect.decodeCreatedSession(result)
         // Creating a session subscribes this socket to it.
         c.subscribed += sessionId
@@ -764,12 +773,28 @@ class WebSocketRpcTransport internal constructor(
     private suspend fun ensureSubscribed(c: Connection, sessionId: String): Boolean {
         if (!c.sessionAuthority || sessionId in c.subscribed) return false
         val call = dialect.subscribe(sessionId) ?: return false
-        recordGeneration(sessionId, rawCall(c, call, null))
+        recordGeneration(sessionId, rawCall(c, call, inline = null))
         c.subscribed += sessionId
         return true
     }
 
-    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
+    override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String =
+        submit(sessionId, text, model, emptyList())
+
+    override suspend fun submitPromptWithImages(
+        sessionId: String,
+        text: String,
+        images: List<StagedImage>,
+        model: String?,
+    ): String {
+        if (images.isNotEmpty()) {
+            if (images.any { it.sessionId != sessionId }) throw GatewayException.NotSent("An image belongs to another chat")
+            if (!hasAttachFeature(GatewayFeature.IMAGE_ATTACH)) throw GatewayException.NotSent("This gateway cannot take images")
+        }
+        return submit(sessionId, text, model, images)
+    }
+
+    private suspend fun submit(sessionId: String, text: String, model: String?, images: List<StagedImage>): String {
         val turn = InFlightTurn(sessionId)
         synchronized(emitLock) {
             inFlight = turn
@@ -782,7 +807,7 @@ class WebSocketRpcTransport internal constructor(
             // An authority needs a fresh submission id per prompt: its idempotency key.
             val submissionId = if (c.sessionAuthority) java.util.UUID.randomUUID().toString() else null
             val result = try {
-                rawCall(c, dialect.submitPrompt(sessionId, text, model, submissionId), null)
+                rawCall(c, dialect.submitPrompt(sessionId, text, model, submissionId, images), inline = null)
             } catch (e: GatewayException.Refused) {
                 // The authority may have dropped the subscription (permission_denied): resume again next time.
                 c.subscribed -= sessionId
@@ -976,7 +1001,7 @@ class WebSocketRpcTransport internal constructor(
 
     override suspend fun cancelTurn(sessionId: String) {
         val generation = synchronized(emitLock) { executionGenerations.get(sessionId) }
-        recordGeneration(sessionId, rawCall(current(), dialect.cancel(sessionId, generation), null))
+        recordGeneration(sessionId, rawCall(current(), dialect.cancel(sessionId, generation), inline = null))
     }
 
     override suspend fun listProjects(): GatewayOpResult<List<GatewayProject>> = projectOperation(
@@ -1072,6 +1097,67 @@ class WebSocketRpcTransport internal constructor(
         is GatewayOpResult.Ok -> error("Mutation failure mapper cannot produce success")
     }
 
+    override suspend fun attachDocument(
+        sessionId: String,
+        name: String,
+        mimeType: String?,
+        bytes: ByteArray,
+    ): GatewayOpResult<StagedDocument> {
+        val fileName = AttachmentRules.displayName(name)
+        val type = AttachmentRules.documentType(fileName, mimeType)
+        if (type == null || AttachmentRules.rejection(AttachmentKind.DOCUMENT, fileName, mimeType, bytes) != null) {
+            return GatewayOpResult.Malformed
+        }
+        return attach(GatewayFeature.FILE_ATTACH, sessionId, { dialect.attachDocument(sessionId, fileName, type, bytes) }) {
+            dialect.decodeDocumentAttachment(it, sessionId)
+        }
+    }
+
+    override suspend fun attachImage(sessionId: String, name: String, bytes: ByteArray): GatewayOpResult<StagedImage> {
+        val fileName = AttachmentRules.displayName(name)
+        if (AttachmentRules.rejection(AttachmentKind.IMAGE, fileName, null, bytes) != null) return GatewayOpResult.Malformed
+        return attach(GatewayFeature.IMAGE_ATTACH, sessionId, { dialect.attachImage(sessionId, fileName, bytes) }) {
+            dialect.decodeImageAttachment(it, sessionId, fileName)
+        }
+    }
+
+    /** One upload at a time, so queued frames stay under the socket's send limit. */
+    private suspend fun <T> attach(
+        feature: GatewayFeature,
+        sessionId: String,
+        rpc: () -> RpcCall,
+        decode: (JsonElement?) -> T,
+    ): GatewayOpResult<T> {
+        if (sessionId.isBlank()) return GatewayOpResult.Malformed
+        if (!hasAttachFeature(feature)) return GatewayOpResult.Unavailable
+        return uploads.withLock {
+            var used: Connection? = null
+            try {
+                val c = current().also { used = it }
+                ensureSubscribed(c, sessionId)
+                val answer = withTimeoutOrNull(timings.uploadTimeoutMs) {
+                    // A cancelled upload can still be queued, and two large frames overflow the send
+                    // queue, which closes the socket. The wait shares the upload's time limit.
+                    while (c.ws.queueSize() > 0) delay(QUEUE_POLL_MS)
+                    decode(rawCall(c, rpc(), timings.uploadTimeoutMs, inline = null))
+                } ?: throw GatewayException("The upload timed out")
+                GatewayOpResult.Ok(answer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val failure = mapProjectFailure<T>(e)
+                // The authority may have dropped the subscription (permission_denied): resume again next time.
+                if (failure == GatewayOpResult.Denied) used?.subscribed?.remove(sessionId)
+                failure
+            }
+        }
+    }
+
+    private fun hasAttachFeature(feature: GatewayFeature): Boolean = GatewayFeatures(
+        capabilities = runtime.capabilities,
+        sessionAuthority = conn?.sessionAuthority == true,
+    ).has(feature)
+
     private suspend fun <T> projectOperation(
         feature: GatewayFeature,
         rpc: () -> RpcCall,
@@ -1108,9 +1194,14 @@ class WebSocketRpcTransport internal constructor(
         ?: throw GatewayException("Not connected")
 
     /** Sends [rpc] and decodes its result with the dialect's [decode], which throws on a malformed result. */
-    private suspend fun <T> call(c: Connection, rpc: RpcCall, decode: (JsonElement?) -> T): T = decode(rawCall(c, rpc, null))
+    private suspend fun <T> call(c: Connection, rpc: RpcCall, decode: (JsonElement?) -> T): T = decode(rawCall(c, rpc, inline = null))
 
-    private suspend fun rawCall(c: Connection, rpc: RpcCall, inline: ((JsonElement?) -> Unit)?): JsonElement? {
+    private suspend fun rawCall(
+        c: Connection,
+        rpc: RpcCall,
+        timeoutMs: Long = timings.requestTimeoutMs,
+        inline: ((JsonElement?) -> Unit)?,
+    ): JsonElement? {
         val (method, params) = rpc
         val id = nextId.getAndIncrement()
         val deferred = CompletableDeferred<JsonElement?>()
@@ -1119,7 +1210,7 @@ class WebSocketRpcTransport internal constructor(
             if (!c.ws.send(JsonRpcCodec.encodeRequest(id, method, params))) {
                 throw GatewayException("Could not send $method: socket closed")
             }
-            val outcome = withTimeoutOrNull(timings.requestTimeoutMs) {
+            val outcome = withTimeoutOrNull(timeoutMs) {
                 try {
                     Result.success(deferred.await())
                 } catch (e: GatewayException) {
@@ -1164,6 +1255,7 @@ class WebSocketRpcTransport internal constructor(
         private val FIELD_NAME = Regex("[A-Za-z0-9_.\\[\\]]+")
         private const val CLOSE_TOO_BIG = 1009
         private const val CLOSE_POLICY = 1008
+        private const val QUEUE_POLL_MS = 20L
 
         /** Upgrade responses that suggest the WebSocket endpoint does not exist on this server. */
         val FALLBACK_CODES = setOf(400, 404, 405, 426, 501)

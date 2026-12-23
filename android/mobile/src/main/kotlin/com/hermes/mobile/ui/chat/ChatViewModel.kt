@@ -7,6 +7,7 @@ import com.hermes.mobile.config.ShareIntentParser
 import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.data.GatewayProfileScope
+import com.hermes.mobile.data.MobileAttachments
 import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.gatewayScope
 import com.hermes.mobile.data.normalizeQuickPrompts
@@ -53,6 +54,8 @@ import com.hermes.watch.protocol.WatchSyncContract
 import kotlinx.coroutines.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
@@ -101,6 +104,8 @@ data class ChatUiState(
     val sessionTitle: String? = null,
     val messages: List<ChatMessage> = emptyList(),
     val draftPrompt: String = "",
+    /** Files sent with a prompt in this view, keyed by message ID. Not saved with the history. */
+    val messageAttachments: Map<String, List<ChatAttachment>> = emptyMap(),
     val quickPrompts: List<String> = emptyList(),
     val liveTurn: LiveTurnUi? = null,
     val submitting: Boolean = false,
@@ -166,6 +171,11 @@ class ChatViewModel internal constructor(
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
     private var messageCounter = 0
+    private val attachmentGateway = gateway as? MobileAttachments
+    /** A session being created so a file can be staged before the first prompt. */
+    private var stagingSession: Deferred<String>? = null
+    /** A session created for staging that no prompt has named yet. */
+    private var untitledSessionId: String? = null
     private var submission: Job? = null
     private var cancellation: Job? = null
     private var sessionLoad: Job? = null
@@ -226,6 +236,9 @@ class ChatViewModel internal constructor(
     private val chatActivity = ChatActivity(activityTracker) { request, decision ->
         profile.runForProfile { gateway.respondToApproval(request, decision) }
     }
+
+    /** Files staged for the next prompt. Declared after the state it reads and before any reset. */
+    val attachments = ComposerAttachments(viewModelScope, attachmentGateway, ::sessionForStaging)
 
     init {
         viewModelScope.launch {
@@ -366,6 +379,27 @@ class ChatViewModel internal constructor(
                 _state.update { it.copy(loadingSession = false, errorMessage = "Could not read saved chat") }
             }
         }
+    }
+
+    /** The session the next prompt goes to, creating one for a new chat. */
+    private suspend fun sessionForStaging(): String {
+        check(profileReady)
+        val target = ChatGateway(configStore.settings.first())
+        check(sessionGateway == null || sessionGateway == target) { "Start a new chat for this gateway profile" }
+        _state.value.sessionId?.let { return it }
+        val scope = profile
+        // Owned by the view model, so removing one chip does not abandon the session the others need.
+        val creation = stagingSession?.takeUnless { it.isCompleted } ?: viewModelScope.async {
+            clearSelection?.join()
+            val id = scope.runForProfile { gateway.createSession(null) }
+            ensureActive()
+            sessionSummary = SessionSummary(id, null, null, null)
+            sessionGateway = target
+            untitledSessionId = id
+            _state.update { it.copy(sessionId = id) }
+            id
+        }.also { stagingSession = it }
+        return creation.await()
     }
 
     fun onDraftChange(value: String) {
@@ -546,12 +580,13 @@ class ChatViewModel internal constructor(
 
     fun canSendPrompt(overrideText: String? = null): Boolean =
         !(overrideText ?: _state.value.draftPrompt).isBlank() &&
-            !_state.value.isTurnActive && !_state.value.loadingSession
+            !_state.value.isTurnActive && !_state.value.loadingSession && !attachments.state.value.uploading
 
     fun sendPrompt(overrideText: String? = null) {
         val prompt = (overrideText ?: _state.value.draftPrompt).trim()
         if (!profileReady || !canSendPrompt(overrideText)) return
         handoffJob?.cancel()
+        stagingSession?.cancel()
         resumedSessionId = null
         // Do not let a background refresh replace messages once the user starts a turn.
         sessionLoad?.cancel()
@@ -562,6 +597,9 @@ class ChatViewModel internal constructor(
         resolvedApprovalIds.clear()
         notifications?.started()
         val scope = profile
+        val staged = attachments.takeForSend()
+        val text = staged.promptText(prompt)
+        val messageId = "msg-${++messageCounter}"
 
         _state.update { current ->
             current.copy(
@@ -573,10 +611,13 @@ class ChatViewModel internal constructor(
                 lastFailedPrompt = null,
                 approvalDetailsExpanded = false,
                 messages = current.messages + ChatMessage(
-                    id = "msg-${++messageCounter}",
+                    id = messageId,
                     author = ChatAuthor.USER,
-                    text = prompt,
+                    text = text,
                 ),
+                messageAttachments = if (staged.items.isEmpty()) current.messageAttachments else {
+                    current.messageAttachments + (messageId to staged.items.map { it.toChatAttachment() })
+                },
                 liveTurn = LiveTurnUi(turnId = null, phase = TurnPhase.THINKING, statusLine = "Connecting..."),
             )
         }
@@ -607,14 +648,33 @@ class ChatViewModel internal constructor(
                     _state.update { it.copy(sessionId = id, sessionTitle = title) }
                 }
 
+                if (sessionId == untitledSessionId) {
+                    untitledSessionId = null
+                    val session = SessionSummary(sessionId, title, null, null)
+                    scope?.cacheId?.let { history?.openChat(it, session) }
+                    ensureActive()
+                    sessionSummary = session
+                    _state.update { it.copy(sessionTitle = title) }
+                }
+
                 sessionGateway = target
                 notifications?.sessionReady(ChatDestination(target, sessionId))
+                // A staged file is named only in the session that acknowledged it.
+                if (staged.items.any { it.sessionId != sessionId }) {
+                    throw GatewayException.NotSent("Attach the files again in this chat")
+                }
 
                 // Events can arrive before submitPrompt returns the ID needed to match them.
                 val events = PendingEvents()
                 pendingEvents = events
                 persistChat()
-                val turnId = scope.runForProfile { gateway.submitPrompt(sessionId, prompt) }
+                val turnId = scope.runForProfile {
+                    if (staged.images.isEmpty()) {
+                        gateway.submitPrompt(sessionId, text)
+                    } else {
+                        checkNotNull(attachmentGateway).submitPromptWithImages(sessionId, text, staged.images)
+                    }
+                }
                 ensureActive()
                 cancelSubmittedTurn = gateway.turnCanceller()
                 notificationRedactor = gateway.notificationRedactor()
@@ -641,6 +701,7 @@ class ChatViewModel internal constructor(
                 ensureActive()
                 // A refusal or pre-turn cancellation is the gateway's answer: no turn started and the socket is fine.
                 val mayHaveSubmitted = pendingEvents != null &&
+                    e !is GatewayException.NotSent &&
                     e !is GatewayException.Refused &&
                     e !is GatewayException.PromptCancelled &&
                     e !is AuthRequiredException
@@ -661,6 +722,17 @@ class ChatViewModel internal constructor(
                     finishTurn(TurnResult.Failed)
                 } else {
                     failActiveTurn(reason)
+                }
+                if (!mayHaveSubmitted && staged.items.isNotEmpty()) {
+                    // Nothing reached the chat, so the files go back and Retry sends them with the typed text.
+                    attachments.restore(staged, _state.value.sessionId)
+                    _state.update {
+                        it.copy(
+                            lastFailedPrompt = it.lastFailedPrompt?.let { prompt },
+                            // A cancelled prompt offers no Retry, so its text returns to the composer.
+                            draftPrompt = if (it.lastFailedPrompt == null && it.draftPrompt.isBlank()) prompt else it.draftPrompt,
+                        )
+                    }
                 }
             }
         }
@@ -1373,6 +1445,9 @@ class ChatViewModel internal constructor(
     }
 
     private fun discardChatWork() {
+        stagingSession?.cancel()
+        untitledSessionId = null
+        attachments.reset()
         resumedSessionId = null
         submission?.cancel()
         cancellation?.cancel()

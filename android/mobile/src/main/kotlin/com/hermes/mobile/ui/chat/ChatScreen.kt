@@ -214,6 +214,11 @@ fun ChatScreen(
     /** Staged attachments shown above the composer before send (populated by J when supported). */
     stagedAttachments: List<ChatAttachment> = emptyList(),
     onRemoveStagedAttachment: (String) -> Unit = {},
+    /** True while a staged file waits for the gateway. Send is held until it answers. */
+    stagingInProgress: Boolean = false,
+    /** Why the last file was not staged. */
+    attachmentError: String? = null,
+    onDismissAttachmentError: () -> Unit = {},
     /** Extension-point options for Assignment J's Add-to-chat menu. Empty by default. */
     addToChatOptions: List<AddToChatOption> = emptyList(),
     /** Message IDs originated from voice input, rendered with a collapsible transcript header. */
@@ -904,10 +909,15 @@ fun ChatScreen(
                 }
             }
 
+            attachmentError?.let { error ->
+                AttachmentNotice(message = error, roles = roles, onDismiss = onDismissAttachmentError)
+            }
+
             StagedAttachmentsRow(
                 attachments = stagedAttachments,
                 roles = roles,
                 onRemove = onRemoveStagedAttachment,
+                reduceMotion = effectiveReduceMotion,
             )
         }
 
@@ -988,7 +998,7 @@ fun ChatScreen(
                         .focusRequester(composerFocus)
                         .onPreviewKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown && MobileShortcuts.isSend(event)) {
-                                if (state.draftPrompt.isNotBlank() && !state.isTurnActive) submitDraft()
+                                if (state.draftPrompt.isNotBlank() && !state.isTurnActive && !stagingInProgress) submitDraft()
                                 true
                             } else {
                                 false
@@ -1028,7 +1038,7 @@ fun ChatScreen(
                 } else {
                     Button(
                         onClick = ::submitDraft,
-                        enabled = state.draftPrompt.isNotBlank(),
+                        enabled = state.draftPrompt.isNotBlank() && !stagingInProgress,
                         shape = CircleShape,
                         contentPadding = PaddingValues(0.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1286,6 +1296,12 @@ private fun QuickPromptPill(
     }
 }
 
+/** [text] without the `@file:` lines that [attachments] already show as cards. Copy and share keep them. */
+internal fun visiblePromptText(text: String, attachments: List<ChatAttachment>): String {
+    val references = attachments.mapNotNull { it.promptReference }
+    return if (references.isEmpty()) text else text.removeSuffix("\n\n" + references.joinToString("\n"))
+}
+
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -1311,7 +1327,7 @@ private fun MessageBubble(
                 else -> "Hermes"
             },
             isUser = isUser,
-            text = message.text,
+            text = visiblePromptText(message.text, attachments),
             isSpeaking = isSpeaking,
             onCopy = onCopy,
             onCopyCode = onCopyCode,

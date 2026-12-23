@@ -177,6 +177,7 @@ class DefaultHermesGatewayClient(
             authFlows = gate.authFlows,
             capabilities = connected.runtime.capabilities,
             approvals = connected.approvalsSupported,
+            sessionAuthority = connected.features.sessionAuthority,
         )
         return connected.copy(compatibility = gate.compatibility, features = features)
     }
@@ -330,6 +331,13 @@ class DefaultHermesGatewayClient(
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String =
         requireTransport().submitPrompt(sessionId, text, model ?: config?.model)
 
+    override suspend fun submitPromptWithImages(
+        sessionId: String,
+        text: String,
+        images: List<StagedImage>,
+        model: String?,
+    ): String = requireTransport().submitPromptWithImages(sessionId, text, images, model)
+
     override suspend fun resumeSession(sessionId: String) = requireTransport().resumeSession(sessionId)
 
     override suspend fun resumeTurn(sessionId: String, turnId: String, cursor: TurnCursor?): Boolean {
@@ -366,6 +374,16 @@ class DefaultHermesGatewayClient(
     override suspend fun resumeRoutine(jobId: String): GatewayOpResult<GatewayRoutine> = projectOperation { it.resumeRoutine(jobId) }
 
     override suspend fun removeRoutine(jobId: String): GatewayOpResult<Unit> = projectOperation { it.removeRoutine(jobId) }
+
+    override suspend fun attachDocument(
+        sessionId: String,
+        name: String,
+        mimeType: String?,
+        bytes: ByteArray,
+    ): GatewayOpResult<StagedDocument> = projectOperation { it.attachDocument(sessionId, name, mimeType, bytes) }
+
+    override suspend fun attachImage(sessionId: String, name: String, bytes: ByteArray): GatewayOpResult<StagedImage> =
+        projectOperation { it.attachImage(sessionId, name, bytes) }
 
     private suspend fun <T> projectOperation(
         invoke: suspend (GatewayTransport) -> GatewayOpResult<T>,
