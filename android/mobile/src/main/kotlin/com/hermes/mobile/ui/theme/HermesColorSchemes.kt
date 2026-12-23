@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.lerp
  * read `HermesTheme.roles`. The other presets keep the paper and graphite grounds.
  */
 fun hermesColorScheme(preset: AccentPreset, dark: Boolean, pureBlack: Boolean = false): ColorScheme {
-    if (preset == AccentPreset.HERMES) return HermesRoles.forMode(dark, pureBlack).toColorScheme()
+    if (preset == AccentPreset.HERMES) return HermesRoles.forMode(dark, pureBlack).toColorScheme(pureBlack)
     val scheme = if (dark) darkScheme(preset.dark) else lightScheme(preset.light)
     return if (dark && pureBlack) scheme.withPureBlack() else scheme
 }
@@ -29,7 +29,7 @@ private const val OUTLINE_BLEND = 0.7f
  * container steps above the panel and the control `outline` have no token, so they blend two roles.
  * Tertiary and error stay on their fixed Hermes values.
  */
-private fun HermesRoles.toColorScheme(): ColorScheme {
+private fun HermesRoles.toColorScheme(pureBlack: Boolean): ColorScheme {
     val tones = if (dark) AccentPreset.HERMES.dark else AccentPreset.HERMES.light
     val inverse = if (dark) HermesRoles.Light else HermesRoles.Midnight
     // Light panels are white, so the steps above them start at the sidebar tint instead.
@@ -60,8 +60,9 @@ private fun HermesRoles.toColorScheme(): ColorScheme {
         surfaceContainerHigh = containerHigh,
         surfaceContainerHighest = containerHighest,
     )
-    // Pure black panels sit close to black, so the raised steps keep their wider spacing.
-    return if (dark && background == HermesPalette.Black) scheme.withPureBlack() else scheme
+    // Pure black panels sit close to black, so the raised steps keep their wider spacing. The grounds it
+    // also sets are the HermesRoles.PureBlack values already in the scheme.
+    return if (dark && pureBlack) scheme.withPureBlack() else scheme
 }
 
 private fun lightScheme(accent: AccentTones): ColorScheme = with(HermesPalette) {
