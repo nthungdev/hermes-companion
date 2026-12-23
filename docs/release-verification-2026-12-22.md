@@ -118,7 +118,7 @@ Status: `PASS (live)` on `0a8b5ca`. Opening History with the keyboard up hides i
 - Both phones showed `Session ended` for the gateway profile, so every app check used cached history. No prompt was sent and no sign-in was attempted.
 - No emulator was started, no app data was wiped, no credential was changed, and no mutation RPC was sent. No production source changed.
 - Screenshots are not committed. Checks used hierarchy dumps and captures with every non-UI string masked.
-- Labels in this section: `PASS (live)`, `FAIL (defect)`, `SIMULATED` (software posture or window override), `UNTESTED`.
+- Labels in this section: `PASS (live)`, `FAIL (defect)`, `SIMULATED` (software posture or window override, or Robolectric and MockWebServer fixtures), `UNTESTED`.
 
 ### Commands
 
@@ -126,7 +126,7 @@ Status: `PASS (live)` on `0a8b5ca`. Opening History with the keyboard up hides i
 | --- | --- | --- |
 | `NODE_PATH=<scratch>/node_modules node design/test-preview.cjs` | Exit 0 in 3 of 3 runs, `Preview checks passed across five widths.` (`playwright-core` 1.66.1, Chrome 159.0.8154.113, Node v26.13.1) | `PASS (live)` |
 | `./android/gradlew -p android :mobile:assembleDebug` (JDK 21) | Exit 0 | `PASS (live)` |
-| `./android/gradlew -p android :core:protocol:test testDebugUnitTest lintDebug` | Exit 0. 1,030 tests in 122 suites, 0 failed (`:core:protocol` 227, `:mobile` 588, `:app` 215). 0 lint errors. Lint's SARIF writer printed a non-fatal stack trace. | `PASS (live)` |
+| `./android/gradlew -p android :core:protocol:test testDebugUnitTest lintDebug` | Exit 0. 1,030 tests in 122 suites, 0 failed (`:core:protocol` 227, `:mobile` 588, `:app` 215). 0 lint errors. Lint's SARIF writer printed a non-fatal stack trace. | `SIMULATED` tests, `PASS (live)` lint |
 | `design/build_tokens.py --check`, `design/check_native_tokens.py`, `design/check_gateway.py` | Exit 0 | `PASS (live)` |
 | `./android/gradlew -p android assembleDebug assembleRelease -PallowDebugSigning=true` | Exit 0 | `PASS (live)` |
 | `./scripts/check-release-config.sh` | Exit 0, 9 checks | `PASS (live)` |
@@ -221,10 +221,11 @@ No production code changed. Route each to its own fix PR.
 
 | Checklist area | Status | Label |
 | --- | --- | --- |
-| Unit, Compose, protocol, lint, token, contract, and release configuration checks | Complete on `0a8b5ca` | `PASS (live)` / `SIMULATED` |
+| Unit, Compose, and protocol tests | Passed on `0a8b5ca` | `SIMULATED` |
+| Lint, token, contract, release configuration, and release build checks | Passed on `0a8b5ca` | `PASS (live)` |
 | Node preview browser test | Complete | `PASS (live)` |
-| Pixel 7 non-destructive QA | Complete, Defects 3 and 5 open | `PASS (live)` / `FAIL (defect)` |
-| Pixel 10 Pro Fold cover and unfolded | Complete, Defects 3 and 4 open | `PASS (live)` / `FAIL (defect)` |
+| Pixel 7 non-destructive QA | Partial: Defects 3 and 5 open, Settings round-trip simulated, Pure Black on the OLED panel not judged | `PASS (live)` / `FAIL (defect)` / `SIMULATED` / `UNTESTED` |
+| Pixel 10 Pro Fold cover and unfolded | Partial: Defects 3 and 4 open, draft continuity across fold simulated, scroll position not tested | `PASS (live)` / `FAIL (defect)` / `SIMULATED` / `UNTESTED` |
 | Physical hinge transition, tabletop, split screen | Not run | `UNTESTED` |
 | Public gateway status | Complete | `PASS (live)` |
 | Authenticated gateway 7-row capability matrix | No signed-in session | `UNTESTED` |
