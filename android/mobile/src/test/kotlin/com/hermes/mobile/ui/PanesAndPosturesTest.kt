@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -29,11 +30,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hermes.mobile.testing.RootHarness
 import com.hermes.mobile.testing.adaptiveInfo
 import com.hermes.mobile.testing.book
 import com.hermes.mobile.testing.saveScreenshot
 import com.hermes.mobile.testing.tabletop
+import com.hermes.mobile.ui.adaptive.chatPanesDirective
 import com.hermes.mobile.ui.theme.HermesTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -248,6 +252,31 @@ class PanesAndPosturesTest {
         rule.onAllNodesWithTag("workspace-nav-pill").assertCountEquals(1)
         rule.onNode(composerField and hasText("Draft before rotating")).assertIsDisplayed()
         assertEquals("demo-homelab", harness.chat.state.value.sessionId)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w882dp-h851dp-xhdpi")
+    fun unfoldingDoesNotFocusTheComposerUntilATap() {
+        // In touch mode buttons take no focus, so a focus request on the chat pane lands on the composer.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        launch(adaptiveInfo(411, 851))
+        rule.onAllNodes(isFocused()).assertCountEquals(0)
+
+        window = adaptiveInfo(882, 851)
+        settle()
+        rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+        rule.onAllNodes(isFocused()).assertCountEquals(0)
+
+        rule.onNode(composerField).performClick()
+        settle()
+        rule.onNode(composerField).assertIsFocused()
+    }
+
+    @Test
+    fun paneScaffoldNeverMovesFocusByItself() {
+        listOf(adaptiveInfo(411, 915), adaptiveInfo(882, 851), adaptiveInfo(915, 411), adaptiveInfo(1280, 800)).forEach {
+            assertFalse(chatPanesDirective(it).shouldAutoFocusCurrentDestination)
+        }
     }
 
     @Test

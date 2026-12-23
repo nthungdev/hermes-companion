@@ -72,7 +72,6 @@ import com.hermes.mobile.ui.adaptive.WorkspaceNewChatButton
 import com.hermes.mobile.ui.adaptive.WorkspaceSidebarHeader
 import com.hermes.mobile.ui.adaptive.WorkspaceTopBar
 import com.hermes.mobile.ui.adaptive.chatPanesDirective
-import com.hermes.mobile.ui.adaptive.chatPanesFit
 import com.hermes.mobile.ui.adaptive.tag
 import com.hermes.mobile.ui.adaptive.workspaceNavPlacementFor
 import com.hermes.mobile.ui.chat.ChatProjectContext
@@ -500,16 +499,12 @@ internal fun HermesMobileRoot(
         companionViewModel.selectProfile(profileId)
     }
 
-    val paneDirective = chatPanesDirective(windowAdaptiveInfo).copy(horizontalPartitionSpacerSize = 0.dp)
-    val paneScaffold = chatPanesFit(windowAdaptiveInfo)
+    val paneDirective = chatPanesDirective(windowAdaptiveInfo)
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val navPlacement = workspaceNavPlacementFor(windowAdaptiveInfo, keyboardOpen)
-    val effectiveDirective = if (navPlacement == WorkspaceNavPlacement.HIDDEN) {
-        paneDirective.copy(maxHorizontalPartitions = 1)
-    } else {
-        paneDirective
-    }
-    val showingTwoPanes = effectiveDirective.maxHorizontalPartitions > 1
+    // The keyboard only hides navigation. If it changed the pane count, the focused text field would move in the
+    // tree, and its new input session would open a keyboard the user just closed.
+    val showingTwoPanes = paneDirective.maxHorizontalPartitions > 1
 
     val activeChatProjectContext = remember(
         chatState.sessionId,
@@ -817,56 +812,55 @@ internal fun HermesMobileRoot(
                 )
             }
             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                if (paneScaffold) {
-                    val role = ListDetailPaneScaffoldRole.Detail
-                    ListDetailPaneScaffold(
-                        directive = effectiveDirective,
-                        value = calculateThreePaneScaffoldValue(
-                            maxHorizontalPartitions = effectiveDirective.maxHorizontalPartitions,
-                            adaptStrategies = ListDetailPaneScaffoldDefaults.adaptStrategies(),
-                            currentDestination = ThreePaneScaffoldDestinationItem<Nothing>(role),
-                        ),
-                        listPane = {
-                            AnimatedPane(
-                                modifier = Modifier
-                                    .preferredWidth(SidebarPaneWidth)
-                                    .testTag("pane-list"),
-                            ) {
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                        if (navPlacement == WorkspaceNavPlacement.SIDEBAR) {
-                                            WorkspaceSidebarHeader(
-                                                profileName = activeProfileName,
-                                                connectionState = chatState.connectionState,
-                                                isDemoMode = chatState.isDemoMode,
-                                                selected = selectedTab,
-                                                actionableCount = effectiveActionableCount,
-                                                onSelect = ::selectDestination,
-                                                onOpenSettings = ::openSettings,
-                                            )
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                        }
-                                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                            sessionsPane(false)
-                                        }
+                // Phones use the scaffold too, with one pane, so unfolding never moves the chat in the tree.
+                val role = ListDetailPaneScaffoldRole.Detail
+                ListDetailPaneScaffold(
+                    directive = paneDirective,
+                    value = calculateThreePaneScaffoldValue(
+                        maxHorizontalPartitions = paneDirective.maxHorizontalPartitions,
+                        adaptStrategies = ListDetailPaneScaffoldDefaults.adaptStrategies(),
+                        currentDestination = ThreePaneScaffoldDestinationItem<Nothing>(role),
+                    ),
+                    listPane = {
+                        AnimatedPane(
+                            modifier = Modifier
+                                .preferredWidth(SidebarPaneWidth)
+                                .testTag("pane-list"),
+                        ) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                    if (navPlacement == WorkspaceNavPlacement.SIDEBAR) {
+                                        WorkspaceSidebarHeader(
+                                            profileName = activeProfileName,
+                                            connectionState = chatState.connectionState,
+                                            isDemoMode = chatState.isDemoMode,
+                                            selected = selectedTab,
+                                            actionableCount = effectiveActionableCount,
+                                            onSelect = ::selectDestination,
+                                            onOpenSettings = ::openSettings,
+                                        )
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
+                                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                        sessionsPane(false)
+                                    }
+                                    if (navPlacement != WorkspaceNavPlacement.HIDDEN) {
                                         WorkspaceNewChatButton(
                                             enabled = !chatState.isTurnActive,
                                             onClick = { startScopedDraft(activeProfileId, projectId = null) },
                                         )
                                     }
-                                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
+                                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
-                        },
-                        detailPane = {
-                            AnimatedPane(modifier = Modifier.testTag("pane-detail")) {
-                                workspaceDetail()
-                            }
-                        },
-                    )
-                } else {
-                    workspaceDetail()
-                }
+                        }
+                    },
+                    detailPane = {
+                        AnimatedPane(modifier = Modifier.testTag("pane-detail")) {
+                            workspaceDetail()
+                        }
+                    },
+                )
             }
         }
     }
@@ -976,13 +970,15 @@ internal fun HermesMobileRoot(
                     }
                 }
             }
-        } else if (!showingTwoPanes) {
+        } else {
+            // The drawer wraps two-pane layouts too, always closed there. A wrapper that came and went with the
+            // pane count would move the focused composer and drop its focus on a posture change.
             val drawerContentVisible = drawerState.currentValue == DrawerValue.Open ||
                 drawerState.targetValue == DrawerValue.Open ||
                 drawerState.isAnimationRunning
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                gesturesEnabled = navPlacement != WorkspaceNavPlacement.HIDDEN,
+                gesturesEnabled = navPlacement == WorkspaceNavPlacement.TOP_BAR,
                 drawerContent = {
                     ModalDrawerSheet(
                         modifier = Modifier
@@ -1011,8 +1007,6 @@ internal fun HermesMobileRoot(
                 },
                 content = workspaceBody,
             )
-        } else {
-            workspaceBody()
         }
     }
 }
