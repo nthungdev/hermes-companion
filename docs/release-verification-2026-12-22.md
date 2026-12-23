@@ -126,7 +126,8 @@ Status: `PASS (live)` on `0a8b5ca`. Opening History with the keyboard up hides i
 | --- | --- | --- |
 | `NODE_PATH=<scratch>/node_modules node design/test-preview.cjs` | Exit 0 in 3 of 3 runs, `Preview checks passed across five widths.` (`playwright-core` 1.66.1, Chrome 159.0.8154.113, Node v26.13.1) | `PASS (live)` |
 | `./android/gradlew -p android :mobile:assembleDebug` (JDK 21) | Exit 0 | `PASS (live)` |
-| `./android/gradlew -p android :core:protocol:test testDebugUnitTest lintDebug` | Exit 0. 1,030 tests in 122 suites, 0 failed (`:core:protocol` 227, `:mobile` 588, `:app` 215). 0 lint errors. Lint's SARIF writer printed a non-fatal stack trace. | `SIMULATED` tests, `PASS (live)` lint |
+| `./android/gradlew -p android :core:protocol:test testDebugUnitTest lintDebug`: unit, Compose, and protocol tests | Exit 0. 1,030 tests in 122 suites, 0 failed (`:core:protocol` 227, `:mobile` 588, `:app` 215). | `SIMULATED` |
+| Same run: `lintDebug` | 0 lint errors. Lint's SARIF writer printed a non-fatal stack trace. | `PASS (live)` |
 | `design/build_tokens.py --check`, `design/check_native_tokens.py`, `design/check_gateway.py` | Exit 0 | `PASS (live)` |
 | `./android/gradlew -p android assembleDebug assembleRelease -PallowDebugSigning=true` | Exit 0 | `PASS (live)` |
 | `./scripts/check-release-config.sh` | Exit 0, 9 checks | `PASS (live)` |
@@ -197,7 +198,7 @@ No production code changed. Route each to its own fix PR.
 
 #### Defect 4: unfolded Fold opens the keyboard without a tap (LOW)
 
-- Location: not identified. The only explicit composer focus calls are [ChatScreen.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatScreen.kt#L437) lines 437 and 951, and no action in these reproductions should reach either one.
+- Location: not identified. The only explicit composer focus calls are in `ChatScreen.kt`, at [line 437](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatScreen.kt#L437) and [line 951](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatScreen.kt#L951), and no action in these reproductions should reach either one.
 - Reproduction: unfold, force-stop the app, and launch it from the launcher intent. The composer is focused and the keyboard covers more than a third of the screen. It reproduced on every inner-display cold launch, including after dismissing the keyboard first. It also appeared once on returning from Settings, and once on a simulated unfold with a previously focused composer. It did not appear on the Pixel 7 or the cover.
 
 #### Defect 5: History drawer `Retry` wraps at large text (LOW, accessibility)
@@ -209,7 +210,7 @@ No production code changed. Route each to its own fix PR.
 #### Observations
 
 - Unsent drafts live in memory only ([ChatLocalUiState.kt](../android/mobile/src/main/kotlin/com/hermes/mobile/ui/chat/ChatLocalUiState.kt)), so process death discards them. This matches the code. The owner can decide whether drafts should persist.
-- Observation 3 (palette split) is visibly jarring on the unfolded display in dark mode: the charcoal sidebar sits directly against the navy chat pane, with a mauve selection pill and lilac `New chat` beside the indigo send button. The Appearance preview also draws a purple user bubble while real bubbles are navy. Only the default Hermes preset is affected, because `resolveHermesRoles` derives roles from the color scheme for other presets. Recommended follow-up PR: map the Hermes preset's Material `ColorScheme` onto the design tokens in `HermesColorSchemes.kt`, without touching the 206 call sites. Light mode was not inspected on a device.
+- The palette split in [Observation 3](#observation-3-materialtheme-vs-hermesthemeroles-hue-split-non-blocking-follow-up) is visibly jarring on the unfolded display in dark mode: the charcoal sidebar sits directly against the navy chat pane, with a mauve selection pill and lilac `New chat` beside the indigo send button. The Appearance preview also draws a purple user bubble while real bubbles are navy. Only the default Hermes preset is affected, because `resolveHermesRoles` derives roles from the color scheme for other presets. Recommended follow-up PR: map the Hermes preset's Material `ColorScheme` onto the design tokens in `HermesColorSchemes.kt`, without touching the 206 call sites. Light mode was not inspected on a device.
 
 ### Device state after the run
 
@@ -223,11 +224,11 @@ No production code changed. Route each to its own fix PR.
 | --- | --- | --- |
 | Unit, Compose, and protocol tests | Passed on `0a8b5ca` | `SIMULATED` |
 | Lint, token, contract, release configuration, and release build checks | Passed on `0a8b5ca` | `PASS (live)` |
-| Node preview browser test | Complete | `PASS (live)` |
+| Node preview browser test | Passed, local HTML and sample data only | `PASS (live)` |
 | Pixel 7 non-destructive QA | Partial: Defects 3 and 5 open, Settings round-trip simulated, Pure Black on the OLED panel not judged | `PASS (live)` / `FAIL (defect)` / `SIMULATED` / `UNTESTED` |
 | Pixel 10 Pro Fold cover and unfolded | Partial: Defects 3 and 4 open, draft continuity across fold simulated, scroll position not tested | `PASS (live)` / `FAIL (defect)` / `SIMULATED` / `UNTESTED` |
 | Physical hinge transition, tabletop, split screen | Not run | `UNTESTED` |
-| Public gateway status | Complete | `PASS (live)` |
+| Public gateway status | Passed, public endpoint only; authenticated checks not run | `PASS (live)` |
 | Authenticated gateway 7-row capability matrix | No signed-in session | `UNTESTED` |
 | Physical Wear OS watches | Skipped / deferred by owner | `UNTESTED` |
 | Manual TalkBack and Pure Black OLED sign-off | Owner review required | `UNTESTED` |
