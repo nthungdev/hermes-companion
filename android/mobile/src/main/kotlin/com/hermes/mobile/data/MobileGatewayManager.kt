@@ -16,6 +16,7 @@ import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.ProjectOperations
 import com.hermes.watch.protocol.ProjectSession
+import com.hermes.watch.protocol.SessionConnectorStatus
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
@@ -104,7 +105,7 @@ class MobileGatewayManager(
     scope: CoroutineScope,
     /** Native sign-in grants. A profile with a grant connects with it instead of its static token. */
     private val credentials: GatewayCredentialProvider = GatewayCredentialProvider.NONE,
-) : MobileGateway, ProjectOperations, MobileRoutines, MobileAttachments, MobileSkills {
+) : MobileGateway, ProjectOperations, MobileRoutines, MobileAttachments, MobileSkills, MobileConnectors {
     constructor(
         configStore: MobileConfigRepository,
         realClient: HermesGatewayClient,
@@ -170,6 +171,15 @@ class MobileGatewayManager(
             configStore.settings.map { it.gatewayScope() }.distinctUntilChanged(),
             activeClient.flatMapLatest { bound ->
                 bound?.client?.connectionState?.map { skillAccessFor(bound.profile, bound.generation, it) }
+                    ?: flowOf(null)
+            },
+        ) { selected, access -> access?.takeIf { it.profile == selected } }.distinctUntilChanged()
+
+    override val connectorAccess: Flow<ConnectorAccess?> =
+        combine(
+            configStore.settings.map { it.gatewayScope() }.distinctUntilChanged(),
+            activeClient.flatMapLatest { bound ->
+                bound?.client?.connectionState?.map { connectorAccessFor(bound.profile, bound.generation, it) }
                     ?: flowOf(null)
             },
         ) { selected, access -> access?.takeIf { it.profile == selected } }.distinctUntilChanged()
@@ -411,6 +421,9 @@ class MobileGatewayManager(
         optionalOperation { it.attachImage(sessionId, name, bytes) }
 
     override suspend fun listSkills(): GatewayOpResult<List<GatewaySkill>> = optionalOperation { it.listSkills() }
+
+    override suspend fun listConnectors(sessionId: String): GatewayOpResult<SessionConnectorStatus> =
+        optionalOperation { it.listConnectors(sessionId) }
 
     override suspend fun submitPromptWithImages(sessionId: String, text: String, images: List<StagedImage>): String =
         connect().first.submitPromptWithImages(sessionId, text, images)
