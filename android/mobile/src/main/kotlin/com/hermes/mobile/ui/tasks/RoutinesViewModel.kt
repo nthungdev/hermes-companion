@@ -125,7 +125,11 @@ class RoutinesViewModel(private val routines: MobileRoutines) : ViewModel() {
     private fun change(jobId: String, action: RoutineAction) {
         val before = _state.value
         if (!before.allows(action) || jobId in before.pending || before.routines.none { it.jobId == jobId }) return
-        _state.update { it.copy(pending = it.pending + (jobId to action), notice = null) }
+        _state.update {
+            // A confirmation opened before this change no longer describes the job.
+            val removal = it.removal?.takeIf { open -> open.jobId != jobId }
+            it.copy(pending = it.pending + (jobId to action), notice = null, removal = removal)
+        }
         request { isCurrent ->
             val result = when (action) {
                 RoutineAction.PAUSE -> routines.pauseRoutine(jobId).toRow { it }

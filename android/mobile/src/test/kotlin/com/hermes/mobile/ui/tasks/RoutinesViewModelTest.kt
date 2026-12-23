@@ -127,6 +127,23 @@ class RoutinesViewModelTest {
     }
 
     @Test
+    fun changingTheJobAwaitingRemovalClosesItsConfirmation() = routinesTest {
+        it.model.requestRemove("job-1")
+        it.model.pause("job-2")
+        assertEquals("A change to another job keeps the dialog", "job-1", it.state.removal?.jobId)
+
+        val gate = CompletableDeferred<Unit>()
+        client.hold = gate
+        it.model.pause("job-1")
+        assertNull(it.state.removal)
+        it.model.confirmRemove()
+        client.hold = null
+        gate.complete(Unit)
+        it.model.confirmRemove()
+        assertEquals(listOf("pause job-2", "pause job-1"), changes())
+    }
+
+    @Test
     fun switchingProfilesClearsTheListAndDropsLateAnswers() = routinesTest {
         val gate = CompletableDeferred<Unit>()
         client.hold = gate
