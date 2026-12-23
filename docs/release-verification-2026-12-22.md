@@ -2,7 +2,7 @@
 
 Recommendation: **hold** for public distribution. The [follow-up run](#follow-up-run-fold-pixel-7-preview-and-gateway-status-oma-190) on `0a8b5ca6358fef70a0e5d97687df1bd13d8cc6f8` passed the preview browser test and most Pixel 10 Pro Fold and Pixel 7 checks, and reproduced three new defects. Public release remains blocked on authenticated gateway verification, the landscape keyboard defect (Defect 3), physical hinge and posture checks, manual TalkBack and Pure Black OLED sign-off, and production keystore signing. Wear OS is skipped and deferred by the owner.
 
-The sections from "Verification scope" to "Connected Pixel 7 device QA" record the earlier run on `a1d973d9664cd394fb190154e61e6011ffd5815d`.
+The sections from "Verification scope" through "Confirmed defects and visual observations" record the earlier run on `a1d973d9664cd394fb190154e61e6011ffd5815d`, except the `Status:` lines under Defects 1 and 2, which report the follow-up run. The "Follow-up run" section and everything after it, including "Release checklist coverage", describe `0a8b5ca6358fef70a0e5d97687df1bd13d8cc6f8`.
 
 ## Verification scope
 
