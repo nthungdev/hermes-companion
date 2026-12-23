@@ -1135,11 +1135,13 @@ class WebSocketRpcTransport internal constructor(
             try {
                 val c = current().also { used = it }
                 ensureSubscribed(c, sessionId)
-                // A cancelled upload can still be queued, and two large frames overflow the send queue,
-                // which closes the socket.
-                withTimeoutOrNull(timings.uploadTimeoutMs) { while (c.ws.queueSize() > 0) delay(QUEUE_POLL_MS) }
-                    ?: throw GatewayException("The connection is still sending an earlier upload")
-                GatewayOpResult.Ok(decode(rawCall(c, rpc(), timings.uploadTimeoutMs, inline = null)))
+                val answer = withTimeoutOrNull(timings.uploadTimeoutMs) {
+                    // A cancelled upload can still be queued, and two large frames overflow the send
+                    // queue, which closes the socket. The wait shares the upload's time limit.
+                    while (c.ws.queueSize() > 0) delay(QUEUE_POLL_MS)
+                    decode(rawCall(c, rpc(), timings.uploadTimeoutMs, inline = null))
+                } ?: throw GatewayException("The upload timed out")
+                GatewayOpResult.Ok(answer)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

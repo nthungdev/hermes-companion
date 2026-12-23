@@ -253,6 +253,37 @@ class AttachmentOperationsTransportTest {
         assertEquals("One socket throughout", 1, gateway.upgradeRequests.size)
     }
 
+    /** Waiting for an earlier frame to leave and waiting for the answer share one time limit. */
+    @Test
+    fun drainingAndAnsweringShareTheUploadTimeout() = runBlocking {
+        val timed = DefaultHermesGatewayClient(
+            httpClient = testHttpClient(),
+            scope = test.scope,
+            timings = testTimings.copy(uploadTimeoutMs = 2_000),
+        )
+        var received = 0
+        gateway.rpcHandlers["image.attach_bytes"] = { _, _ ->
+            // The first upload stops the gateway reading, so the next frame stays in the client's queue.
+            if (++received == 1) Thread.sleep(1_200)
+        }
+        timed.connect(GatewayConfig(baseUrl = gateway.baseUrl, token = "fixture-token-123")).getOrThrow()
+        val largest = ByteArray(AttachmentRules.MAX_BYTES).also { png.copyInto(it) }
+        val first = test.scope.launch { timed.attachImage("s1", "first.png", png) }
+        gateway.awaitFrame { it["method"]?.jsonPrimitive?.contentOrNull == "image.attach_bytes" }
+        first.cancelAndJoin()
+        val queued = test.scope.launch(start = CoroutineStart.UNDISPATCHED) { timed.attachImage("s1", "queued.png", largest) }
+        delay(100)
+        queued.cancelAndJoin()
+
+        val started = System.nanoTime()
+        val result = timed.attachImage("s1", "unanswered.png", png)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertTrue("$result", result is GatewayOpResult.Failed)
+        assertTrue("Took $elapsedMs ms", elapsedMs < 2_600)
+        timed.disconnect()
+    }
+
     @Test
     fun denialAndMissingMethodsAreTyped() = runBlocking {
         connect()
