@@ -45,7 +45,12 @@ class HermesPresetSchemeTest {
 
     @Test
     fun lightPrimaryIsTheActionColor() {
-        assertEquals(HermesRoles.Light.action, modes.first().scheme.primary)
+        // primary maps from focusRing. Light relies on that token equalling action, so buttons match Send.
+        assertEquals(
+            "Light focusRing and action differ, so Material buttons no longer match action buttons. Revisit accentTones()",
+            HermesRoles.Light.action,
+            modes.first().scheme.primary,
+        )
     }
 
     @Test
