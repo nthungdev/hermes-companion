@@ -337,6 +337,35 @@ class ComposerAttachmentsTest {
         assertTrue(it.state.items.isEmpty())
     }
 
+    /** A cancelled prompt offers no Retry, so the typed text has to come back with its files. */
+    @Test
+    fun aCancelledPromptPutsTheTextAndFilesBack() = stagingTest {
+        it.document()
+        client.submitFailure = GatewayException.PromptCancelled("Cancelled before the turn started")
+
+        it.chat.sendPrompt("Review these")
+
+        assertEquals(listOf("agenda.txt"), it.names)
+        assertEquals("Review these", it.chat.state.value.draftPrompt)
+        assertNull(it.chat.state.value.lastFailedPrompt)
+
+        client.submitFailure = null
+        it.chat.sendPrompt()
+
+        assertEquals("Review these\n\n@file:attachments/agenda.txt", client.prompts.single().second)
+    }
+
+    @Test
+    fun filesStagedInAnotherSessionAreNotPutBack() = stagingTest {
+        it.document()
+        val batch = it.attachments.takeForSend()
+
+        it.attachments.restore(batch, "another-session")
+
+        assertTrue(it.state.items.isEmpty())
+        assertEquals("Attach the files again in this chat.", it.state.error)
+    }
+
     @Test
     fun anUnknownOutcomeDoesNotPutTheFilesBack() = runTest(dispatcher) {
         val context = ApplicationProvider.getApplicationContext<Application>()

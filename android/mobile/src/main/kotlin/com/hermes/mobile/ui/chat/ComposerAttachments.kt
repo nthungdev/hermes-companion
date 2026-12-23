@@ -219,12 +219,15 @@ class ComposerAttachments internal constructor(
 
     /**
      * Puts [batch] back when the send never reached the gateway. After a chat change there is nothing to
-     * restore. After a connection change the files have to be attached again.
+     * restore. After a connection change, or for another session than [sessionId], the files have to be
+     * attached again.
      */
-    internal fun restore(batch: StagedBatch) {
+    internal fun restore(batch: StagedBatch, sessionId: String?) {
         if (batch.chat != chat || batch.items.isEmpty()) return
         if (access == null || access != batch.access) return showError(CONNECTION_CHANGED)
-        _state.update { it.copy(items = batch.items + it.items) }
+        val sendable = batch.items.filter { it.sessionId == sessionId }
+        _state.update { it.copy(items = sendable + it.items) }
+        if (sendable.size < batch.items.size) showError("Attach the files again in this chat.")
     }
 
     private fun settle(

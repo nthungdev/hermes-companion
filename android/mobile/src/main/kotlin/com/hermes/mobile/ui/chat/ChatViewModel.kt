@@ -725,8 +725,14 @@ class ChatViewModel internal constructor(
                 }
                 if (!mayHaveSubmitted && staged.items.isNotEmpty()) {
                     // Nothing reached the chat, so the files go back and Retry sends them with the typed text.
-                    attachments.restore(staged)
-                    _state.update { it.copy(lastFailedPrompt = it.lastFailedPrompt?.let { prompt }) }
+                    attachments.restore(staged, _state.value.sessionId)
+                    _state.update {
+                        it.copy(
+                            lastFailedPrompt = it.lastFailedPrompt?.let { prompt },
+                            // A cancelled prompt offers no Retry, so its text returns to the composer.
+                            draftPrompt = if (it.lastFailedPrompt == null && it.draftPrompt.isBlank()) prompt else it.draftPrompt,
+                        )
+                    }
                 }
             }
         }
