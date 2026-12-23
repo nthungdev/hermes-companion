@@ -6,18 +6,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.assertCountEquals
@@ -28,6 +36,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hermes.mobile.data.GatewayProfile
 import com.hermes.mobile.testing.RootHarness
 import com.hermes.mobile.testing.saveScreenshot
@@ -37,6 +46,7 @@ import com.hermes.mobile.ui.theme.HermesTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,29 +75,44 @@ class KeyboardSpaceTest {
     @After
     fun tearDown() = scope.cancel()
 
-    private fun launch() {
+    /** Counts text input sessions. Each one asks the system to show the keyboard. */
+    private var inputSessions = 0
+    private val countInputSessions = PlatformTextInputInterceptor { _, _ ->
+        inputSessions++
+        awaitCancellation()
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun launch(): RootHarness {
         val harness = RootHarness(
             scope,
             initialDemoMode = true,
             profiles = listOf(GatewayProfile(id = "home", name = "Homelab", gatewayUrl = "https://home.example.com")),
         )
+        // The app joins a window that is already attached. A focus request made before that is lost.
+        var attached by mutableStateOf(false)
         rule.setContent {
             view = LocalView.current
+            if (!attached) return@setContent
             HermesTheme {
-                HermesMobileRoot(
-                    companionViewModel = harness.companion,
-                    chatViewModel = harness.chat,
-                    sessionsViewModel = harness.sessions,
-                    appearance = harness.appearance,
-                    incomingConfigureUri = null,
-                    onIncomingConfigureHandled = {},
-                    notificationChat = null,
-                    onNotificationChatHandled = {},
-                    onFirstSend = {},
-                )
+                InterceptPlatformTextInput(countInputSessions) {
+                    HermesMobileRoot(
+                        companionViewModel = harness.companion,
+                        chatViewModel = harness.chat,
+                        sessionsViewModel = harness.sessions,
+                        appearance = harness.appearance,
+                        incomingConfigureUri = null,
+                        onIncomingConfigureHandled = {},
+                        notificationChat = null,
+                        onNotificationChatHandled = {},
+                        onFirstSend = {},
+                    )
+                }
             }
         }
+        rule.runOnIdle { attached = true }
         settle()
+        return harness
     }
 
     private fun settle() {
@@ -110,6 +135,36 @@ class KeyboardSpaceTest {
             ViewCompat.dispatchApplyWindowInsets(view, insets)
         }
         settle()
+    }
+
+    /** Hides the keyboard as Back does: the inset goes away and the text field keeps its focus. */
+    private fun hideKeyboard() {
+        rule.runOnIdle {
+            ViewCompat.dispatchApplyWindowInsets(
+                view,
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .build(),
+            )
+        }
+        settle()
+    }
+
+    private val composer = hasSetTextAction() and hasAnyAncestor(hasTestTag("composer"))
+    private val sidebarSearch = hasSetTextAction() and hasAnyAncestor(hasTestTag("pane-list"))
+
+    private fun assertComposerNotFocusedOnLaunch() {
+        // In touch mode buttons take no focus, so a focus request on the chat pane lands on the composer.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        launch()
+        rule.onAllNodes(isFocused()).assertCountEquals(0)
+        assertEquals("text input sessions after launch", 0, inputSessions)
+
+        rule.onNode(composer).performClick()
+        settle()
+        rule.onNode(composer).assertIsFocused()
+        assertEquals("text input sessions after a tap", 1, inputSessions)
     }
 
     private fun heightOf(tag: String): Dp = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot().let { it.bottom - it.top }
@@ -159,10 +214,52 @@ class KeyboardSpaceTest {
         rule.onNodeWithTag("composer").assertIsDisplayed()
         val transcript = heightOf("chat-messages")
         assertTrue("transcript is $transcript with the keyboard open", transcript >= MinTranscriptWhileTyping)
-        // The sidebar hides on short landscape windows while typing.
+        // The sidebar stays, without its navigation header, on short landscape windows while typing.
         rule.onNodeWithTag("workspace-nav-hidden").assertExists()
         rule.onAllNodesWithTag("nav-settings").assertCountEquals(0)
     }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w915dp-h411dp-land-xxhdpi")
+    fun hidingTheKeyboardInLandscapeDoesNotRequestItAgain() {
+        val harness = launch()
+        rule.onNode(composer).performClick()
+        rule.onNode(composer).performTextInput("Half-typed")
+        settle()
+        val sessionsWhileTyping = inputSessions
+
+        repeat(2) {
+            showKeyboard(274.dp, statusBar = 30.dp)
+            rule.onNode(composer).assertIsFocused()
+            rule.onNodeWithTag("workspace-nav-hidden").assertExists()
+            assertEquals("showing the keyboard restarted text input", sessionsWhileTyping, inputSessions)
+
+            hideKeyboard()
+            assertEquals("hiding the keyboard requested it again", sessionsWhileTyping, inputSessions)
+            rule.onNodeWithTag("workspace-nav-sidebar").assertExists()
+            rule.onNodeWithTag("nav-chat").assertIsDisplayed()
+            rule.onNodeWithTag("chat-messages").assertIsDisplayed()
+        }
+        assertEquals("Half-typed", harness.chat.state.value.draftPrompt)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w915dp-h411dp-land-xxhdpi")
+    fun sidebarSearchStaysOnScreenWhileTypingInLandscape() {
+        launch()
+        rule.onNode(sidebarSearch).performClick()
+        settle()
+        showKeyboard(274.dp, statusBar = 30.dp)
+        rule.onNode(sidebarSearch).assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w852dp-h883dp-xhdpi")
+    fun unfoldedLaunchLeavesTheKeyboardClosedUntilATap() = assertComposerNotFocusedOnLaunch()
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w915dp-h411dp-land-xxhdpi")
+    fun landscapeLaunchLeavesTheKeyboardClosedUntilATap() = assertComposerNotFocusedOnLaunch()
 
     @Test
     @Config(sdk = [35], qualifiers = "w411dp-h914dp-port-xxhdpi")

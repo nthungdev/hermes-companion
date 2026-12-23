@@ -371,9 +371,10 @@ internal fun HistorySourceBanner(
             .fillMaxWidth()
             .testTag("sessions-source-banner"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(roles.spacing.sm),
     ) {
-        HermesStatusLabel(status = statusKind, text = labelText)
+        // The label wraps in the space Retry leaves, so Retry keeps its full width at large text sizes.
+        HermesStatusLabel(status = statusKind, text = labelText, modifier = Modifier.weight(1f))
         if (source == SessionListSource.OFFLINE_CACHED || !errorMessage.isNullOrBlank()) {
             TextButton(
                 onClick = onRetry,

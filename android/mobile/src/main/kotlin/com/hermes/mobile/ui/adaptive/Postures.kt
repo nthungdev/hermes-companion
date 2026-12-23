@@ -6,6 +6,7 @@ import androidx.compose.material3.adaptive.layout.HingePolicy
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 
 /**
  * Foldable postures, read from [WindowAdaptiveInfo.windowPosture]. Compose Material 3 adaptive fills that from
@@ -30,17 +31,22 @@ object Postures {
  * The pane directive for Sessions plus Chat: two panes from medium width (600dp), one pane on phones. Panes
  * avoid a separating hinge, so in book posture the list and the chat sit on either side of it. In tabletop
  * the chat takes the whole window, so its messages fill the upright half and the composer the flat half.
+ *
+ * The scaffold's own auto-focus is off. It focuses the chat pane whenever the scaffold enters the tree, and in
+ * touch mode that lands on the composer and opens the keyboard without a tap. Do not call `copy()` on the result:
+ * in adaptive-layout 1.3.0 it turns auto-focus back on.
  */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 fun chatPanesDirective(info: WindowAdaptiveInfo): PaneScaffoldDirective {
     val directive = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(info, HingePolicy.AvoidSeparating)
-    return if (Postures.tabletopHinge(info) != null) directive.copy(maxHorizontalPartitions = 1) else directive
+    return PaneScaffoldDirective(
+        maxHorizontalPartitions = if (Postures.tabletopHinge(info) != null) 1 else directive.maxHorizontalPartitions,
+        horizontalPartitionSpacerSize = 0.dp,
+        maxVerticalPartitions = directive.maxVerticalPartitions,
+        verticalPartitionSpacerSize = directive.verticalPartitionSpacerSize,
+        defaultPanePreferredWidth = directive.defaultPanePreferredWidth,
+        defaultPanePreferredHeight = directive.defaultPanePreferredHeight,
+        excludedBounds = directive.excludedBounds,
+        shouldAutoFocusCurrentDestination = false,
+    )
 }
-
-/**
- * True when the window is wide enough for Sessions plus Chat, whatever the posture. The pane scaffold stays in
- * place while it is true, so folding into tabletop and back keeps the chat where it is in the tree.
- */
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
-fun chatPanesFit(info: WindowAdaptiveInfo): Boolean =
-    calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(info, HingePolicy.AvoidSeparating).maxHorizontalPartitions > 1

@@ -1,11 +1,19 @@
 package com.hermes.mobile.ui.sessions
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,7 +23,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hermes.mobile.data.GatewayProfile
 import com.hermes.mobile.data.history.SessionMetadata
@@ -30,6 +40,7 @@ import com.hermes.watch.protocol.RuntimeInfo
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.TransportMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -195,6 +206,49 @@ class SessionsScreenComposeTest {
         rule.onNodeWithText("OFFLINE · CACHED HISTORY").assertIsDisplayed()
         rule.onNodeWithText("Gateway reconnect").assertIsDisplayed()
         saveScreenshot("assignment-f", "history_scaled_text_light", rule.onRoot().captureToImage().asAndroidBitmap())
+    }
+
+    @Test
+    fun retryStaysOnOneLineInTheHistoryDrawerAtLargeText() {
+        var fontScale by mutableFloatStateOf(1f)
+        var retries = 0
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                HermesTheme {
+                    // The drawer is 320dp wide with 16dp of list padding on each side.
+                    Box(Modifier.width(288.dp)) {
+                        HistorySourceBanner(
+                            source = SessionListSource.OFFLINE_CACHED,
+                            loading = false,
+                            errorMessage = null,
+                            onRetry = { retries++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        listOf(1f, 1.15f, 1.3f, 1.4f, 2f).forEachIndexed { index, scale ->
+            rule.runOnIdle { fontScale = scale }
+            rule.waitForIdle()
+
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText("Retry", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals("Retry lines at $scale", 1, layout.lineCount)
+            assertTrue("Retry clipped at $scale", layout.getLineRight(0) <= layout.size.width)
+
+            val banner = rule.onNodeWithTag("sessions-source-banner").getUnclippedBoundsInRoot()
+            val label = rule.onNodeWithText("OFFLINE · CACHED HISTORY").getUnclippedBoundsInRoot()
+            val retry = rule.onNodeWithTag("sessions-source-retry").getUnclippedBoundsInRoot()
+            assertTrue("Retry leaves the banner at $scale", retry.right <= banner.right + 0.5.dp)
+            assertTrue("the label overlaps Retry at $scale", label.right <= retry.left)
+            assertTrue("Retry target at $scale", retry.bottom - retry.top >= 48.dp)
+
+            rule.onNodeWithTag("sessions-source-retry").performClick()
+            assertEquals(index + 1, retries)
+        }
     }
 
     @Test
