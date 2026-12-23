@@ -12,6 +12,7 @@ import com.hermes.watch.protocol.StagedImage
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -158,7 +159,8 @@ class ComposerAttachments internal constructor(
         val id = "staged-${++nextId}"
         val started = chat
         _state.update { it.copy(items = it.items + ComposerAttachment(id, kind, PENDING_NAME, null), error = null) }
-        jobs[id] = scope.launch {
+        // Registered before it starts, so a job that ends at once still removes itself.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             var name = "the file"
             try {
                 // One at a time: a single file in memory, and one session for a new chat.
@@ -196,6 +198,8 @@ class ComposerAttachments internal constructor(
                 jobs.remove(id)
             }
         }
+        jobs[id] = job
+        job.start()
     }
 
     /** Takes a chip out before send. A prompt names what it carries, so this is never sent later. */
