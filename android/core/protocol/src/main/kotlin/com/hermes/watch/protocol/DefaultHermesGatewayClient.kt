@@ -385,6 +385,8 @@ class DefaultHermesGatewayClient(
     override suspend fun attachImage(sessionId: String, name: String, bytes: ByteArray): GatewayOpResult<StagedImage> =
         projectOperation { it.attachImage(sessionId, name, bytes) }
 
+    override suspend fun listSkills(): GatewayOpResult<List<GatewaySkill>> = projectOperation { it.listSkills() }
+
     private suspend fun <T> projectOperation(
         invoke: suspend (GatewayTransport) -> GatewayOpResult<T>,
     ): GatewayOpResult<T> = transport?.let { invoke(it) } ?: GatewayOpResult.Failed("Not connected")

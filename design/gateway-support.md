@@ -38,6 +38,10 @@ The phone accepts PNG, JPEG, GIF and WebP images, and text, PDF and Office docum
 
 Two points need a live gateway. In both releases the authority handles `image.attach_bytes` itself but leaves `file.attach` to the legacy fallback, whose session table may not hold authority sessions. How a transcript records a prompt with images is also unverified.
 
+The phone offers **Suggest a skill** in Add to chat only over WebSocket, when `runtime.describe.capabilities` lists `skills.manage.list`. This is a client capability name. The 1.0.3 and 1.0.8 OpenRPC files define `skills.manage` with `action=list`, but the capability lists in both gateway sources name neither it nor the method, so the control stays hidden on both releases. A schema entry is not a grant.
+
+The request is `{"action":"list"}` with no `profile`, which leaves the profile to the connection's sign-in. The result maps each category to skill names, with no descriptions. Picking a name writes `Use the <name> skill.` at the cursor and sends nothing. On a gateway with a session authority, both releases reach `skills.manage` through the legacy fallback, which needs the full interactive grant. A live gateway has not been checked.
+
 Core only hides optional controls together for comparison. Production must check each separately. A schema entry alone cannot establish a user's grant. The [WebSocket fallback rules](https://github.com/NousResearch/hermes-agent/blob/v1.0.8/tui_gateway/ws_legacy_fallback.py) restrict optional handlers. Treat unsupported or denied operations as unavailable. Check attachment support without sending test files. Do not offer actionable approvals over HTTP streaming.
 
 The [mutation handler](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/gateway/session_mutations.py) and [payload parser](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/persistence/authority/runtime.py) define these edits. The preview only tracks archives made during this walkthrough. It assumes ordinary user chats. It has no server archive browser. Confirm a mutation receipt before changing native history.

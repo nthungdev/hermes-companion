@@ -9,6 +9,7 @@ import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayProject
 import com.hermes.watch.protocol.GatewayRoutine
+import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.OpenRequest
 import com.hermes.watch.protocol.ProjectSession
 import com.hermes.watch.protocol.ReplayCheckpoint
@@ -59,6 +60,11 @@ import java.util.Base64
  */
 internal object V1Dialect : GatewayDialect {
     private val json = JsonRpcCodec.json
+
+    private const val MAX_SKILL_TEXT = 200
+    private val HIDDEN_CHARACTERS = setOf(
+        Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
+    )
 
     override val subprotocol: String = V1Names.SUBPROTOCOL
 
@@ -319,6 +325,26 @@ internal object V1Dialect : GatewayDialect {
     }
 
     private fun malformed(method: String) = GatewayException.Malformed("$method returned a malformed result")
+
+    /** No `profile` is sent: the connection's sign-in picks it. */
+    override fun listSkills() = RpcCall(V1Names.SKILLS_MANAGE, JsonObject(mapOf("action" to JsonPrimitive("list"))))
+
+    /** The result maps each category to its skill names. */
+    override fun decodeSkills(result: JsonElement?): List<GatewaySkill> {
+        val method = V1Names.SKILLS_MANAGE
+        val categories = (result as? JsonObject)?.get("skills") as? JsonObject ?: throw malformed(method)
+        return categories.flatMap { (category, names) ->
+            (names as? JsonArray ?: throw malformed(method)).mapNotNull { entry ->
+                val name = (entry as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()
+                if (name.isNullOrEmpty()) throw malformed(method)
+                // A name goes into the prompt draft, so one that could hide or reorder text is left out.
+                GatewaySkill(name, category).takeIf { isPlainLine(name) && isPlainLine(category) }
+            }
+        }.distinct()
+    }
+
+    private fun isPlainLine(text: String): Boolean =
+        text.length <= MAX_SKILL_TEXT && text.codePoints().noneMatch { Character.getType(it).toByte() in HIDDEN_CHARACTERS }
 
     /** 1.0.3 rejects a per-prompt model, so [model] is not sent. */
     override fun attachDocument(sessionId: String, name: String, mimeType: String, bytes: ByteArray) = RpcCall(

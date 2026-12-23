@@ -8,6 +8,7 @@ import com.hermes.mobile.launch.LaunchRequest
 import com.hermes.mobile.config.SharedDraft
 import com.hermes.mobile.data.GatewayProfileScope
 import com.hermes.mobile.data.MobileAttachments
+import com.hermes.mobile.data.MobileSkills
 import com.hermes.mobile.data.MobileConfigRepository
 import com.hermes.mobile.data.gatewayScope
 import com.hermes.mobile.data.normalizeQuickPrompts
@@ -239,6 +240,9 @@ class ChatViewModel internal constructor(
 
     /** Files staged for the next prompt. Declared after the state it reads and before any reset. */
     val attachments = ComposerAttachments(viewModelScope, attachmentGateway, ::sessionForStaging)
+
+    /** Skill suggestions for the composer. Declared before any reset, like [attachments]. */
+    val skills = ComposerSkills(viewModelScope, gateway as? MobileSkills)
 
     init {
         viewModelScope.launch {
@@ -1448,6 +1452,7 @@ class ChatViewModel internal constructor(
         stagingSession?.cancel()
         untitledSessionId = null
         attachments.reset()
+        skills.reset()
         resumedSessionId = null
         submission?.cancel()
         cancellation?.cancel()

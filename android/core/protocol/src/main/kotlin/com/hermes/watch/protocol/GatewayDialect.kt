@@ -63,6 +63,12 @@ internal interface GatewayDialect {
     /** Throws [GatewayException] unless [result] confirms that [jobId] was removed. */
     fun decodeRoutineRemoval(result: JsonElement?, jobId: String)
 
+    /** `skills.manage` with `action=list`. */
+    fun listSkills(): RpcCall
+
+    /** Throws [GatewayException] when [result] is malformed. */
+    fun decodeSkills(result: JsonElement?): List<GatewaySkill>
+
     /** `file.attach` with the bytes inline. A phone path means nothing to the gateway, so none is sent. */
     fun attachDocument(sessionId: String, name: String, mimeType: String, bytes: ByteArray): RpcCall
 

@@ -79,6 +79,7 @@ WATCHED_V1 = [
     "notification/request.cancel",
     "method/cron.manage",
     "method/file.attach",
+    "method/skills.manage",
 ]
 # A gateway with a session authority checks session verbs against these canonical shapes instead of
 # the `methods` ones (tui_gateway/ws.py routes them to the authority).
