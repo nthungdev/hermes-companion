@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hermes.mobile.R
 import com.hermes.mobile.data.InMemoryAppearanceRepository
 import com.hermes.mobile.ui.chat.RichMessageBubble
 import com.hermes.mobile.ui.settings.AppearanceScreen
@@ -104,6 +105,19 @@ class ThemeModesComposeTest {
         systemNight = false,
         HermesPalette.Black,
     )
+
+    /** The launch window and widget preview are drawn from XML before Compose runs, so they copy the roles. */
+    @Test
+    fun xmlColorsMatchTheHermesRoles() {
+        listOf("notnight" to HermesRoles.Light, "night" to HermesRoles.Midnight).forEach { (qualifier, roles) ->
+            RuntimeEnvironment.setQualifiers("+$qualifier")
+            val context = RuntimeEnvironment.getApplication()
+            val scheme = hermesColorScheme(AccentPreset.HERMES, dark = roles.dark)
+            assertEquals("$qualifier window", roles.background.toArgb(), context.getColor(R.color.hermes_window_background))
+            assertEquals("$qualifier preview title", scheme.primary.toArgb(), context.getColor(R.color.widget_preview_title))
+            assertEquals("$qualifier preview text", scheme.onSurface.toArgb(), context.getColor(R.color.widget_preview_text))
+        }
+    }
 
     @Test
     fun followsSystemModeChangeWithoutRestart() {
