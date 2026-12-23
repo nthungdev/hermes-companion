@@ -221,6 +221,10 @@ fun ChatScreen(
     onDismissAttachmentError: () -> Unit = {},
     /** Extension-point options for Assignment J's Add-to-chat menu. Empty by default. */
     addToChatOptions: List<AddToChatOption> = emptyList(),
+    /** Skill suggestions, shown while open. Picking one only edits the draft. */
+    skills: ComposerSkillsState = ComposerSkillsState(),
+    onRetrySkills: () -> Unit = {},
+    onDismissSkills: () -> Unit = {},
     /** Message IDs originated from voice input, rendered with a collapsible transcript header. */
     voiceMessageIds: Set<String> = emptySet(),
     /** Local reduced-motion preference. System animator scale 0 also enables reduced motion. */
@@ -1090,6 +1094,27 @@ fun ChatScreen(
                 .fillMaxWidth()
                 .then(if (tabletop) Modifier.weight(1f).testTag("chat-below-hinge") else Modifier),
             content = lowerPart,
+        )
+    }
+
+    if (skills.open) {
+        SkillSuggestionsDialog(
+            state = skills,
+            roles = roles,
+            reduceMotion = effectiveReduceMotion,
+            onPick = { skill ->
+                // A draft changed from outside the field, such as by dictation, has no cursor of its own.
+                val cursor = if (draftField.text == state.draftPrompt) draftField.selection.max else state.draftPrompt.length
+                val next = insertSuggestion(state.draftPrompt, cursor, skillSuggestion(skill))
+                draftField = next
+                localUiStore.saveDraft(storageKey, next.text)
+                localUiStore.saveSelection(storageKey, next.selection)
+                onDraftChange(next.text)
+                onDismissSkills()
+                runCatching { composerFocus.requestFocus() }
+            },
+            onRetry = onRetrySkills,
+            onDismiss = onDismissSkills,
         )
     }
 

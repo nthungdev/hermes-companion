@@ -80,6 +80,7 @@ import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.chat.allowsStaging
 import com.hermes.mobile.ui.chat.attachmentOptions
 import com.hermes.mobile.ui.chat.rememberAttachmentPicker
+import com.hermes.mobile.ui.chat.skillOptions
 import com.hermes.mobile.ui.qr.QrScannerScreen
 import com.hermes.mobile.ui.sessions.SessionsScreen
 import com.hermes.mobile.ui.sessions.SessionsViewModel
@@ -616,11 +617,13 @@ internal fun HermesMobileRoot(
 
     val attachmentsState by chatViewModel.attachments.state.collectAsStateWithLifecycle()
     val pickAttachment = rememberAttachmentPicker(chatViewModel.attachments)
-    val addToChatOptions = if (allowsStaging(chatState.sessionId, activeDraftKey)) {
+    val skillsState by chatViewModel.skills.state.collectAsStateWithLifecycle()
+    val attachOptions = if (allowsStaging(chatState.sessionId, activeDraftKey)) {
         attachmentOptions(attachmentsState, pickAttachment)
     } else {
         emptyList()
     }
+    val addToChatOptions = attachOptions + skillOptions(skillsState, chatViewModel.skills::open)
 
     val chatContent: @Composable () -> Unit = {
         ChatScreen(
@@ -674,6 +677,9 @@ internal fun HermesMobileRoot(
             attachmentError = attachmentsState.error,
             onDismissAttachmentError = chatViewModel.attachments::dismissError,
             addToChatOptions = addToChatOptions,
+            skills = skillsState,
+            onRetrySkills = chatViewModel.skills::retry,
+            onDismissSkills = chatViewModel.skills::close,
             voiceMessageIds = emptySet(),
             reduceMotion = preferenceBindings.forChat.reduceMotion,
         )
@@ -767,6 +773,11 @@ internal fun HermesMobileRoot(
             )
         }
     }
+    // A notification or shortcut can leave chat under the skill list, which must not reappear later.
+    LaunchedEffect(selectedTab, settingsOpen) {
+        if (settingsOpen || selectedTab != MobileDestination.CHAT) chatViewModel.skills.close()
+    }
+
     // Read the list again when Tasks opens. Leaving drops an unconfirmed removal.
     val tasksVisible = !settingsOpen && selectedTab == MobileDestination.TASKS
     LaunchedEffect(routinesViewModel, tasksVisible) {
