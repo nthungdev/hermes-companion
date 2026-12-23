@@ -160,6 +160,11 @@ class ChatConnectorsTest {
 
                 source.access.value = access(connection = 2)
                 assertTrue(connectors.state.value.available)
+                // The same client reconnecting is a new connection too.
+                connectors.open()
+                source.access.value = null
+                source.access.value = access(connection = 2)
+                assertTrue(connectors.state.value.available)
             }
         }
     }

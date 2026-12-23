@@ -58,6 +58,8 @@ class ChatConnectors internal constructor(
         gateway?.let { source ->
             scope.launch {
                 combine(source.connectorAccess, sessionIds.distinctUntilChanged(), ::Pair).collect { (next, session) ->
+                    // A refusal ends with its connection, including when that client reconnects.
+                    if (next != access) refused = null
                     access = next
                     sessionId = session
                     drop()
