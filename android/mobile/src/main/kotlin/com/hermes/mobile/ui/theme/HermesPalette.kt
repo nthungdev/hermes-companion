@@ -1,18 +1,16 @@
 package com.hermes.mobile.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 /**
  * Raw color tokens for the phone app. This package is the only place in `ui` that may hold a color literal;
  * `HardcodedColorsTest` fails the build when one appears anywhere else.
  *
- * Values come from prototype C (Obsidian: "Hermes Watch prototype review", section 4.4). The launcher color
- * `#4C148C` is the Hermes primary container in dark mode, and the watch palette's blue is the tertiary role.
+ * Values come from prototype C (Obsidian: "Hermes Watch prototype review", section 4.4). The Hermes
+ * preset reads [HermesTokenColors] instead; the paper and graphite grounds serve the other presets.
  */
 internal object HermesPalette {
-    /** Launcher background and Hermes brand purple. */
-    val Brand = Color(0xFF4C148C)
-
     // Light ground: warm paper.
     val PaperBackground = Color(0xFFFBFAF7)
     val PaperContainerLowest = Color(0xFFFFFFFF)
@@ -103,8 +101,22 @@ internal data class AccentTones(
 )
 
 /**
- * Accent presets from prototype C. Light uses about tone 40 for primary and tone 90 for its container, dark
- * uses about tone 80 and tone 30. Each pair passes 4.5:1 on the ground; `HermesContrastTest` keeps it so.
+ * The Hermes accent, taken from the design roles. Material draws text and icons in `primary`, and the dark
+ * `action` fill is only 2.7:1 on midnight, so `primary` is the focus color. In light mode the two are equal.
+ * `selectedFill` is under 1.6:1 on its ground, so [selectedBlend] moves the selected container toward the
+ * focus color until it stands 3:1 apart on the background and the sidebar.
+ */
+private fun HermesRoles.accentTones(selectedBlend: Float) = AccentTones(
+    primary = focusRing,
+    onPrimary = if (dark) background else onAction,
+    primaryContainer = selectedFill,
+    onPrimaryContainer = onSelectedFill,
+    selectedContainer = lerp(selectedFill, focusRing, selectedBlend),
+)
+
+/**
+ * Accent presets. Hermes follows the design tokens; the others come from prototype C. There, light uses about
+ * tone 40 for primary and tone 90 for its container, dark uses about tone 80 and tone 30. Each pair passes 4.5:1 on the ground; `HermesContrastTest` keeps it so.
  */
 enum class AccentPreset(
     val label: String,
@@ -113,8 +125,8 @@ enum class AccentPreset(
 ) {
     HERMES(
         label = "Hermes",
-        light = AccentTones(Color(0xFF5B2A9E), Color(0xFFFFFFFF), Color(0xFFEBDDFF), Color(0xFF2A0A5A), Color(0xFF997BBB)),
-        dark = AccentTones(Color(0xFFC9B1F5), Color(0xFF2E0A63), HermesPalette.Brand, Color(0xFFEBDDFF), Color(0xFF6C6185)),
+        light = HermesRoles.Light.accentTones(selectedBlend = 0.65f),
+        dark = HermesRoles.Midnight.accentTones(selectedBlend = 0.5f),
     ),
     BLUE(
         label = "Blue",

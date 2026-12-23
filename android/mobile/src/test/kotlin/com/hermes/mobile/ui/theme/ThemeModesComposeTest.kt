@@ -84,18 +84,18 @@ class ThemeModesComposeTest {
     }
 
     @Test
-    fun systemLight() = renderAndCapture("system-light", AppearanceSettings(), systemNight = false, HermesPalette.PaperBackground)
+    fun systemLight() = renderAndCapture("system-light", AppearanceSettings(), systemNight = false, HermesRoles.Light.background)
 
     @Test
-    fun systemDark() = renderAndCapture("system-dark", AppearanceSettings(), systemNight = true, HermesPalette.GraphiteBackground)
+    fun systemDark() = renderAndCapture("system-dark", AppearanceSettings(), systemNight = true, HermesRoles.Midnight.background)
 
     @Test
     fun lightOverridesDarkSystem() =
-        renderAndCapture("light", AppearanceSettings(mode = ThemeMode.LIGHT), systemNight = true, HermesPalette.PaperBackground)
+        renderAndCapture("light", AppearanceSettings(mode = ThemeMode.LIGHT), systemNight = true, HermesRoles.Light.background)
 
     @Test
     fun darkOverridesLightSystem() =
-        renderAndCapture("dark", AppearanceSettings(mode = ThemeMode.DARK), systemNight = false, HermesPalette.GraphiteBackground)
+        renderAndCapture("dark", AppearanceSettings(mode = ThemeMode.DARK), systemNight = false, HermesRoles.Midnight.background)
 
     @Test
     fun pureBlack() = renderAndCapture(
@@ -120,13 +120,13 @@ class ThemeModesComposeTest {
             }
         }
         rule.waitForIdle()
-        assertEquals(HermesPalette.PaperBackground, ground)
+        assertEquals(HermesRoles.Light.background, ground)
         night = true
         rule.waitForIdle()
-        assertEquals(HermesPalette.GraphiteBackground, ground)
+        assertEquals(HermesRoles.Midnight.background, ground)
         night = false
         rule.waitForIdle()
-        assertEquals(HermesPalette.PaperBackground, ground)
+        assertEquals(HermesRoles.Light.background, ground)
     }
 
     @Test

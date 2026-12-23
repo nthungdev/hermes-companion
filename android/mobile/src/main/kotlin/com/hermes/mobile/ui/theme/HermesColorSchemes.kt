@@ -11,10 +11,57 @@ import androidx.compose.ui.graphics.lerp
 /**
  * Builds the full Material 3 scheme for a preset and mode from the committed tokens. No runtime color
  * library is involved, so the result is the same on every device and a plain unit test can check it.
+ *
+ * The Hermes preset maps from [HermesRoles], so Material components share the palette of the screens that
+ * read `HermesTheme.roles`. The other presets keep the paper and graphite grounds.
  */
 fun hermesColorScheme(preset: AccentPreset, dark: Boolean, pureBlack: Boolean = false): ColorScheme {
+    if (preset == AccentPreset.HERMES) return HermesRoles.forMode(dark, pureBlack).toColorScheme()
     val scheme = if (dark) darkScheme(preset.dark) else lightScheme(preset.light)
     return if (dark && pureBlack) scheme.withPureBlack() else scheme
+}
+
+/** How far `outline` moves from the separator toward secondary text. It keeps 3:1 on every container. */
+private const val OUTLINE_BLEND = 0.7f
+
+/**
+ * Maps the design roles onto Material 3. Surfaces, text and `outlineVariant` are exact role values. The
+ * container steps above the panel and the control `outline` have no token, so they blend two roles.
+ * Tertiary and error stay on their fixed Hermes values.
+ */
+private fun HermesRoles.toColorScheme(): ColorScheme {
+    val tones = if (dark) AccentPreset.HERMES.dark else AccentPreset.HERMES.light
+    val inverse = if (dark) HermesRoles.Light else HermesRoles.Midnight
+    // Light panels are white, so the steps above them start at the sidebar tint instead.
+    val raised = if (dark) panel else sidebar
+    val containerHigh = lerp(raised, separator, 1f / 3f)
+    val containerHighest = lerp(raised, separator, 2f / 3f)
+    val base = if (dark) darkScheme(tones) else lightScheme(tones)
+    val scheme = base.copy(
+        inversePrimary = inverse.focusRing,
+        secondary = secondary,
+        onSecondary = if (dark) background else onAction,
+        onSecondaryContainer = onSelectedFill,
+        background = background,
+        onBackground = text,
+        surface = background,
+        onSurface = text,
+        surfaceVariant = containerHigh,
+        onSurfaceVariant = secondary,
+        inverseSurface = inverse.background,
+        inverseOnSurface = inverse.text,
+        outline = lerp(separator, secondary, OUTLINE_BLEND),
+        outlineVariant = separator,
+        surfaceBright = if (dark) containerHighest else background,
+        surfaceDim = if (dark) background else separator,
+        surfaceContainerLowest = if (dark) background else panel,
+        surfaceContainerLow = sidebar,
+        surfaceContainer = panel,
+        surfaceContainerHigh = containerHigh,
+        surfaceContainerHighest = containerHighest,
+    )
+    // Pure black panels sit close to black, so the raised steps keep their wider spacing.
+    return if (dark && background == HermesPalette.Black) scheme.withPureBlack() else scheme
 }
 
 private fun lightScheme(accent: AccentTones): ColorScheme = with(HermesPalette) {

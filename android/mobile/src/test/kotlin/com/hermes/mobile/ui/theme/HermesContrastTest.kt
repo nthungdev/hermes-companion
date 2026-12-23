@@ -143,6 +143,6 @@ class HermesContrastTest {
         assertTrue(black.background == HermesPalette.Black && black.surface == HermesPalette.Black)
         assertTrue("containers stay lighter than the ground", black.surfaceContainer != HermesPalette.Black)
         val light = hermesColorScheme(AccentPreset.HERMES, dark = false, pureBlack = true)
-        assertTrue(light.background == HermesPalette.PaperBackground)
+        assertTrue(light.background == HermesRoles.Light.background)
     }
 }
