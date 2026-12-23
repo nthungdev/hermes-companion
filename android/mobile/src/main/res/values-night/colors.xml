@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="hermes_window_background">#0F1115</color>
-    <color name="widget_preview_background">#2A1F3D</color>
-    <color name="widget_preview_title">#C9B1F5</color>
-    <color name="widget_preview_text">#E8EAF0</color>
+    <color name="hermes_window_background">#060725</color>
+    <color name="widget_preview_background">#0F1342</color>
+    <color name="widget_preview_title">#949CFF</color>
+    <color name="widget_preview_text">#F4F4FF</color>
 </resources>

@@ -61,6 +61,7 @@ import com.hermes.mobile.ui.MobileDestination
 import com.hermes.mobile.ui.statusIconColor
 import com.hermes.mobile.ui.theme.HermesTheme
 import com.hermes.mobile.ui.theme.LocalHermesDarkTheme
+import com.hermes.mobile.ui.theme.actionButtonColors
 import com.hermes.mobile.ui.word
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
@@ -393,6 +394,7 @@ fun WorkspaceNewChatButton(
             Button(
                 onClick = onClick,
                 enabled = enabled,
+                colors = actionButtonColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)

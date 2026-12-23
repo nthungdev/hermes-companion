@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hermes.mobile.R
 import com.hermes.mobile.data.InMemoryAppearanceRepository
 import com.hermes.mobile.ui.chat.RichMessageBubble
 import com.hermes.mobile.ui.settings.AppearanceScreen
@@ -84,18 +85,18 @@ class ThemeModesComposeTest {
     }
 
     @Test
-    fun systemLight() = renderAndCapture("system-light", AppearanceSettings(), systemNight = false, HermesPalette.PaperBackground)
+    fun systemLight() = renderAndCapture("system-light", AppearanceSettings(), systemNight = false, HermesRoles.Light.background)
 
     @Test
-    fun systemDark() = renderAndCapture("system-dark", AppearanceSettings(), systemNight = true, HermesPalette.GraphiteBackground)
+    fun systemDark() = renderAndCapture("system-dark", AppearanceSettings(), systemNight = true, HermesRoles.Midnight.background)
 
     @Test
     fun lightOverridesDarkSystem() =
-        renderAndCapture("light", AppearanceSettings(mode = ThemeMode.LIGHT), systemNight = true, HermesPalette.PaperBackground)
+        renderAndCapture("light", AppearanceSettings(mode = ThemeMode.LIGHT), systemNight = true, HermesRoles.Light.background)
 
     @Test
     fun darkOverridesLightSystem() =
-        renderAndCapture("dark", AppearanceSettings(mode = ThemeMode.DARK), systemNight = false, HermesPalette.GraphiteBackground)
+        renderAndCapture("dark", AppearanceSettings(mode = ThemeMode.DARK), systemNight = false, HermesRoles.Midnight.background)
 
     @Test
     fun pureBlack() = renderAndCapture(
@@ -104,6 +105,19 @@ class ThemeModesComposeTest {
         systemNight = false,
         HermesPalette.Black,
     )
+
+    /** The launch window and widget preview are drawn from XML before Compose runs, so they copy the roles. */
+    @Test
+    fun xmlColorsMatchTheHermesRoles() {
+        listOf("notnight" to HermesRoles.Light, "night" to HermesRoles.Midnight).forEach { (qualifier, roles) ->
+            RuntimeEnvironment.setQualifiers("+$qualifier")
+            val context = RuntimeEnvironment.getApplication()
+            val scheme = hermesColorScheme(AccentPreset.HERMES, dark = roles.dark)
+            assertEquals("$qualifier window", roles.background.toArgb(), context.getColor(R.color.hermes_window_background))
+            assertEquals("$qualifier preview title", scheme.primary.toArgb(), context.getColor(R.color.widget_preview_title))
+            assertEquals("$qualifier preview text", scheme.onSurface.toArgb(), context.getColor(R.color.widget_preview_text))
+        }
+    }
 
     @Test
     fun followsSystemModeChangeWithoutRestart() {
@@ -120,13 +134,13 @@ class ThemeModesComposeTest {
             }
         }
         rule.waitForIdle()
-        assertEquals(HermesPalette.PaperBackground, ground)
+        assertEquals(HermesRoles.Light.background, ground)
         night = true
         rule.waitForIdle()
-        assertEquals(HermesPalette.GraphiteBackground, ground)
+        assertEquals(HermesRoles.Midnight.background, ground)
         night = false
         rule.waitForIdle()
-        assertEquals(HermesPalette.PaperBackground, ground)
+        assertEquals(HermesRoles.Light.background, ground)
     }
 
     @Test

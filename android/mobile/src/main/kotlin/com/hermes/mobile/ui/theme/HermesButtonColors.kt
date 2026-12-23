@@ -24,3 +24,9 @@ fun ColorScheme.outlinedButtonLabelOn(container: Color): Color = when (container
 @Composable
 fun outlinedButtonColorsOn(container: Color): ButtonColors =
     ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.outlinedButtonLabelOn(container))
+
+/** The main action of a screen, such as Send or New chat: the action fill of [HermesRoles]. */
+@Composable
+fun actionButtonColors(): ButtonColors = with(HermesTheme.roles) {
+    ButtonDefaults.buttonColors(containerColor = action, contentColor = onAction)
+}

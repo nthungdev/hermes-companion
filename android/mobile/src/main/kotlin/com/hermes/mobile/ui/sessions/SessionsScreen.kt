@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -182,13 +183,15 @@ fun SessionsScreen(
         )
     val isFiltering = state.searchQuery.isNotBlank() || !state.selectedProjectId.isNullOrBlank() || state.archivedOnly
 
+    // History sits between the sidebar header and footer, so it shares their ground.
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
+        color = roles.sidebar,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
             windowInsets = WindowInsets(0),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = roles.sidebar),
             title = {
                 if (profileStatus != null) {
                     ProfileTitle(

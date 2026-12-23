@@ -312,6 +312,13 @@ data class HermesRoles(
             panel = HermesPalette.BlackContainer,
             separator = HermesPalette.BlackContainerHigh,
         )
+
+        /** The token palette of the default Hermes preset. Pure black applies in dark mode only. */
+        fun forMode(dark: Boolean, pureBlack: Boolean): HermesRoles = when {
+            dark && pureBlack -> PureBlack
+            dark -> Midnight
+            else -> Light
+        }
     }
 }
 
@@ -329,13 +336,7 @@ internal fun resolveHermesRoles(
     dynamicActive: Boolean = settings.colors is ColorSource.Dynamic && supportsDynamicColor,
 ): HermesRoles {
     val usesHermesDefault = !dynamicActive && settings.presetOrDefault == AccentPreset.HERMES
-    if (usesHermesDefault) {
-        return when {
-            dark && settings.pureBlack -> HermesRoles.PureBlack
-            dark -> HermesRoles.Midnight
-            else -> HermesRoles.Light
-        }
-    }
+    if (usesHermesDefault) return HermesRoles.forMode(dark, settings.pureBlack)
     val status = HermesStatusRoles.forMode(dark)
     return HermesRoles(
         dark = dark,
