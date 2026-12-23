@@ -212,6 +212,15 @@ class RoutinesViewModelTest {
     }
 
     @Test
+    fun aChangeTheGatewayReportsAsFailedSaysSo() = routinesTest {
+        client.changeFailure = GatewayOpResult.Failed("job not found", rejected = true)
+        it.model.pause("job-1")
+        assertEquals("The gateway couldn't pause this routine.", it.state.notice)
+        assertEquals(true, it.state.allows(RoutineAction.PAUSE))
+        assertEquals(listOf("list", "pause job-1", "list"), client.calls.toList())
+    }
+
+    @Test
     fun anUnconfirmedChangeIsReportedReadBackAndNotResent() = routinesTest {
         client.changeFailure = GatewayOpResult.Malformed
         it.model.pause("job-1")

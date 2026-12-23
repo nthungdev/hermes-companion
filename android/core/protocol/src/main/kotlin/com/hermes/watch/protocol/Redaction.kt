@@ -65,6 +65,9 @@ open class GatewayException(
 
     class Malformed(message: String) : GatewayException(message)
 
+    /** The gateway ran the request and answered that it failed, in a result and not as a JSON-RPC error. */
+    class Rejected(message: String) : GatewayException(message)
+
     class Unsupported(val compatibility: GatewayCompatibility.Unsupported) : GatewayException(compatibility.message) {
         val serverVersion: String? get() = compatibility.serverVersion
         val protocol: String? get() = compatibility.protocol

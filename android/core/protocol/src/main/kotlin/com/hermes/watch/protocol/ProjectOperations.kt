@@ -16,7 +16,8 @@ sealed interface GatewayOpResult<out T> {
     data object Denied : GatewayOpResult<Nothing>
     data object Malformed : GatewayOpResult<Nothing>
     data class Conflict(val currentRevision: Long?) : GatewayOpResult<Nothing>
-    data class Failed(val redactedMessage: String) : GatewayOpResult<Nothing>
+    /** [rejected] means the gateway reported the failure. Otherwise the outcome is unknown. */
+    data class Failed(val redactedMessage: String, val rejected: Boolean = false) : GatewayOpResult<Nothing>
 }
 
 /** A mutation can succeed only with a gateway receipt that confirms its authoritative state. */

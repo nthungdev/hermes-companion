@@ -165,11 +165,15 @@ class RoutineOperationsTransportTest {
 
         answer { _, _ -> """{"success":false,"error":"failed for Bearer fixture-token-123"}""" }
         val failure = client.pauseRoutine("j1") as GatewayOpResult.Failed
+        assertTrue("A result with success false is a reported failure", failure.rejected)
         assertFalse(failure.redactedMessage.contains("fixture-token-123"))
         assertTrue(client.listRoutines() is GatewayOpResult.Failed)
 
+        refuse(5023, "cron_failed")
+        assertFalse((client.pauseRoutine("j1") as GatewayOpResult.Failed).rejected)
+
         client.disconnect()
-        assertTrue(client.listRoutines() is GatewayOpResult.Failed)
+        assertFalse((client.pauseRoutine("j1") as GatewayOpResult.Failed).rejected)
     }
 
     @Test

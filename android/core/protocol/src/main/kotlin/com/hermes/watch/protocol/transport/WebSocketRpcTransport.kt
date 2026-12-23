@@ -1093,6 +1093,7 @@ class WebSocketRpcTransport internal constructor(
 
     private fun <T> mapProjectFailure(error: Exception): GatewayOpResult<T> = when (error) {
         is GatewayException.Malformed -> GatewayOpResult.Malformed
+        is GatewayException.Rejected -> GatewayOpResult.Failed(redact(error.message.orEmpty()), rejected = true)
         is GatewayException.Refused -> when {
             error.rpcCode == -32601 || error.reason == "method_not_found" -> GatewayOpResult.Unavailable
             error.rpcCode == 4003 || error.reason == "permission_denied" -> GatewayOpResult.Denied

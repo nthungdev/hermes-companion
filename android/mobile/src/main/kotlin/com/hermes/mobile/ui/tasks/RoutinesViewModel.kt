@@ -149,6 +149,9 @@ class RoutinesViewModel(private val routines: MobileRoutines) : ViewModel() {
                         refused = settled.refused + action,
                         notice = "This gateway can't ${action.verb} routines.",
                     )
+                    is GatewayOpResult.Failed if result.rejected -> settled.copy(
+                        notice = "The gateway couldn't ${action.verb} this routine.",
+                    )
                     // The change may have reached the gateway. Read the list and never send it again.
                     else -> settled.copy(notice = "Couldn't confirm the change. Check the list before trying again.")
                 }

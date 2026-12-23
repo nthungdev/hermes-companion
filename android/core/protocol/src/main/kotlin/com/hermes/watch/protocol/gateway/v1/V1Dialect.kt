@@ -256,7 +256,7 @@ internal object V1Dialect : GatewayDialect {
         val body = result as? JsonObject ?: throw malformed(V1Names.CRON_MANAGE)
         return when (boolean(body, "success", V1Names.CRON_MANAGE)) {
             true -> body
-            false -> throw GatewayException(
+            false -> throw GatewayException.Rejected(
                 optionalString(body, "error", V1Names.CRON_MANAGE)?.takeIf(String::isNotBlank)
                     ?: "${V1Names.CRON_MANAGE} failed",
             )
