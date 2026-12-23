@@ -1,0 +1,52 @@
+{
+  "jsonrpc": "2.0",
+  "id": "id1",
+  "result": {
+    "success": true,
+    "count": 2,
+    "jobs": [
+      {
+        "job_id": "job-fixture-1",
+        "name": "Weekly recap",
+        "skill": null,
+        "skills": [],
+        "prompt_preview": "Fixture prompt",
+        "model": null,
+        "provider": null,
+        "base_url": null,
+        "schedule": "0 17 * * 5",
+        "repeat": "forever",
+        "deliver": "local",
+        "next_run_at": "2027-01-01T17:00:00+00:00",
+        "last_run_at": null,
+        "last_status": null,
+        "last_delivery_error": null,
+        "enabled": true,
+        "state": "scheduled",
+        "paused_at": null,
+        "paused_reason": null
+      },
+      {
+        "job_id": "job-fixture-2",
+        "name": "Inbox check",
+        "skill": null,
+        "skills": [],
+        "prompt_preview": "Fixture prompt",
+        "model": null,
+        "provider": null,
+        "base_url": null,
+        "schedule": "every 30m",
+        "repeat": "forever",
+        "deliver": "local",
+        "next_run_at": null,
+        "last_run_at": null,
+        "last_status": null,
+        "last_delivery_error": null,
+        "enabled": false,
+        "state": "paused",
+        "paused_at": "2026-12-20T09:00:00+00:00",
+        "paused_reason": null
+      }
+    ]
+  }
+}

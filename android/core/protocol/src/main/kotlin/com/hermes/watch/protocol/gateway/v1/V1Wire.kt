@@ -23,6 +23,7 @@ internal object V1Names {
     const val PROJECTS_LIST = "projects.list"
     const val PROJECT_SESSIONS = "projects.project_sessions"
     const val SESSION_MUTATE = "session.mutate"
+    const val CRON_MANAGE = "cron.manage"
 
     /** The server request that asks for a tool approval. */
     const val APPROVAL = "approval"

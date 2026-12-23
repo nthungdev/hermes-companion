@@ -13,6 +13,7 @@ import com.hermes.watch.protocol.GatewayFeatures
 import com.hermes.watch.protocol.GatewayMutationResult
 import com.hermes.watch.protocol.GatewayOpResult
 import com.hermes.watch.protocol.GatewayProject
+import com.hermes.watch.protocol.GatewayRoutine
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayRoutes
@@ -1002,6 +1003,36 @@ class WebSocketRpcTransport internal constructor(
         )
     }
 
+    override suspend fun listRoutines(): GatewayOpResult<List<GatewayRoutine>> = projectOperation(
+        GatewayFeature.ROUTINES_LIST,
+        dialect::listRoutines,
+        dialect::decodeRoutines,
+    )
+
+    override suspend fun pauseRoutine(jobId: String): GatewayOpResult<GatewayRoutine> =
+        toggleRoutine(GatewayFeature.ROUTINE_PAUSE, jobId, paused = true)
+
+    override suspend fun resumeRoutine(jobId: String): GatewayOpResult<GatewayRoutine> =
+        toggleRoutine(GatewayFeature.ROUTINE_RESUME, jobId, paused = false)
+
+    private suspend fun toggleRoutine(feature: GatewayFeature, jobId: String, paused: Boolean): GatewayOpResult<GatewayRoutine> {
+        if (jobId.isBlank()) return GatewayOpResult.Malformed
+        return projectOperation(
+            feature,
+            { dialect.setRoutinePaused(jobId, paused) },
+            { dialect.decodeRoutineToggle(it, jobId, paused) },
+        )
+    }
+
+    override suspend fun removeRoutine(jobId: String): GatewayOpResult<Unit> {
+        if (jobId.isBlank()) return GatewayOpResult.Malformed
+        return projectOperation(
+            GatewayFeature.ROUTINE_REMOVE,
+            { dialect.removeRoutine(jobId) },
+            { dialect.decodeRoutineRemoval(it, jobId) },
+        )
+    }
+
     override suspend fun rename(sessionId: String, title: String, expectedRevision: Long, requestId: String): GatewayMutationResult =
         mutateProjectSession(GatewayFeature.SESSION_RENAME, "rename", sessionId, expectedRevision, requestId, JsonObject(mapOf("title" to JsonPrimitive(title))))
 
@@ -1056,17 +1087,13 @@ class WebSocketRpcTransport internal constructor(
         }
     }
 
-    private fun hasProjectFeature(feature: GatewayFeature): Boolean = when (feature) {
-        GatewayFeature.PROJECTS_LIST -> GatewayFeatures.CAPABILITY_PROJECTS_LIST in runtime.capabilities
-        GatewayFeature.PROJECT_SESSIONS -> GatewayFeatures.CAPABILITY_PROJECT_SESSIONS in runtime.capabilities
-        GatewayFeature.SESSION_CREATE_SCOPED -> GatewayFeatures.CAPABILITY_SESSION_CREATE_SCOPED in runtime.capabilities
-        GatewayFeature.SESSION_RENAME -> GatewayFeatures.CAPABILITY_SESSION_RENAME in runtime.capabilities
-        GatewayFeature.SESSION_ARCHIVE -> GatewayFeatures.CAPABILITY_SESSION_ARCHIVE in runtime.capabilities
-        else -> false
-    }
+    /** Only for the features `runtime.describe.capabilities` names. */
+    private fun hasProjectFeature(feature: GatewayFeature): Boolean =
+        GatewayFeatures(capabilities = runtime.capabilities).has(feature)
 
     private fun <T> mapProjectFailure(error: Exception): GatewayOpResult<T> = when (error) {
         is GatewayException.Malformed -> GatewayOpResult.Malformed
+        is GatewayException.Rejected -> GatewayOpResult.Failed(redact(error.message.orEmpty()), rejected = true)
         is GatewayException.Refused -> when {
             error.rpcCode == -32601 || error.reason == "method_not_found" -> GatewayOpResult.Unavailable
             error.rpcCode == 4003 || error.reason == "permission_denied" -> GatewayOpResult.Denied

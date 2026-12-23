@@ -23,7 +23,7 @@ interface TransportListener {
 }
 
 /** One way of talking to a Hermes gateway. [com.hermes.watch.protocol.DefaultHermesGatewayClient] picks one. */
-interface GatewayTransport : com.hermes.watch.protocol.ProjectOperations {
+interface GatewayTransport : com.hermes.watch.protocol.ProjectOperations, com.hermes.watch.protocol.RoutineOperations {
     val mode: TransportMode
 
     /** Opens the connection and completes the handshake. Throws [com.hermes.watch.protocol.GatewayException]. */

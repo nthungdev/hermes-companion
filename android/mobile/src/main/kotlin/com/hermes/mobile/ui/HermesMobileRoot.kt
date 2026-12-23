@@ -86,6 +86,8 @@ import com.hermes.mobile.ui.settings.AppearanceScreen
 import com.hermes.mobile.ui.settings.SettingsScreen
 import com.hermes.mobile.ui.tasks.InAppAlertHost
 import com.hermes.mobile.ui.tasks.MergingActivityFeed
+import com.hermes.mobile.ui.tasks.RoutinesSection
+import com.hermes.mobile.ui.tasks.RoutinesViewModel
 import com.hermes.mobile.ui.tasks.SessionMetadataKey
 import com.hermes.mobile.ui.tasks.TaskSessionMetadata
 import com.hermes.mobile.ui.tasks.TasksLoadState
@@ -108,6 +110,7 @@ internal fun HermesMobileRoot(
     chatViewModel: ChatViewModel,
     sessionsViewModel: SessionsViewModel,
     appearance: AppearanceRepository? = null,
+    routinesViewModel: RoutinesViewModel? = null,
     incomingConfigureUri: String?,
     onIncomingConfigureHandled: () -> Unit,
     incomingHandoffRequested: Boolean = false,
@@ -725,6 +728,36 @@ internal fun HermesMobileRoot(
     } else {
         TasksLoadState.READY
     }
+    val routinesState = routinesViewModel?.state?.collectAsStateWithLifecycle()
+    val selectedProfileId = (
+        companionState.profiles.firstOrNull { it.id == companionState.activeProfileId }
+            ?: companionState.profiles.firstOrNull()
+        )?.id
+    // Routines show only while the live connection of the selected profile offers them.
+    val routines = routinesState?.value?.takeIf {
+        !companionState.demoMode && it.access != null && it.access.profile.profileId == selectedProfileId
+    }
+    val routinesContent: (@Composable () -> Unit)? = if (routines == null || routinesViewModel == null) {
+        null
+    } else {
+        {
+            RoutinesSection(
+                state = routines,
+                onPause = routinesViewModel::pause,
+                onResume = routinesViewModel::resume,
+                onRequestRemove = routinesViewModel::requestRemove,
+                onConfirmRemove = routinesViewModel::confirmRemove,
+                onCancelRemove = routinesViewModel::cancelRemove,
+                onRetry = routinesViewModel::refresh,
+                reduceMotion = preferenceBindings.forTasks.reduceMotion,
+            )
+        }
+    }
+    // Read the list again when Tasks opens. Leaving drops an unconfirmed removal.
+    val tasksVisible = !settingsOpen && selectedTab == MobileDestination.TASKS
+    LaunchedEffect(routinesViewModel, tasksVisible) {
+        if (tasksVisible) routinesViewModel?.refresh() else routinesViewModel?.cancelRemove()
+    }
     val tasksPane: @Composable () -> Unit = {
         workspaceSaveableStateHolder.SaveableStateProvider("workspace-tasks") {
             if (tasksContent != null) {
@@ -739,7 +772,7 @@ internal fun HermesMobileRoot(
                     onRetry = chatViewModel::retrySync,
                     onOpenSession = ::openSessionByRoute,
                     onReviewRequest = stableOnReviewRequest,
-                    routinesContent = null,
+                    routinesContent = routinesContent,
                     inAppAlertsEnabled = preferenceBindings.forTasks.inAppAlertsEnabled,
                     activeAlert = null,
                     reduceMotion = preferenceBindings.forTasks.reduceMotion,

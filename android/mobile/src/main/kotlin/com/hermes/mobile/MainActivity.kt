@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hermes.mobile.data.MobileRoutines
 import com.hermes.mobile.config.QrConfigureParser
 import com.hermes.mobile.config.ShareIntentParser
 import com.hermes.mobile.config.SharedDraft
@@ -33,6 +34,7 @@ import com.hermes.mobile.ui.MobileShortcuts
 import com.hermes.mobile.ui.ShortcutRegistry
 import com.hermes.mobile.ui.theme.HermesAppTheme
 import com.hermes.mobile.ui.sessions.SessionsViewModel
+import com.hermes.mobile.ui.tasks.RoutinesViewModel
 import com.hermes.watch.protocol.ProjectOperations
 
 class MainActivity : ComponentActivity() {
@@ -92,11 +94,15 @@ class MainActivity : ComponentActivity() {
                         projectOperations = container.gateway as? ProjectOperations,
                     )
                 }
+                val routinesVm = (container.gateway as? MobileRoutines)?.let { routines ->
+                    viewModel { RoutinesViewModel(routines) }
+                }
                 HermesMobileRoot(
                     companionViewModel = companionVm,
                     chatViewModel = container.chatViewModel,
                     appearance = container.appearance,
                     sessionsViewModel = sessionsVm,
+                    routinesViewModel = routinesVm,
                     incomingConfigureUri = incomingConfigureUri,
                     onIncomingConfigureHandled = { incomingConfigureUri = null },
                     incomingHandoffRequested = incomingHandoffRequested,

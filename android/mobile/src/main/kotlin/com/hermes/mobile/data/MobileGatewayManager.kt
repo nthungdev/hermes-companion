@@ -11,6 +11,7 @@ import com.hermes.watch.protocol.HealthResult
 import com.hermes.watch.protocol.GatewayMutationResult
 import com.hermes.watch.protocol.GatewayOpResult
 import com.hermes.watch.protocol.GatewayProject
+import com.hermes.watch.protocol.GatewayRoutine
 import com.hermes.watch.protocol.HermesGatewayClient
 import com.hermes.watch.protocol.ProjectOperations
 import com.hermes.watch.protocol.ProjectSession
@@ -100,7 +101,7 @@ class MobileGatewayManager(
     scope: CoroutineScope,
     /** Native sign-in grants. A profile with a grant connects with it instead of its static token. */
     private val credentials: GatewayCredentialProvider = GatewayCredentialProvider.NONE,
-) : MobileGateway, ProjectOperations {
+) : MobileGateway, ProjectOperations, MobileRoutines {
     constructor(
         configStore: MobileConfigRepository,
         realClient: HermesGatewayClient,
@@ -141,6 +142,16 @@ class MobileGatewayManager(
     override val activeTurn: StateFlow<TurnSnapshot?> =
         activeClient.flatMapLatest { it?.client?.activeTurn ?: flowOf(null) }
             .stateIn(scope, SharingStarted.Eagerly, null)
+
+    override val routineAccess: Flow<RoutineAccess?> =
+        combine(
+            configStore.settings.map { it.gatewayScope() }.distinctUntilChanged(),
+            activeClient.flatMapLatest { bound ->
+                bound?.client?.connectionState?.map { routineAccessFor(bound.profile, bound.generation, it) }
+                    ?: flowOf(null)
+            },
+            // The old client is closed a moment after the settings change, so compare the two.
+        ) { selected, access -> access?.takeIf { it.profile == selected } }.distinctUntilChanged()
 
     init {
         scope.launch {
@@ -356,6 +367,29 @@ class MobileGatewayManager(
         requestId: String,
     ): GatewayMutationResult = projectMutation {
         it.setArchived(sessionId, archived, expectedRevision, requestId)
+    }
+
+    override suspend fun listRoutines(): GatewayOpResult<List<GatewayRoutine>> = routineOperation { it.listRoutines() }
+
+    override suspend fun pauseRoutine(jobId: String): GatewayOpResult<GatewayRoutine> =
+        routineOperation { it.pauseRoutine(jobId) }
+
+    override suspend fun resumeRoutine(jobId: String): GatewayOpResult<GatewayRoutine> =
+        routineOperation { it.resumeRoutine(jobId) }
+
+    override suspend fun removeRoutine(jobId: String): GatewayOpResult<Unit> = routineOperation { it.removeRoutine(jobId) }
+
+    private suspend fun <T> routineOperation(
+        invoke: suspend (HermesGatewayClient) -> GatewayOpResult<T>,
+    ): GatewayOpResult<T> {
+        val client = try {
+            currentClient()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return GatewayOpResult.Failed(e.message ?: "Not connected")
+        }
+        return invoke(client)
     }
 
     private suspend fun projectMutation(

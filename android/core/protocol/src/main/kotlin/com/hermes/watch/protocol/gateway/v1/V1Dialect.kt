@@ -7,10 +7,12 @@ import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayProject
+import com.hermes.watch.protocol.GatewayRoutine
 import com.hermes.watch.protocol.OpenRequest
 import com.hermes.watch.protocol.ProjectSession
 import com.hermes.watch.protocol.ReplayCheckpoint
 import com.hermes.watch.protocol.ReplayPage
+import com.hermes.watch.protocol.RoutineStatus
 import com.hermes.watch.protocol.RpcCall
 import com.hermes.watch.protocol.RuntimeDescription
 import com.hermes.watch.protocol.SessionMutationReceipt
@@ -217,6 +219,77 @@ internal object V1Dialect : GatewayDialect {
             archived = archived,
             title = title,
         )
+    }
+
+    override fun listRoutines() = cronCall("list", "include_disabled" to JsonPrimitive(true))
+
+    override fun decodeRoutines(result: JsonElement?): List<GatewayRoutine> {
+        val jobs = cronResult(result)["jobs"] as? JsonArray ?: throw malformed(V1Names.CRON_MANAGE)
+        val routines = jobs.map(::routine)
+        // A repeated ID would make pause or remove ambiguous.
+        if (routines.distinctBy { it.jobId }.size != routines.size) throw malformed(V1Names.CRON_MANAGE)
+        return routines
+    }
+
+    /** The gateway reads the job ID from `name`. No `profile` is sent: the connection's sign-in picks it. */
+    override fun setRoutinePaused(jobId: String, paused: Boolean) =
+        cronCall(if (paused) "pause" else "resume", "name" to JsonPrimitive(jobId))
+
+    override fun decodeRoutineToggle(result: JsonElement?, jobId: String, paused: Boolean): GatewayRoutine {
+        val routine = routine(cronResult(result)["job"])
+        if (routine.jobId != jobId || routine.enabled == paused) throw malformed(V1Names.CRON_MANAGE)
+        return routine
+    }
+
+    override fun removeRoutine(jobId: String) = cronCall("remove", "name" to JsonPrimitive(jobId))
+
+    override fun decodeRoutineRemoval(result: JsonElement?, jobId: String) {
+        val removed = cronResult(result)["removed_job"] as? JsonObject ?: throw malformed(V1Names.CRON_MANAGE)
+        if (string(removed, "id", V1Names.CRON_MANAGE) != jobId) throw malformed(V1Names.CRON_MANAGE)
+    }
+
+    private fun cronCall(action: String, argument: Pair<String, JsonElement>) =
+        RpcCall(V1Names.CRON_MANAGE, JsonObject(mapOf("action" to JsonPrimitive(action), argument)))
+
+    /** A job-level failure is a normal result with `success: false`, not a JSON-RPC error. */
+    private fun cronResult(result: JsonElement?): JsonObject {
+        val body = result as? JsonObject ?: throw malformed(V1Names.CRON_MANAGE)
+        return when (boolean(body, "success", V1Names.CRON_MANAGE)) {
+            true -> body
+            false -> throw GatewayException.Rejected(
+                optionalString(body, "error", V1Names.CRON_MANAGE)?.takeIf(String::isNotBlank)
+                    ?: "${V1Names.CRON_MANAGE} failed",
+            )
+            null -> throw malformed(V1Names.CRON_MANAGE)
+        }
+    }
+
+    private fun routine(entry: JsonElement?): GatewayRoutine {
+        val job = entry as? JsonObject ?: throw malformed(V1Names.CRON_MANAGE)
+        val id = string(job, "job_id", V1Names.CRON_MANAGE)
+        val enabled = boolean(job, "enabled", V1Names.CRON_MANAGE) ?: true
+        val state = optionalString(job, "state", V1Names.CRON_MANAGE)
+        return GatewayRoutine(
+            jobId = id,
+            name = optionalString(job, "name", V1Names.CRON_MANAGE)?.takeIf(String::isNotBlank) ?: id,
+            // The gateway writes "?" when it has no schedule to show.
+            schedule = optionalString(job, "schedule", V1Names.CRON_MANAGE)?.takeIf { it.isNotBlank() && it != "?" },
+            nextRunAt = optionalString(job, "next_run_at", V1Names.CRON_MANAGE)?.takeIf(String::isNotBlank),
+            enabled = enabled,
+            status = when {
+                state == "completed" -> RoutineStatus.COMPLETED
+                state == "error" -> RoutineStatus.ERROR
+                !enabled -> RoutineStatus.PAUSED
+                else -> RoutineStatus.SCHEDULED
+            },
+        )
+    }
+
+    /** Null when [key] is absent. A string such as "true" is malformed. */
+    private fun boolean(obj: JsonObject, key: String, method: String): Boolean? = when (val value = obj[key]) {
+        null, JsonNull -> null
+        is JsonPrimitive -> value.takeUnless(JsonPrimitive::isString)?.booleanOrNull ?: throw malformed(method)
+        else -> throw malformed(method)
     }
 
     private fun string(obj: JsonObject, key: String, method: String): String =

@@ -7,6 +7,7 @@ import com.hermes.watch.protocol.GatewayException
 import com.hermes.watch.protocol.GatewayHello
 import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.ReplayCheckpoint
+import com.hermes.watch.protocol.RoutineStatus
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.contract.ContractFixtures
 import com.hermes.watch.protocol.contract.SchemaCheck
@@ -242,6 +243,36 @@ class V1DialectContractTest {
             GatewayNotification.Ready(GatewayHello(replayEpoch = "ep", sessionAuthority = true)),
             dialect.decodeNotification("event", ready),
         )
+    }
+
+    /** `cron.manage` requests and recorded results, checked against the pinned 1.0.3 shapes. */
+    @Test
+    fun routineRequestsAndResultsMatchThe103Contract() {
+        val calls = listOf(
+            dialect.listRoutines(),
+            dialect.setRoutinePaused("job-fixture-1", paused = true),
+            dialect.setRoutinePaused("job-fixture-1", paused = false),
+            dialect.removeRoutine("job-fixture-2"),
+        )
+        calls.forEach { call ->
+            assertEquals("cron.manage", call.method)
+            assertEquals(emptyList<String>(), SchemaCheck.violations(contract.schema("method/cron.manage", "params"), call.params!!))
+        }
+        assertEquals(listOf("list", "pause", "resume", "remove"), calls.map { it.params!!.jsonObject["action"]!!.jsonPrimitive.content })
+        // Only the job ID goes with a change: no schedule, prompt or profile.
+        calls.drop(1).forEach { assertEquals(setOf("action", "name"), it.params!!.jsonObject.keys) }
+
+        listOf("list", "pause", "remove").forEach { action ->
+            val violations = SchemaCheck.violations(contract.schema("method/cron.manage", "result"), result("rpc/cron.manage.$action.json")!!)
+            assertEquals(action, emptyList<String>(), violations)
+        }
+        val routines = dialect.decodeRoutines(result("rpc/cron.manage.list.json"))
+        assertEquals(listOf("job-fixture-1", "job-fixture-2"), routines.map { it.jobId })
+        assertEquals("0 17 * * 5", routines[0].schedule)
+        assertEquals(RoutineStatus.PAUSED, routines[1].status)
+        assertNull(routines[1].nextRunAt)
+        assertEquals(false, dialect.decodeRoutineToggle(result("rpc/cron.manage.pause.json"), "job-fixture-1", paused = true).enabled)
+        dialect.decodeRoutineRemoval(result("rpc/cron.manage.remove.json"), "job-fixture-2")
     }
 
     /** The phone and watch modules talk to the gateway only through the root package. */
