@@ -65,6 +65,9 @@ open class GatewayException(
 
     class Malformed(message: String) : GatewayException(message)
 
+    /** The client refused the request itself. Nothing reached the gateway. */
+    class NotSent(message: String) : GatewayException(message)
+
     /** The gateway ran the request and answered that it failed, in a result and not as a JSON-RPC error. */
     class Rejected(message: String) : GatewayException(message)
 

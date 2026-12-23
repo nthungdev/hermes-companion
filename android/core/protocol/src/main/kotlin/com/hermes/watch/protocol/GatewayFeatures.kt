@@ -32,19 +32,28 @@ enum class GatewayFeature {
     ROUTINE_RESUME,
     /** Independently negotiated `cron.manage` removal. */
     ROUTINE_REMOVE,
+    /** Independently negotiated `file.attach` document staging. */
+    FILE_ATTACH,
+    /**
+     * Independently negotiated `image.attach_bytes` staging. Also needs a session authority, where a
+     * prompt names the images it carries, so a removed one is never sent.
+     */
+    IMAGE_ATTACH,
 }
 
 /**
  * What the connected gateway offers. UI code asks [has] and never compares version strings, so a
  * gateway that adds or drops a feature changes this object and no caller.
  *
- * Built from `/api/status.auth_flows`, the approval negotiation and `runtime.describe.capabilities`.
+ * Built from `/api/status.auth_flows`, the approval negotiation, `gateway.ready.session_authority` and
+ * `runtime.describe.capabilities`.
  * Empty sets mean the gateway did not say.
  */
 data class GatewayFeatures(
     val authFlows: Set<String> = emptySet(),
     val capabilities: Set<String> = emptySet(),
     val approvals: Boolean = false,
+    val sessionAuthority: Boolean = false,
 ) {
     fun has(feature: GatewayFeature): Boolean = when (feature) {
         GatewayFeature.NATIVE_PKCE -> AUTH_FLOW_NATIVE_PKCE in authFlows
@@ -60,6 +69,8 @@ data class GatewayFeatures(
         GatewayFeature.ROUTINE_PAUSE -> CAPABILITY_ROUTINE_PAUSE in capabilities
         GatewayFeature.ROUTINE_RESUME -> CAPABILITY_ROUTINE_RESUME in capabilities
         GatewayFeature.ROUTINE_REMOVE -> CAPABILITY_ROUTINE_REMOVE in capabilities
+        GatewayFeature.FILE_ATTACH -> CAPABILITY_FILE_ATTACH in capabilities
+        GatewayFeature.IMAGE_ATTACH -> sessionAuthority && CAPABILITY_IMAGE_ATTACH in capabilities
     }
 
     companion object {
@@ -77,5 +88,7 @@ data class GatewayFeatures(
         internal const val CAPABILITY_ROUTINE_PAUSE = "cron.manage.pause"
         internal const val CAPABILITY_ROUTINE_RESUME = "cron.manage.resume"
         internal const val CAPABILITY_ROUTINE_REMOVE = "cron.manage.remove"
+        internal const val CAPABILITY_FILE_ATTACH = "file.attach"
+        internal const val CAPABILITY_IMAGE_ATTACH = "image.attach_bytes"
     }
 }
