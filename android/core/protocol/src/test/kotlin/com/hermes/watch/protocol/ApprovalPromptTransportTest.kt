@@ -211,6 +211,29 @@ class ApprovalPromptTransportTest {
         assertEquals(emptyList<Any>(), gateway.answers)
     }
 
+    /** A request that opened while offline comes with the replayed events and again with the resume result. */
+    @Test
+    fun aRequestReplayedAndListedAsOpenIsReportedOnce() = runBlocking {
+        val prompt = gateway.queuePrompt("p1")
+        gateway.openPrompts.clear()
+        gateway.streamEpoch = "session-epoch"
+        val ws = startTurn()
+        gateway.turnEvent(ws, 3, "message.delta", """{"text":"x"}""")
+        client.activeTurn.awaitFirst { it?.text == "x" }
+        events.clear()
+        serveReplay(events = """[{"type":"approval.request","session_id":"s1","seq":4,"payload":$prompt}]""", latest = 4)
+        gateway.queuePrompt("p1")
+        ws.close(1001, "going away")
+
+        gateway.awaitMethod("session.resume")
+        gateway.awaitFrame { it["method"]?.jsonPrimitive?.content == "session.events.since" }
+        client.connectionState.awaitFirst { it is ConnectionState.Connected }
+        awaitApproval("p1")
+        gateway.turnEvent(gateway.awaitSocket(), 5, "message.delta", """{"text":"y"}""")
+        client.activeTurn.awaitFirst { it?.text == "xy" }
+        assertEquals(1, events.filterIsInstance<TurnEvent.ApprovalRequested>().size)
+    }
+
     /** A chat opened from another device, as after "Continue on phone", has no cursor and no epoch yet. */
     @Test
     fun aSessionOpenedFromAnotherDeviceShowsItsOpenRequest() = runBlocking {

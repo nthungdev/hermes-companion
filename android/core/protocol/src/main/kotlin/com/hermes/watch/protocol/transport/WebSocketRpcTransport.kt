@@ -858,6 +858,8 @@ class WebSocketRpcTransport internal constructor(
         val result = rawCall(c, call) { subscribed ->
             synchronized(emitLock) {
                 for (prompt in dialect.openApprovalPrompts(subscribed)) {
+                    // A replay on this socket may have reported it already.
+                    if (pendingApprovals[prompt.prompt.promptId]?.conn === c) continue
                     handleApprovalPrompt(c, prompt, sessionId, sessionTurns.get(sessionId) ?: turnInFlight(sessionId), null, null)
                 }
             }
