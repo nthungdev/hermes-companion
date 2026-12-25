@@ -185,6 +185,26 @@ class TasksScreenTest {
     }
 
     @Test
+    fun approvalDialogOffersOnlyADeclineForARequestItCannotShow() {
+        val approval = FakePhoneActivity.approval(RequestKey("p1", "s1", "req-1"), decisions = setOf(ApprovalDecision.DECLINE))
+        rule.setContent {
+            HermesTheme(AppearanceSettings(mode = ThemeMode.DARK)) {
+                TasksRoute(
+                    activity = FakePhoneActivity(FakePhoneActivity.stateOf(FakePhoneActivity.item(approval))),
+                    activeProfileId = "p1",
+                    connectionState = connectedWs,
+                    onReviewRequest = { _, _, _ -> },
+                    reduceMotion = true,
+                )
+            }
+        }
+        rule.onNodeWithTag("task-row-turn:p1/s1/turn-1").performClick()
+        rule.onNodeWithTag("task-approval-allow-once").assertDoesNotExist()
+        rule.onNodeWithTag("task-approval-decline").assertIsDisplayed()
+        rule.onNodeWithTag("task-approval-outcome-note").assertIsDisplayed()
+    }
+
+    @Test
     fun approvalDialogDropsActionsImmediatelyWhenRequestIsCancelledWhileOpen() {
         val key = RequestKey("p1", "s1", "req-cancel")
         val fake = FakePhoneActivity(

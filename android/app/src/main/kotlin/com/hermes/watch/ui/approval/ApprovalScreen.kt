@@ -57,6 +57,7 @@ object ApprovalTags {
     const val ALLOW_ONCE = "approval_allow_once"
     const val ALWAYS = "approval_always"
     const val DECLINE = "approval_decline"
+    const val DECLINE_ONLY = "approval_decline_only"
     const val DETAILS = "approval_details"
     const val READ_ONLY_BADGE = "approval_read_only"
     const val DISMISS = "approval_dismiss"
@@ -98,6 +99,8 @@ fun ApprovalScreen(
     val pairedPadding = PaddingValues(horizontal = 8.dp, vertical = roles.spacing.sm)
     // Every answer names the request this card rendered, so a replaced card never receives it.
     val requestId = request.requestId
+    val canAllow = ApprovalDecision.ALLOW_ONCE in request.decisions
+    val canAlwaysAllow = canAllow && ApprovalDecision.ALWAYS_ALLOW_SESSION in request.decisions
     val resolvedStale = when {
         staleReason != null -> staleReason
         expired -> ApprovalStaleReason.EXPIRED
@@ -144,7 +147,8 @@ fun ApprovalScreen(
                 style = roles.typography.label,
                 color = roles.secondary,
                 textAlign = TextAlign.Center,
-                maxLines = 4,
+                // Several lines list what an allow covers, such as scheduled jobs. Never cut those.
+                maxLines = if ('\n' in request.summary) Int.MAX_VALUE else 4,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.roundSafeItem(this, spec).testTag(ApprovalTags.SUMMARY),
             )
@@ -208,6 +212,17 @@ fun ApprovalScreen(
                 )
             }
         } else {
+            if (!canAllow) {
+                item(key = "decline_only", contentType = "summary") {
+                    Text(
+                        "This watch can't show what this would allow. Decline it, or review it in Hermes.",
+                        style = roles.typography.label.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                        color = roles.text,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.roundSafeItem(this, spec).testTag(ApprovalTags.DECLINE_ONLY),
+                    )
+                }
+            }
             item(key = "paired_decisions", contentType = "paired_row") {
                 val scope = this
                 Row(
@@ -251,86 +266,92 @@ fun ApprovalScreen(
                             )
                         },
                     )
-                    Button(
-                        onClick = { onDecision(requestId, ApprovalDecision.ALLOW_ONCE) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = roles.action,
-                            contentColor = roles.onAction,
+                    if (canAllow) {
+                        Button(
+                            onClick = { onDecision(requestId, ApprovalDecision.ALLOW_ONCE) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = roles.action,
+                                contentColor = roles.onAction,
+                            ),
+                            contentPadding = pairedPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = roles.controls.primary)
+                                .testTag(ApprovalTags.ALLOW_ONCE),
+                            label = {
+                                Text(
+                                    "Allow once",
+                                    style = roles.typography.label.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            if (canAlwaysAllow) {
+                item(key = "always_allow", contentType = "tonal_button") {
+                    FilledTonalButton(
+                        onClick = { onDecision(requestId, ApprovalDecision.ALWAYS_ALLOW_SESSION) },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = roles.panel,
+                            contentColor = roles.text,
+                            iconColor = roles.secondary,
                         ),
-                        contentPadding = pairedPadding,
+                        contentPadding = buttonPadding,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
+                            .fillMaxWidth()
                             .heightIn(min = roles.controls.primary)
-                            .testTag(ApprovalTags.ALLOW_ONCE),
+                            .transformedHeight(this, spec)
+                            .testTag(ApprovalTags.ALWAYS),
+                        transformation = rememberSurfaceTransformation(spec),
+                        icon = { Icon(Icons.Filled.Done, contentDescription = null) },
                         label = {
                             Text(
-                                "Allow once",
-                                style = roles.typography.label.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                                textAlign = TextAlign.Center,
+                                "Always allow",
+                                style = roles.typography.label,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
                             )
                         },
                     )
                 }
             }
-            item(key = "always_allow", contentType = "tonal_button") {
-                FilledTonalButton(
-                    onClick = { onDecision(requestId, ApprovalDecision.ALWAYS_ALLOW_SESSION) },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = roles.panel,
-                        contentColor = roles.text,
-                        iconColor = roles.secondary,
-                    ),
-                    contentPadding = buttonPadding,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = roles.controls.primary)
-                        .transformedHeight(this, spec)
-                        .testTag(ApprovalTags.ALWAYS),
-                    transformation = rememberSurfaceTransformation(spec),
-                    icon = { Icon(Icons.Filled.Done, contentDescription = null) },
-                    label = {
-                        Text(
-                            "Always allow",
-                            style = roles.typography.label,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+            if (canAllow) {
+                item(key = "voice", contentType = "outlined_button") {
+                    if (listeningForAnswer) {
+                        OutlinedButton(
+                            onClick = onCancelVoice,
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = roles.controls.primary)
+                                .transformedHeight(this, spec)
+                                .testTag(ApprovalTags.VOICE),
+                            transformation = rememberSurfaceTransformation(spec),
+                            icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                            secondaryLabel = { Text("Listening…", style = roles.typography.metadata, maxLines = 1) },
+                            label = { Text("Cancel voice", style = roles.typography.label, maxLines = 1) },
                         )
-                    },
-                )
-            }
-            item(key = "voice", contentType = "outlined_button") {
-                if (listeningForAnswer) {
-                    OutlinedButton(
-                        onClick = onCancelVoice,
-                        contentPadding = buttonPadding,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = roles.controls.primary)
-                            .transformedHeight(this, spec)
-                            .testTag(ApprovalTags.VOICE),
-                        transformation = rememberSurfaceTransformation(spec),
-                        icon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                        secondaryLabel = { Text("Listening…", style = roles.typography.metadata, maxLines = 1) },
-                        label = { Text("Cancel voice", style = roles.typography.label, maxLines = 1) },
-                    )
-                } else {
-                    OutlinedButton(
-                        onClick = { onAnswerByVoice(requestId) },
-                        contentPadding = buttonPadding,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = roles.controls.primary)
-                            .transformedHeight(this, spec)
-                            .testTag(ApprovalTags.VOICE),
-                        transformation = rememberSurfaceTransformation(spec),
-                        icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
-                        secondaryLabel = { Text("Yes, always, or no", style = roles.typography.metadata, maxLines = 1) },
-                        label = { Text("Answer by voice", style = roles.typography.label, maxLines = 2) },
-                    )
+                    } else {
+                        OutlinedButton(
+                            onClick = { onAnswerByVoice(requestId) },
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = roles.controls.primary)
+                                .transformedHeight(this, spec)
+                                .testTag(ApprovalTags.VOICE),
+                            transformation = rememberSurfaceTransformation(spec),
+                            icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
+                            secondaryLabel = { Text(if (canAlwaysAllow) "Yes, always, or no" else "Yes or no", style = roles.typography.metadata, maxLines = 1) },
+                            label = { Text("Answer by voice", style = roles.typography.label, maxLines = 2) },
+                        )
+                    }
                 }
             }
         }

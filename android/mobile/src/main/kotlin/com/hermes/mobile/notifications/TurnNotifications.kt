@@ -18,6 +18,7 @@ import com.hermes.mobile.MainActivity
 import com.hermes.mobile.R
 import com.hermes.mobile.ui.activity.RequestKey
 import com.hermes.mobile.ui.markdown.MarkdownPlainText
+import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,7 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
         val destination: ChatDestination?,
         val summary: String,
         val actionable: Boolean,
+        val approvable: Boolean,
         var posted: Boolean = false,
     ) {
         val alertDedupKey: String
@@ -156,6 +158,7 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
                 destination = resolvedDestination,
                 summary = notificationPreview(safeSummary),
                 actionable = it.actionable,
+                approvable = ApprovalDecision.ALLOW_ONCE in it.decisions && showsWholeRequest(safeSummary),
             )
         }
         maybePostApproval()
@@ -250,7 +253,9 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(chatIntent(key))
         if (pending.actionable) {
-            notification.addAction(approvalAction(R.string.notification_approve, APPROVE, pending.key))
+            if (pending.approvable) {
+                notification.addAction(approvalAction(R.string.notification_approve, APPROVE, pending.key))
+            }
             notification.addAction(approvalAction(R.string.notification_deny, DENY, pending.key))
         }
         pending.posted = true
@@ -355,6 +360,13 @@ internal class TurnNotifications(private val context: Context) : ChatTurnNotific
     private fun notificationUri(key: String): Uri =
         Uri.Builder().scheme("hermes-notification").authority("chat").appendPath(key).build()
 }
+
+/**
+ * A request of several lines, such as a list of scheduled jobs, can be approved from the notification only when
+ * the preview shows all of it. Otherwise the user opens the chat.
+ */
+private fun showsWholeRequest(summary: String): Boolean =
+    '\n' !in summary.trim() || !notificationPreview(summary).endsWith("…")
 
 internal fun notificationPreview(text: String): String {
     val plain = MarkdownPlainText.strip(text)

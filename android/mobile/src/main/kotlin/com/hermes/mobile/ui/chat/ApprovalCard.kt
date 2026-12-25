@@ -106,6 +106,8 @@ internal fun ObservedApprovalCard(
             "Read-only in HTTP/SSE mode. Connect over WebSocket RPC to approve or decline interactively."
         approval.status == RequestStatus.OPEN && approval.block == DecisionBlock.RECONCILING ->
             "Waiting for the gateway to confirm whether this request is still open."
+        approval.status == RequestStatus.OPEN && ApprovalDecision.ALLOW_ONCE !in approval.decisions ->
+            DECLINE_ONLY_NOTE
         approval.status == RequestStatus.WITHDRAWN ->
             "This request was closed without a decision from this device. It remains here for inspection."
         approval.status == RequestStatus.CANCELLED ->
@@ -130,6 +132,7 @@ internal fun ObservedApprovalCard(
         statusText = statusText,
         note = outcomeNote,
         actionable = approval.actionable,
+        decisions = approval.decisions,
         sending = approval.sending,
         detailsExpanded = detailsExpanded,
         rawRequestText = formatRawRequest(
@@ -171,9 +174,10 @@ internal fun LegacyApprovalCard(
         note = if (!approval.actionable) {
             "Read-only in HTTP/SSE mode. Connect over WebSocket RPC to approve or decline interactively."
         } else {
-            null
+            DECLINE_ONLY_NOTE.takeIf { ApprovalDecision.ALLOW_ONCE !in approval.decisions }
         },
         actionable = approval.actionable,
+        decisions = approval.decisions,
         sending = responding,
         detailsExpanded = detailsExpanded,
         rawRequestText = formatRawRequest(
@@ -198,6 +202,7 @@ private fun ApprovalCardShell(
     statusText: String,
     note: String?,
     actionable: Boolean,
+    decisions: Set<ApprovalDecision>,
     sending: Boolean,
     detailsExpanded: Boolean,
     rawRequestText: String,
@@ -314,27 +319,31 @@ private fun ApprovalCardShell(
                     horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                     verticalArrangement = Arrangement.spacedBy(spacing.sm),
                 ) {
-                    Button(
-                        onClick = { onRespond(ApprovalDecision.ALLOW_ONCE) },
-                        enabled = !sending,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = roles.action,
-                            contentColor = roles.onAction,
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = roles.controls.target)
-                            .testTag("approval-allow-once"),
-                    ) {
-                        Text("Allow once")
+                    if (ApprovalDecision.ALLOW_ONCE in decisions) {
+                        Button(
+                            onClick = { onRespond(ApprovalDecision.ALLOW_ONCE) },
+                            enabled = !sending,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = roles.action,
+                                contentColor = roles.onAction,
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = roles.controls.target)
+                                .testTag("approval-allow-once"),
+                        ) {
+                            Text("Allow once")
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onRespond(ApprovalDecision.ALWAYS_ALLOW_SESSION) },
-                        enabled = !sending,
-                        modifier = Modifier
-                            .heightIn(min = roles.controls.target)
-                            .testTag("approval-always-allow"),
-                    ) {
-                        Text("Always allow")
+                    if (ApprovalDecision.ALWAYS_ALLOW_SESSION in decisions) {
+                        OutlinedButton(
+                            onClick = { onRespond(ApprovalDecision.ALWAYS_ALLOW_SESSION) },
+                            enabled = !sending,
+                            modifier = Modifier
+                                .heightIn(min = roles.controls.target)
+                                .testTag("approval-always-allow"),
+                        ) {
+                            Text("Always allow")
+                        }
                     }
                     OutlinedButton(
                         onClick = { onRespond(ApprovalDecision.DECLINE) },
@@ -352,6 +361,9 @@ private fun ApprovalCardShell(
         }
     }
 }
+
+/** Shown when the gateway asks for something this app cannot describe, so an allow is not offered. */
+internal const val DECLINE_ONLY_NOTE = "This app can't show what this request would allow, so you can only decline it here."
 
 private fun formatRawRequest(
     requestId: String,

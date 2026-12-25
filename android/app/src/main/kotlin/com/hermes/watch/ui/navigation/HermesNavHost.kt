@@ -375,6 +375,7 @@ private fun ConversationRoute(
             statusLine = state.statusLine.takeIf {
                 state.listeningForApprovalAnswer ||
                     it == ConversationViewModel.SAY_YES_NO ||
+                    it == ConversationViewModel.ANSWER_NOT_OFFERED ||
                     it == ConversationViewModel.LISTENING_CANCELLED ||
                     state.approvalExpired ||
                     state.approvalStaleReason != null

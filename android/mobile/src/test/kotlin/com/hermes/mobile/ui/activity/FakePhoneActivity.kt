@@ -84,9 +84,10 @@ class FakePhoneActivity(initial: ActivityState = ActivityState.EMPTY) : PhoneAct
             status: RequestStatus = RequestStatus.OPEN,
             block: DecisionBlock? = null,
             decision: ApprovalDecision? = null,
+            decisions: Set<ApprovalDecision> = ApprovalDecision.entries.toSet(),
         ) = ObservedApproval(
             key = key, turnId = "turn-1", toolName = toolName, summary = "Move standup to 10:00", argumentsJson = "{}",
-            status = status, decision = decision, sending = false, block = block,
+            status = status, decision = decision, sending = false, block = block, decisions = decisions,
         )
 
         fun item(
