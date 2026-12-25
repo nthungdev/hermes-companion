@@ -97,7 +97,7 @@ See [docs/setup.md](docs/setup.md) for manual ADB setup, QR deep links, phone co
 
 - [Setup and installation](docs/setup.md) - SDK prerequisites, watch and phone install, Tiles, widgets, and Demo mode
 - [Architecture](docs/architecture.md) - module structure, WebSocket JSON-RPC and HTTP/SSE transports, Wear OS Data Layer sync, and Room chat history
-- [Live smoke test](docs/smoke-test.md) - manual checks against a real Hermes 1.0.x gateway before moving the gateway image
+- [Live smoke test](docs/smoke-test.md) - manual checks against a real Hermes gateway before moving the gateway image
 - [Release builds and signing](docs/release-and-signing.md) - keystore setup, fail-closed signing, R8 keep rules, and HTTPS network security policy
 - [Wear OS app internals](android/app/README.md) - `ConfigureActivity` security model, `LaunchGuard` extras, and round-screen screenshot tests
 

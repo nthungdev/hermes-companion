@@ -33,16 +33,17 @@ flowchart LR
    - A turn is `message.start` (which carries the turn id, since the `prompt.submit` result has none), `message.interim`, `status.update`, `tool.start`, `tool.complete`, `message.delta` and `message.complete`. `message.complete` ends the turn as complete, failed or cancelled by its `status`.
    - Cancel sends `session.interrupt`.
    - When `gateway.ready` reports `session_authority`, session verbs follow the canonical contract. The client resumes a session on the socket before its first prompt there, sends a fresh `submission_id` with each `prompt.submit`, and sends the last `execution_generation` with `session.interrupt`.
-   - Server-to-client `approval` requests display an approval prompt and reply with `{"choice": "once" | "session" | "deny"}`.
-   - `approval.cancelled` and `request.cancel` notifications dismiss stale pending cards.
-   - After a reconnect, `session.events.since` (`session_id`, `last_seen`, `replay_epoch`) replays missed events and redelivers unanswered `open_requests`.
+   - A gateway with a session authority announces an approval as an `approval.request` event. The app answers with `approval.respond` and reports a decision only when the gateway returns `resolved`. An older dispatcher sends an `approval` server request, answered with `{"choice": "once" | "session" | "deny"}`. See [Approvals](../contract/README.md#approvals).
+   - The app offers only the answers the gateway lists. A kind of request it does not know can only be declined.
+   - `approval.settled`, `approval.cancelled` and `request.cancel` notifications dismiss stale pending cards.
+   - After a reconnect, `session.events.since` (`session_id`, `last_seen`, `replay_epoch`) replays missed events and redelivers unanswered `open_requests`. A session authority lists open approvals as `prompts` in the `session.resume` result instead, and expects the session's own `replay_epoch`.
 2. **HTTP/SSE fallback.** If `/api/ws` is missing (for example 404 or 426 on the upgrade), the client falls back to the Hermes API server session endpoints (`/api/sessions/{id}/chat/stream`), and then to `/v1/chat/completions`. Approval requests still render, but interactive responses are disabled and the watch home screen displays `HTTP · approvals off`.
 
 ### Upstream contract compatibility
 
-- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../contract/README.md)).
+- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0 and is tested up to 1.1.1, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../contract/README.md)).
 - The HTTP/SSE endpoints and event names match the Hermes API server. Use the API server URL for that integration. See [Gateway hosts and credentials](setup.md#gateway-hosts-and-credentials) for which token goes to which host.
-- In WebSocket mode, every method, notification and server request the client uses is in the [1.0.3 OpenRPC contract](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/apps/shared/src/gateway-contract.openrpc.json), and its request params validate against it.
+- In WebSocket mode, every method and server request the client uses is in both the [1.0.3](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/apps/shared/src/gateway-contract.openrpc.json) and the [1.1.1](https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/shared/src/gateway-contract.openrpc.json) OpenRPC contract, and its request params validate against both. So is every notification except `approval.request` and `approval.settled`, which upstream sends but does not list.
 - 1.0.3 takes no session title in `session.create` and no per-prompt model in `prompt.submit`, so over WebSocket the server titles sessions and a model override in the app has no effect. `runtime.describe` reports no version or model list.
 - Check a gateway by hand with the [live smoke test](smoke-test.md).
 

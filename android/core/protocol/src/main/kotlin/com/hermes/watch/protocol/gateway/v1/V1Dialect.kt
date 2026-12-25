@@ -46,7 +46,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
 
 /**
- * The Hermes 1.0.x gateway contract, as pinned in `contract/v1/openrpc-pinned.json`:
+ * The `hermes-gateway-v1` contract of Hermes 1.0.3 to 1.1.1, as pinned in `contract/v1/`:
  *
  * - Every notification is `method: "event"` with `params: {type, session_id, seq, payload}`.
  *   `gateway.ready` carries no `session_id` or `seq`.
