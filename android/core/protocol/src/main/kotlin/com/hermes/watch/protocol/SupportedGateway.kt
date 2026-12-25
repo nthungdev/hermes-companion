@@ -36,7 +36,7 @@ object SupportedGateway {
     val MINIMUM = ServerVersion(1, 0, 3)
 
     /** The newest version the app was built and tested against. */
-    val TESTED = ServerVersion(1, 0, 3)
+    val TESTED = ServerVersion(1, 1, 1)
 
     val FIRST_UNSUPPORTED = ServerVersion(2, 0, 0)
 

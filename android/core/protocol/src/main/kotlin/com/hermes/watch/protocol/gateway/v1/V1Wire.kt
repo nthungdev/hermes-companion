@@ -32,6 +32,11 @@ internal object V1Names {
     /** The server request that asks for a tool approval. */
     const val APPROVAL = "approval"
 
+    /** A session authority announces, settles and answers approvals with these instead. */
+    const val APPROVAL_REQUEST = "approval.request"
+    const val APPROVAL_SETTLED = "approval.settled"
+    const val APPROVAL_RESPOND = "approval.respond"
+
     const val GATEWAY_READY = "gateway.ready"
     const val APPROVAL_CANCELLED = "approval.cancelled"
     const val REQUEST_CANCEL = "request.cancel"
@@ -53,6 +58,8 @@ internal data class EventEnvelope(
     @SerialName("session_id") val sessionId: String? = null,
     val seq: Long? = null,
     val payload: JsonObject? = null,
+    /** Only a session authority sends it, with one epoch per session. */
+    @SerialName("replay_epoch") val replayEpoch: String? = null,
 )
 
 @Serializable
@@ -144,6 +151,8 @@ internal data class SessionEventsSinceResult(
     @SerialName("latest_seq") val latestSeq: Long? = null,
     val truncated: Boolean = false,
     val epoch: String? = null,
+    /** Only a session authority sends it. It is the session's epoch, and so is its [epoch]. */
+    @SerialName("replay_epoch") val replayEpoch: String? = null,
     @SerialName("open_requests") val openRequests: List<OpenRequestEntry> = emptyList(),
 )
 
@@ -175,8 +184,61 @@ internal data class ApprovalParams(
     val access: String? = null,
     val host: String? = null,
     val label: String? = null,
+    val choices: List<String>? = null,
+    @SerialName("allow_session") val allowSession: Boolean? = null,
+    @SerialName("smart_denied") val smartDenied: Boolean? = null,
+    /** Since 1.1.0. Read by hand, so a row this app cannot read blocks an allow instead of hiding the request. */
+    val jobs: JsonElement? = null,
+    /** Since 1.1.0: what a connector call will do. */
+    val effect: JsonElement? = null,
 )
 
-/** The JSON-RPC result that answers `approval`: `once`, `session`, `always` or `deny`. */
 @Serializable
-internal data class ApprovalResult(val choice: String)
+internal data class ApprovalJobRow(val index: Int, val name: String = "", val summary: String = "")
+
+@Serializable
+internal data class ApprovalEffect(
+    val action: String,
+    val recipients: List<String> = emptyList(),
+    val account: String? = null,
+    val reversible: Boolean? = null,
+    val unreadable: List<String> = emptyList(),
+)
+
+/**
+ * The JSON-RPC result that answers `approval`: `once`, `session`, `always` or `deny`. [include] numbers the
+ * jobs to keep. 1.0.3 has no such key, and sends no jobs.
+ */
+@Serializable
+internal data class ApprovalResult(val choice: String, val include: List<Int>? = null)
+
+/**
+ * `approval.request` payload, and one entry of `prompts` in a `session.resume` result. [approvalKind] is
+ * absent for a command. The other fields are those of [ApprovalParams].
+ */
+@Serializable
+internal data class ApprovalPromptPayload(
+    val kind: String,
+    @SerialName("prompt_id") val promptId: String,
+    @SerialName("execution_generation") val executionGeneration: Long,
+    @SerialName("approval_kind") val approvalKind: String? = null,
+)
+
+@Serializable
+internal data class ApprovalSettledPayload(@SerialName("prompt_id") val promptId: String)
+
+@Serializable
+internal data class SessionResumePrompts(val prompts: List<JsonObject> = emptyList())
+
+/** A session authority's `approval.respond`. It refuses an allow without [include] when the prompt lists jobs. */
+@Serializable
+internal data class PromptApprovalParams(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("execution_generation") val executionGeneration: Long,
+    @SerialName("prompt_id") val promptId: String,
+    val choice: String,
+    val include: List<Int>? = null,
+)
+
+@Serializable
+internal data class PromptApprovalResult(val status: String)

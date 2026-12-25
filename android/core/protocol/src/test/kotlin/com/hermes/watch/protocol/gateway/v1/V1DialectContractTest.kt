@@ -24,11 +24,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 import java.io.File
 
-/** What the `v1` dialect makes of the recorded Hermes 1.0.3 frames, and what it sends. */
-class V1DialectContractTest {
-    private val contract = ContractFixtures("v1")
+/**
+ * What the `v1` dialect makes of the recorded Hermes frames, and what it sends. Runs against the pinned 1.1.1
+ * contract and against the 1.0.3 one, because the app supports both.
+ */
+@RunWith(Parameterized::class)
+class V1DialectContractTest(openrpc: String) {
+    private val contract = ContractFixtures("v1", openrpc)
     private val dialect = V1Dialect
 
     private fun result(file: String) = contract.json(file).jsonObject["result"]
@@ -162,7 +168,7 @@ class V1DialectContractTest {
     }
 
     @Test
-    fun approvalRequestDecodesAndItsAnswersMatchThe103Result() {
+    fun approvalRequestDecodesAndItsAnswersMatchTheContract() {
         val frame = contract.json("rpc/approval.json").jsonObject
         assertTrue(dialect.isApprovalRequest(frame["method"]!!.jsonPrimitive.content))
         val approval = dialect.decodeApprovalRequest(frame["id"]!!, frame["params"])
@@ -177,14 +183,14 @@ class V1DialectContractTest {
         assertEquals("read /tmp/x", fallback.summary)
 
         val schema = contract.schema("server_request/approval", "result")
-        val choices = ApprovalDecision.entries.associateWith { dialect.approvalResult(it) }
+        val choices = ApprovalDecision.entries.associateWith { dialect.approvalResult(it, emptyList()) }
         choices.values.forEach { assertEquals(emptyList<String>(), SchemaCheck.violations(schema, it)) }
         assertEquals(listOf("once", "session", "deny"), choices.values.map { it.jsonObject["choice"]!!.jsonPrimitive.content })
     }
 
-    /** Every request the dialect sends is a valid 1.0.3 request, by name and by params. */
+    /** Every request the dialect sends is valid on both versions, by name and by params. */
     @Test
-    fun requestsMatchThe103Contract() {
+    fun requestsMatchTheContract() {
         val calls = mapOf(
             "method/client.capabilities" to dialect.handshake(ClientIdentity()).capabilities,
             "canonical/runtime.describe" to dialect.describe(),
@@ -356,4 +362,10 @@ class V1DialectContractTest {
     }
 
     private fun JsonObject.type(): String? = (this["params"] as? JsonObject)?.get("type")?.jsonPrimitive?.content
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun contracts() = listOf("openrpc-pinned.json", "openrpc-minimum.json")
+    }
 }

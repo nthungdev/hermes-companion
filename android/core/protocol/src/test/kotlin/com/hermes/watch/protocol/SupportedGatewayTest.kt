@@ -33,19 +33,21 @@ class SupportedGatewayTest {
     }
 
     @Test
-    fun testedVersionIsSupportedWithoutWarning() {
-        val result = SupportedGateway.checkVersion("1.0.3")
-        assertEquals(GatewayCompatibility.Supported("1.0.3"), result)
-        assertNull(result.warning)
+    fun versionsUpToTheTestedOneAreSupportedWithoutWarning() {
+        for (version in listOf("1.0.3", "1.0.8", "1.1.1")) {
+            val result = SupportedGateway.checkVersion(version)
+            assertEquals(GatewayCompatibility.Supported(version), result)
+            assertNull(result.warning)
+        }
     }
 
     @Test
     fun newerMinorOrPatchConnectsWithWarning() {
-        for (version in listOf("1.0.5", "1.1.0", "1.99.0")) {
+        for (version in listOf("1.1.2", "1.2.0", "1.99.0")) {
             val result = SupportedGateway.checkVersion(version)
             assertEquals(GatewayCompatibility.Newer(version), result)
             assertTrue(result.warning!!.contains(version))
-            assertTrue(result.warning!!.contains("1.0.3"))
+            assertTrue(result.warning!!.contains("1.1.1"))
         }
     }
 
@@ -68,7 +70,7 @@ class SupportedGatewayTest {
         val unreadable = SupportedGateway.checkVersion("nightly") as GatewayCompatibility.Unverified
         assertEquals("nightly", unreadable.serverVersion)
         // The gateway controls the string, so messages get a short single line.
-        val hostile = SupportedGateway.checkVersion("1.0.5-" + "a".repeat(10_000))
+        val hostile = SupportedGateway.checkVersion("1.1.5-" + "a".repeat(10_000))
         assertEquals(40, hostile.serverVersion!!.length)
         assertTrue(hostile is GatewayCompatibility.Newer)
         val multiline = SupportedGateway.checkVersion("bad\nversion") as GatewayCompatibility.Unverified

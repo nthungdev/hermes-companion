@@ -1,6 +1,7 @@
 package com.hermes.watch.protocol.transport
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalPromptEvent
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.AttachmentKind
 import com.hermes.watch.protocol.AttachmentRules
@@ -23,6 +24,7 @@ import com.hermes.watch.protocol.GatewayNotification
 import com.hermes.watch.protocol.GatewayRoutes
 import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.ProjectSession
+import com.hermes.watch.protocol.PromptRef
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.ReplayCheckpoint
 import com.hermes.watch.protocol.RpcCall
@@ -34,6 +36,7 @@ import com.hermes.watch.protocol.StagedImage
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnCursor
 import com.hermes.watch.protocol.TurnEvent
+import com.hermes.watch.protocol.WireApproval
 import com.hermes.watch.protocol.WireTurnEvent
 import com.hermes.watch.protocol.auth.CredentialSource
 import com.hermes.watch.protocol.auth.NativeAuthException
@@ -127,6 +130,12 @@ class WebSocketRpcTransport internal constructor(
 
     /** The turn each session is running, from the last event that named one. Guarded by [emitLock]. */
     private val sessionTurns = BoundedLruMap<String, String>(limits.maxTrackedSessions)
+
+    /** The epoch of each session's own event numbering, on a session authority. Guarded by [emitLock]. */
+    private val streamEpochs = BoundedLruMap<String, String>(limits.maxTrackedSessions)
+
+    /** The tool each session started last. A live approval does not name its tool. Guarded by [emitLock]. */
+    private val sessionTools = BoundedLruMap<String, String>(limits.maxTrackedSessions)
     private var replayGeneration = 0L
 
     /** Approvals awaiting an answer, each tied to the socket whose rpc id it must be answered on. */
@@ -143,7 +152,22 @@ class WebSocketRpcTransport internal constructor(
     @Volatile private var runtime = RuntimeInfo()
     private var reconnectJob: Job? = null
 
-    private class PendingApproval(val conn: Connection, val rpcId: JsonElement, val request: ApprovalRequest)
+    private class PendingApproval(val conn: Connection, val reply: ApprovalReply, val request: ApprovalRequest) {
+        /** The user's answer is on its way as a call, so the gateway's own settle event is ours to report. */
+        var answering = false
+
+        /** The gateway settled the prompt while [answering]. */
+        var settled = false
+    }
+
+    /** Where the answer to an approval goes. */
+    private sealed interface ApprovalReply {
+        /** The response frame of the server request [rpcId]. */
+        data class Response(val rpcId: JsonElement) : ApprovalReply
+
+        /** A call that names a session authority's prompt. */
+        data class Prompt(val sessionId: String, val ref: PromptRef) : ApprovalReply
+    }
 
     /** Guarded by [emitLock]. [started] completes with the turn id once it is known. */
     private class InFlightTurn(val sessionId: String, turnId: String? = null) {
@@ -486,6 +510,7 @@ class WebSocketRpcTransport internal constructor(
             val session = p.sessionId
             if (seq != null && session != null) {
                 p.replayEpoch?.let { adoptSessionReplayEpoch(session, it) }
+                p.streamEpoch?.let { adoptStreamEpoch(session, it) }
                 val cursor = replayCursors.get(session)
                 val last = cursor?.seq
                 if (last != null && seq <= last) return
@@ -500,6 +525,8 @@ class WebSocketRpcTransport internal constructor(
             val wire = if (turnId != p.turnId) p.copy(turnId = turnId) else p
             // The gateway numbers every event of a session, shown or not. A numbered event the app does
             // not show still moves the turn's cursor, so the next shown event is not mistaken for a gap.
+            val prompt = session?.let { dialect.approvalPrompt(wire) }
+            if (prompt != null && handleApprovalPrompt(c, prompt, session, turnId, seq, epoch)) return
             val event = dialect.toTurnEvent(wire, c.approvalsSupported == true, epoch)
                 ?: if (seq != null && session != null && turnId != null) {
                     TurnEvent.Progress(session, turnId, seq, epoch)
@@ -509,6 +536,7 @@ class WebSocketRpcTransport internal constructor(
             if (session != null && (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed)) {
                 sessionTurns.remove(session)
             }
+            if (session != null && event is TurnEvent.ToolStarted) sessionTools.put(session, event.toolName)
             // A failure outside any turn (a failed model switch) must not end a later turn.
             if (event is TurnEvent.TurnFailed && event.turnId == null && turn == null) return
             if (event is TurnEvent.ApprovalRequested) {
@@ -543,23 +571,17 @@ class WebSocketRpcTransport internal constructor(
             effectiveSessionId?.let { sessionTurns.get(it) } ?: inFlight?.takeIf { it.sessionId == effectiveSessionId }?.turnId
         }
         val requestId = p.requestId
-        val request = ApprovalRequest(
-            requestId = requestId,
-            sessionId = effectiveSessionId,
-            turnId = turnId,
-            toolName = p.toolName,
-            summary = p.summary,
-            argumentsJson = p.argumentsJson,
-            actionable = true,
-        )
+        val runningTool = effectiveSessionId?.let { synchronized(emitLock) { sessionTools.get(it) } }
+        val request = p.toRequest(effectiveSessionId, turnId, actionable = true, runningTool = runningTool)
+        val reply = ApprovalReply.Response(rpcId)
         synchronized(emitLock) {
-            val existing = pendingApprovals.putIfAbsent(requestId, PendingApproval(c, rpcId, request))
+            val existing = pendingApprovals.putIfAbsent(requestId, PendingApproval(c, reply, request))
             if (existing != null) {
                 if (fromReplay && existing.conn === c) {
                     if (existing.request.sessionId == null || existing.request.sessionId == effectiveSessionId) {
                         // request_id is the durable identity; the answer must go to the latest rpc id.
-                        if (existing.rpcId != rpcId) {
-                            pendingApprovals.replace(requestId, existing, PendingApproval(c, rpcId, existing.request))
+                        if (existing.reply != reply) {
+                            pendingApprovals.replace(requestId, existing, PendingApproval(c, reply, existing.request))
                         }
                         listener.onEvent(
                             TurnEvent.ApprovalRequested(
@@ -577,6 +599,60 @@ class WebSocketRpcTransport internal constructor(
             }
             listener.onEvent(TurnEvent.ApprovalRequested(effectiveSessionId, turnId, request))
         }
+    }
+
+    private fun WireApproval.toRequest(session: String?, turn: String?, actionable: Boolean, runningTool: String?) =
+        ApprovalRequest(
+            requestId = requestId,
+            sessionId = session,
+            turnId = turn,
+            toolName = toolName ?: runningTool ?: "command",
+            summary = summary,
+            argumentsJson = argumentsJson,
+            actionable = actionable,
+            decisions = decisions,
+            jobs = jobs,
+        )
+
+    /**
+     * An approval prompt a session authority opened or settled. Called under [emitLock]. Returns false when
+     * there is nothing to report, so the event only moves the turn's cursor.
+     */
+    private fun handleApprovalPrompt(
+        c: Connection,
+        event: ApprovalPromptEvent,
+        session: String,
+        turnId: String?,
+        seq: Long?,
+        epoch: String?,
+    ): Boolean {
+        when (event) {
+            is ApprovalPromptEvent.Opened -> {
+                val id = event.prompt.promptId
+                val supported = c.approvalsSupported == true
+                val existing = pendingApprovals[id]?.takeIf { it.conn === c }
+                if (existing?.answering == true) return false
+                val request = existing?.request
+                    ?: event.approval.toRequest(session, turnId, actionable = supported, runningTool = sessionTools.get(session))
+                if (existing == null && supported) {
+                    pendingApprovals[id] = PendingApproval(c, ApprovalReply.Prompt(session, event.prompt), request)
+                }
+                listener.onEvent(TurnEvent.ApprovalRequested(session, request.turnId ?: turnId, request, seq, epoch))
+            }
+            is ApprovalPromptEvent.Settled -> {
+                val entry = pendingApprovals[event.promptId]?.takeIf { it.conn === c } ?: return false
+                if (entry.answering) {
+                    entry.settled = true
+                    return false
+                }
+                if (!pendingApprovals.remove(event.promptId, entry)) return false
+                expiredApprovals.put(event.promptId, Unit)
+                listener.onEvent(
+                    TurnEvent.ApprovalResolved(session, entry.request.turnId ?: turnId, event.promptId, null, seq, epoch),
+                )
+            }
+        }
+        return true
     }
 
     private fun handleApprovalCancelled(c: Connection, p: GatewayNotification.ApprovalCancelled) {
@@ -602,7 +678,9 @@ class WebSocketRpcTransport internal constructor(
     private fun handleRequestCancelled(c: Connection, p: GatewayNotification.RequestCancelled) {
         synchronized(emitLock) {
             val (requestId, entry) = pendingApprovals.entries
-                .firstOrNull { (_, e) -> e.conn === c && (e.rpcId as? JsonPrimitive)?.contentOrNull == p.rpcId }
+                .firstOrNull { (_, e) ->
+                    e.conn === c && ((e.reply as? ApprovalReply.Response)?.rpcId as? JsonPrimitive)?.contentOrNull == p.rpcId
+                }
                 ?.toPair() ?: return
             if (!pendingApprovals.remove(requestId, entry)) return
             expiredApprovals.put(requestId, Unit)
@@ -775,10 +853,21 @@ class WebSocketRpcTransport internal constructor(
     private suspend fun ensureSubscribed(c: Connection, sessionId: String): Boolean {
         if (!c.sessionAuthority || sessionId in c.subscribed) return false
         val call = dialect.subscribe(sessionId) ?: return false
-        recordGeneration(sessionId, rawCall(c, call, inline = null))
+        // Prompts opened before this socket subscribed come only with this result. Read them in frame
+        // order, before a later event can settle one.
+        val result = rawCall(c, call) { subscribed ->
+            synchronized(emitLock) {
+                for (prompt in dialect.openApprovalPrompts(subscribed)) {
+                    handleApprovalPrompt(c, prompt, sessionId, sessionTurns.get(sessionId) ?: turnInFlight(sessionId), null, null)
+                }
+            }
+        }
+        recordGeneration(sessionId, result)
         c.subscribed += sessionId
         return true
     }
+
+    private fun turnInFlight(sessionId: String): String? = inFlight?.takeIf { it.sessionId == sessionId }?.turnId
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String =
         submit(sessionId, text, model, emptyList())
@@ -870,18 +959,27 @@ class WebSocketRpcTransport internal constructor(
             val cursor = replayCursors.get(sessionId)
             ReplayCheckpoint(sessionId, cursor?.seq, cursor?.epoch ?: gatewayReplayEpoch)
         }
+        val knownStreamEpoch = synchronized(emitLock) { streamEpochs.get(sessionId) }
         // Replayed events are applied inside the frame processor, before any later live frame.
         var replayed = false
-        rawCall(c, dialect.eventsSince(params)) { result ->
+        var learnedEpoch = false
+        rawCall(c, dialect.eventsSince(params.copy(replayEpoch = knownStreamEpoch ?: params.replayEpoch))) { result ->
             val replay = dialect.decodeReplay(result)
             if (replay == null) {
                 if (checkpoint == null) synchronized(emitLock) { failReplay(turn, "replay result was invalid") }
+                return@rawCall
+            }
+            // Asked for a whole session without knowing its epoch, the authority only names it. Ask again with it.
+            if (replay.streamEpoch != null && knownStreamEpoch == null && params.lastSeen == null) {
+                synchronized(emitLock) { streamEpochs.put(sessionId, replay.streamEpoch) }
+                learnedEpoch = true
                 return@rawCall
             }
             val resultEpoch = replay.replayEpoch ?: replay.epoch
             val epochMismatch = params.replayEpoch != null && resultEpoch != null && params.replayEpoch != resultEpoch
             val cursorAhead = params.lastSeen != null && replay.latestSeq != null && params.lastSeen > replay.latestSeq
             synchronized(emitLock) {
+                replay.streamEpoch?.let { adoptStreamEpoch(sessionId, it) }
                 val changed = replay.replayEpoch?.let { adoptSessionReplayEpoch(sessionId, it, forceReset = epochMismatch) }
                     ?: replay.epoch?.let(::adoptGatewayReplayEpoch)
                     ?: false
@@ -923,6 +1021,7 @@ class WebSocketRpcTransport internal constructor(
                 }
             }
         }
+        if (learnedEpoch) return resume(turn, checkpoint, afterSubscribe)
         // A session authority sends live events only to a subscribed socket. Subscribe, then read once
         // more from the new cursor, so nothing sent between the two calls is missed. At most once.
         if (replayed && !afterSubscribe && ensureSubscribed(c, sessionId)) {
@@ -944,10 +1043,23 @@ class WebSocketRpcTransport internal constructor(
         if (changed) {
             replayCursors.clear()
             sessionTurns.clear()
+            streamEpochs.clear()
             replayGeneration++
             listener.onReplayCursorReset(null)
         }
         return changed
+    }
+
+    /** Called under [emitLock]. A session whose numbering started over must not have its new events dropped as old. */
+    private fun adoptStreamEpoch(sessionId: String, epoch: String) {
+        val known = streamEpochs.get(sessionId)
+        if (known == epoch) return
+        streamEpochs.put(sessionId, epoch)
+        if (known == null) return
+        replayCursors.remove(sessionId)
+        sessionTurns.remove(sessionId)
+        replayGeneration++
+        listener.onReplayCursorReset(sessionId)
     }
 
     private fun adoptSessionReplayEpoch(sessionId: String, epoch: String, forceReset: Boolean = false): Boolean {
@@ -969,7 +1081,7 @@ class WebSocketRpcTransport internal constructor(
     override suspend fun respondToApproval(request: ApprovalRequest, decision: ApprovalDecision) =
         respondToApproval(request.requestId, decision, expected = request)
 
-    private fun respondToApproval(requestId: String, decision: ApprovalDecision, expected: ApprovalRequest?) {
+    private suspend fun respondToApproval(requestId: String, decision: ApprovalDecision, expected: ApprovalRequest?) {
         // Validate everything before consuming the entry, so a failed call can be retried.
         val entry = pendingApprovals[requestId]
         if (entry == null) {
@@ -983,10 +1095,28 @@ class WebSocketRpcTransport internal constructor(
             if (pendingApprovals.remove(requestId, entry)) synchronized(emitLock) { expiredApprovals.put(requestId, Unit) }
             throw GatewayException(APPROVAL_EXPIRED)
         }
+        if (decision !in entry.request.decisions) throw GatewayException(DECISION_NOT_OFFERED)
+        when (val reply = entry.reply) {
+            is ApprovalReply.Response -> sendApprovalResponse(c, entry, reply, decision)
+            is ApprovalReply.Prompt -> answerPrompt(c, entry, reply, decision)
+        }
+        val request = entry.request
+        synchronized(emitLock) {
+            listener.onEvent(TurnEvent.ApprovalResolved(request.sessionId, request.turnId, requestId, decision))
+        }
+    }
+
+    private fun sendApprovalResponse(
+        c: Connection,
+        entry: PendingApproval,
+        reply: ApprovalReply.Response,
+        decision: ApprovalDecision,
+    ) {
+        val requestId = entry.request.requestId
         if (!pendingApprovals.remove(requestId, entry)) throw IllegalArgumentException("Approval $requestId was already answered")
         val frame = JsonRpcCodec.encodeResult(
-            entry.rpcId,
-            dialect.approvalResult(decision),
+            reply.rpcId,
+            dialect.approvalResult(decision, entry.request.jobs),
         )
         if (!c.ws.send(frame)) {
             // Restore only while this socket is still live; once expireApprovals ran the entry is stale.
@@ -995,10 +1125,41 @@ class WebSocketRpcTransport internal constructor(
             }
             throw GatewayException("Could not send approval result")
         }
-        val request = entry.request
+    }
+
+    /**
+     * Returns only when the authority says this answer settled the prompt. After a refusal the prompt stays
+     * open here. A prompt that something else settled is reported without a decision.
+     */
+    private suspend fun answerPrompt(
+        c: Connection,
+        entry: PendingApproval,
+        reply: ApprovalReply.Prompt,
+        decision: ApprovalDecision,
+    ) {
+        val requestId = entry.request.requestId
         synchronized(emitLock) {
-            listener.onEvent(TurnEvent.ApprovalResolved(request.sessionId, request.turnId, requestId, decision))
+            if (entry.answering || pendingApprovals[requestId] !== entry) {
+                throw IllegalArgumentException("Approval $requestId was already answered")
+            }
+            entry.answering = true
         }
+        var accepted: Boolean? = null
+        try {
+            accepted = call(c, dialect.answerPrompt(reply.sessionId, reply.ref, decision, entry.request.jobs), dialect::decodePromptAnswer)
+        } finally {
+            synchronized(emitLock) {
+                entry.answering = false
+                // Still tracked unless the socket was lost meanwhile, which already withdrew the request.
+                if ((accepted != null || entry.settled) && pendingApprovals.remove(requestId, entry)) {
+                    expiredApprovals.put(requestId, Unit)
+                    if (accepted != true) {
+                        listener.onEvent(TurnEvent.ApprovalResolved(entry.request.sessionId, entry.request.turnId, requestId, null))
+                    }
+                }
+            }
+        }
+        if (!accepted) throw GatewayException(APPROVAL_SETTLED)
     }
 
     override suspend fun cancelTurn(sessionId: String) {
@@ -1283,6 +1444,8 @@ class WebSocketRpcTransport internal constructor(
 
     companion object {
         const val APPROVAL_EXPIRED = "Approval expired after reconnect"
+        const val APPROVAL_SETTLED = "This request was already settled"
+        const val DECISION_NOT_OFFERED = "The gateway does not offer this answer for this request"
         private const val CONNECTORS_FAILED = "Couldn't load connectors"
 
         /** What a refusal means when the app sent no credential at all. */
