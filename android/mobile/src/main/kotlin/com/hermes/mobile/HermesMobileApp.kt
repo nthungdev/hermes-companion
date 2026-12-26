@@ -234,10 +234,16 @@ class MobileContainer(private val context: Context) {
     /** Requests from the widget, tile, and shortcuts, handed over inside this process. */
     internal val launchRequests = LaunchRequests()
 
-    private fun hasPinnedWidgets(): Boolean = runCatching {
+    private val widgetsPinned = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    private fun queryPinnedWidgets(): Boolean = runCatching {
         val manager = AppWidgetManager.getInstance(context) ?: return@runCatching false
         manager.getAppWidgetIds(ComponentName(context, HermesWidgetReceiver::class.java)).isNotEmpty()
     }.getOrDefault(false)
+
+    internal fun refreshWidgetPresence(pinned: Boolean? = null) {
+        widgetsPinned.value = pinned ?: queryPinnedWidgets()
+    }
 
     private val surfaceSync by lazy {
         val shortcuts = ShortcutPublisher(context)
@@ -249,18 +255,21 @@ class MobileContainer(private val context: Context) {
             dispatcher = Dispatchers.Default,
             refreshWidget = { HermesWidget().updateAll(context) },
             publishShortcuts = shortcuts::publish,
-            hasWidgets = ::hasPinnedWidgets,
+            widgetsPinned = widgetsPinned,
         )
     }
 
     fun startSurfaceSync() {
+        appScope.launch(Dispatchers.IO) {
+            if (!widgetsPinned.value) refreshWidgetPresence()
+        }
         surfaceSync.start()
         // The widget draws with the chosen accent, so redraw it when the colors change.
         appearance.settings
             .map { it.colors }
             .distinctUntilChanged()
             .drop(1)
-            .onEach { if (hasPinnedWidgets()) runCatching { HermesWidget().updateAll(context) } }
+            .onEach { if (widgetsPinned.value) runCatching { HermesWidget().updateAll(context) } }
             .launchIn(appScope)
     }
 }
