@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.ensureActive
@@ -1516,26 +1517,32 @@ class ChatViewModel internal constructor(
         if (history == null || profile?.cacheId == null || sessionSummary == null) return
         streamingPersistDirty = true
         if (streamingPersistJob?.isActive == true) return
-        streamingPersistJob = viewModelScope.launch(Dispatchers.IO) {
-            while (streamingPersistDirty) {
-                val now = System.nanoTime()
-                val elapsedMs = if (lastStreamingPersistNanos == 0L) {
-                    STREAMING_CHECKPOINT_INTERVAL_MS
-                } else {
-                    (now - lastStreamingPersistNanos) / 1_000_000L
-                }
-                val waitMs = STREAMING_CHECKPOINT_INTERVAL_MS - elapsedMs
-                if (waitMs > 0L) delay(waitMs)
-                if (!streamingPersistDirty) break
-                val profileId = profile?.cacheId ?: break
-                val session = sessionSummary ?: break
-                val snapshot = withContext(Dispatchers.Main.immediate) {
+        streamingPersistJob = viewModelScope.launch {
+            try {
+                while (streamingPersistDirty) {
+                    val now = System.nanoTime()
+                    val elapsedMs = if (lastStreamingPersistNanos == 0L) {
+                        STREAMING_CHECKPOINT_INTERVAL_MS
+                    } else {
+                        (now - lastStreamingPersistNanos) / 1_000_000L
+                    }
+                    val waitMs = STREAMING_CHECKPOINT_INTERVAL_MS - elapsedMs
+                    if (waitMs > 0L) delay(waitMs)
+                    if (!streamingPersistDirty) break
+                    val profileId = profile?.cacheId ?: break
+                    val session = sessionSummary ?: break
                     flushPendingDeltaUi()
-                    _state.value.toHistory()
+                    val snapshot = _state.value.toHistory()
+                    streamingPersistDirty = false
+                    lastStreamingPersistNanos = System.nanoTime()
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        historyWrites.withLock { writeChat(profileId, session, snapshot) }
+                    }
                 }
-                streamingPersistDirty = false
-                lastStreamingPersistNanos = System.nanoTime()
-                historyWrites.withLock { writeChat(profileId, session, snapshot) }
+            } finally {
+                if (streamingPersistJob === coroutineContext[Job]) {
+                    streamingPersistJob = null
+                }
             }
         }
     }

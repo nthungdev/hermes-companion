@@ -14,6 +14,7 @@ import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnEventDelivery
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -92,8 +93,53 @@ class ChatViewModelStreamingCheckpointTest {
         }
     }
 
-    private class CountingHistoryRepository : ChatHistoryRepository {
+    @Test
+    fun inFlightStreamingCheckpointCompletesWithoutAbortingOnTurnCompletion() = runTest {
+        val delegate = FakeMobileGateway()
+        val deliveries = MutableSharedFlow<TurnEventDelivery>(extraBufferCapacity = 64)
+        val gateway = object : MobileGateway by delegate {
+            override fun eventsFor(profile: GatewayProfileScope): Flow<TurnEventDelivery> = deliveries.asSharedFlow()
+        }
+        val firstCheckpointStarted = CompletableDeferred<Unit>()
+        val allowCheckpointFinish = CompletableDeferred<Unit>()
+        val history = CountingHistoryRepository(
+            onSave = { snapshot ->
+                if (snapshot.unfinishedTurn?.partialText == "part1 " && !firstCheckpointStarted.isCompleted) {
+                    firstCheckpointStarted.complete(Unit)
+                    allowCheckpointFinish.await()
+                }
+            },
+        )
+        val vm = ChatViewModel(gateway, config, history)
+        try {
+            vm.state.first { !it.loadingSession }
+            vm.sendPrompt("Check in-flight write")
+            vm.state.first { it.liveTurn?.turnId == "turn-1" }
+
+            deliveries.emit(TurnEventDelivery(TurnEvent.TextDelta("session-1", "turn-1", "part1 ", seq = 1L, replayEpoch = "ep-1")))
+            firstCheckpointStarted.await()
+
+            // A terminal event arrives while the streaming checkpoint write is in flight.
+            deliveries.emit(
+                TurnEventDelivery(TurnEvent.TurnCompleted("session-1", "turn-1", "part1 part2", seq = 2L, replayEpoch = "ep-1")),
+            )
+            allowCheckpointFinish.complete(Unit)
+
+            val completed = vm.state.first { it.liveTurn == null && it.messages.size == 2 }
+            assertEquals("part1 part2", completed.messages.last().text)
+            assertEquals(0, history.cancelledSaves.get())
+            assertEquals("part1 part2", history.lastSaved?.messages?.lastOrNull()?.text)
+            assertEquals(null, history.lastSaved?.unfinishedTurn)
+        } finally {
+            vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    private class CountingHistoryRepository(
+        private val onSave: suspend (CachedHistory) -> Unit = {},
+    ) : ChatHistoryRepository {
         val saveCount = AtomicInteger(0)
+        val cancelledSaves = AtomicInteger(0)
         @Volatile var lastSaved: CachedHistory? = null
 
         override fun sessions(profileId: String): Flow<List<SessionSummary>> = flowOf(emptyList())
@@ -112,6 +158,12 @@ class ChatViewModelStreamingCheckpointTest {
         ): CachedHistory = CachedHistory()
 
         override suspend fun saveChat(profileId: String, session: SessionSummary, history: CachedHistory) {
+            try {
+                onSave(history)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelledSaves.incrementAndGet()
+                throw e
+            }
             saveCount.incrementAndGet()
             lastSaved = history
         }
