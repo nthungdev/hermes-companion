@@ -142,8 +142,33 @@ internal interface GatewayDialect {
     /** Never fails: missing fields get the same defaults the UI has always shown. */
     fun decodeApprovalRequest(rpcId: JsonElement, params: JsonElement?): WireApproval
 
-    /** The JSON-RPC result that answers an approval request. */
-    fun approvalResult(decision: ApprovalDecision): JsonElement
+    /** The JSON-RPC result that answers an approval request. An allow keeps every job in [jobs]. */
+    fun approvalResult(decision: ApprovalDecision, jobs: List<ApprovalJob>): JsonElement
+
+    /** The approval prompt [event] opens or settles, or null when it is another event or malformed. */
+    fun approvalPrompt(event: WireTurnEvent): ApprovalPromptEvent?
+
+    /** The approval prompts still open in a [subscribe] result. */
+    fun openApprovalPrompts(result: JsonElement?): List<ApprovalPromptEvent.Opened>
+
+    /** The request that answers an approval prompt. An allow keeps every job in [jobs]. */
+    fun answerPrompt(sessionId: String, prompt: PromptRef, decision: ApprovalDecision, jobs: List<ApprovalJob>): RpcCall
+
+    /**
+     * True when the gateway took this answer, false when the prompt was already settled. Throws
+     * [GatewayException.Malformed] for anything else, so an unreadable reply never counts as an answer.
+     */
+    fun decodePromptAnswer(result: JsonElement?): Boolean
+}
+
+/** How a session authority names an open prompt: the answer must repeat both values. */
+internal data class PromptRef(val promptId: String, val executionGeneration: Long)
+
+/** A session authority announces approvals as session events, not as server requests. */
+internal sealed interface ApprovalPromptEvent {
+    data class Opened(val prompt: PromptRef, val approval: WireApproval) : ApprovalPromptEvent
+
+    data class Settled(val promptId: String) : ApprovalPromptEvent
 }
 
 internal data class RpcCall(val method: String, val params: JsonElement?)
@@ -179,6 +204,8 @@ internal data class WireTurnEvent(
     val replayEpoch: String?,
     val type: String,
     val data: JsonObject?,
+    /** The epoch [seq] counts in, when the gateway numbers each session's stream on its own. */
+    val streamEpoch: String? = null,
 )
 
 internal sealed interface GatewayNotification {
@@ -204,14 +231,21 @@ internal data class ReplayPage(
     val epoch: String?,
     val replayEpoch: String?,
     val openRequests: List<OpenRequest>,
+    /** See [WireTurnEvent.streamEpoch]. The next replay must name it. */
+    val streamEpoch: String? = null,
 )
 
-/** An approval request's fields. [sessionId] is null when the wire omits it; the transport fills it in. */
+/**
+ * An approval request's fields. [sessionId] and [toolName] are null when the wire omits them; the transport
+ * fills them in.
+ */
 internal data class WireApproval(
     val requestId: String,
     val sessionId: String?,
     val turnId: String?,
-    val toolName: String,
+    val toolName: String?,
     val summary: String,
     val argumentsJson: String,
+    val decisions: Set<ApprovalDecision>,
+    val jobs: List<ApprovalJob>,
 )

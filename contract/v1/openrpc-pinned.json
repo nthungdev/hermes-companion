@@ -1,10 +1,10 @@
 {
  "source": {
   "repo": "NousResearch/hermes-agent",
-  "tag": "v1.0.3",
-  "commit": "0d1146454c1f98757ec420f14ab480c29dc8367e",
+  "tag": "v1.1.1",
+  "commit": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
   "path": "apps/shared/src/gateway-contract.openrpc.json",
-  "sha256": "1342d8650296b54355aff48251d4fe57f03c2469952d0956b085ce00c0f61881"
+  "sha256": "98c98f955ceb975b565c24d43e5f778f5c092a4e6f96000574e13d3d48027bdc"
  },
  "info": {
   "title": "Hermes TUI/Desktop gateway",
@@ -17,6 +17,7 @@
    "approval.pending",
    "approval.received",
    "approval.respond",
+   "approval.save_rule",
    "billing.auto_reload",
    "billing.charge",
    "billing.charge_status",
@@ -85,6 +86,7 @@
    "groups.disband",
    "groups.discard",
    "groups.list",
+   "groups.list_all",
    "groups.log",
    "groups.members.update",
    "groups.peer.invite",
@@ -127,6 +129,8 @@
    "mcp.servers.set_api_key",
    "mcp.servers.status",
    "mcp.servers.test",
+   "media.attach",
+   "media.attach_bytes",
    "message.react",
    "model.disconnect",
    "model.options",
@@ -179,12 +183,15 @@
    "projects.record_repos",
    "projects.remove_folder",
    "projects.set_active",
+   "projects.set_agents",
    "projects.set_primary",
    "projects.tree",
    "projects.update",
    "prompt.background",
    "prompt.btw",
    "prompt.submit",
+   "provider.auth.refresh",
+   "provider.auth.status",
    "reload.env",
    "reload.mcp",
    "request.answer",
@@ -303,6 +310,7 @@
    "groups.attachment.upload",
    "groups.create",
    "groups.discard",
+   "groups.list_all",
    "groups.peer.invite",
    "groups.peer.register",
    "groups.peer.revoke",
@@ -313,7 +321,10 @@
    "kanban.run",
    "profiles.list",
    "prompt.cancel",
+   "prompt.history.add",
+   "prompt.history.list",
    "prompt.receipt",
+   "prompt.recheck_detached_hold",
    "prompt.replace_queued",
    "prompt.resolve_unknown",
    "prompt.resume_queue",
@@ -395,6 +406,7 @@
    "moa.phase",
    "moa.progress",
    "moa.reference",
+   "model_catalog.changed",
    "notice",
    "notification.clear",
    "notification.show",
@@ -411,6 +423,8 @@
    "preview.restart.complete",
    "preview.restart.progress",
    "projects.changed",
+   "prompt.suggestion",
+   "provider.auth.changed",
    "reaction",
    "reasoning.available",
    "reasoning.delta",
@@ -452,7 +466,7 @@
  "watched": {
   "method/client.capabilities": {
    "app": true,
-   "sha256": "2c9b2466d657925d748e9af1e53bc3d83fe1d0e3419b1348c3010a1b06b9e9e7",
+   "sha256": "4dd449a5762ce9e1b59056c4d8beabca287a750a6da20d980cff7b40685009d8",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -585,6 +599,22 @@
           "maxItems": 512,
           "type": "array"
          },
+         "on_profiles": {
+          "anyOf": [
+           {
+            "items": {
+             "maxLength": 128,
+             "type": "string"
+            },
+            "maxItems": 512,
+            "type": "array"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
          "connection_id": {
           "default": "",
           "maxLength": 128,
@@ -618,6 +648,11 @@
          },
          "mode": {
           "const": "off",
+          "type": "string"
+         },
+         "connection_id": {
+          "default": "",
+          "maxLength": 128,
           "type": "string"
          }
         },
@@ -676,6 +711,10 @@
      "device_bridge_connections": {
       "default": false,
       "type": "boolean"
+     },
+     "device_bridge_allowlist": {
+      "default": false,
+      "type": "boolean"
      }
     },
     "required": [
@@ -686,7 +725,7 @@
   },
   "canonical/runtime.describe": {
    "app": true,
-   "sha256": "446d5fbf2b12b0ba26cc3a034e96fcb1adcc5a746db48a811bd0731f2e229f14",
+   "sha256": "3df515f4e99229c4450f96b320fc3ff927b1eedc20eccfebf7fdcb5b4d88ecef",
    "params": {
     "additionalProperties": false,
     "properties": {},
@@ -738,6 +777,10 @@
         "additionalProperties": true,
         "properties": {
          "name": {
+          "default": "",
+          "type": "string"
+         },
+         "description": {
           "default": "",
           "type": "string"
          },
@@ -814,11 +857,22 @@
   },
   "method/session.list": {
    "app": true,
-   "sha256": "276298bedfc77a101968ece57cd81211d880f187b60c84df3bbb15478baa4785",
+   "sha256": "4deba5ba05fef2f8f21eac5c7ea9792924ea2f012370cdee2dd81f734715349f",
    "params": {
     "additionalProperties": false,
     "properties": {
      "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "title": {
       "anyOf": [
        {
         "type": "string"
@@ -867,6 +921,10 @@
           }
          ],
          "default": null
+        },
+        "title": {
+         "default": "",
+         "type": "string"
         },
         "preview": {
          "default": "",
@@ -923,7 +981,7 @@
   },
   "method/session.create": {
    "app": true,
-   "sha256": "341916a0e121ab87f100d58bb3b981f7dd3ed7db1f0ef4363eeb7d3ebb489602",
+   "sha256": "19695183fec31ead9bf5064e71a1cd20c0a8864e588e7df9a5f269fd1a01d0c1",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -1039,6 +1097,17 @@
       "default": null
      },
      "parent_session_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "title": {
       "anyOf": [
        {
         "type": "string"
@@ -1461,6 +1530,10 @@
         ],
         "default": null
        },
+       "title": {
+        "default": "",
+        "type": "string"
+       },
        "stored_session_id": {
         "default": "",
         "type": "string"
@@ -1751,6 +1824,192 @@
              }
             ],
             "default": null
+           },
+           "cache_miss": {
+            "anyOf": [
+             {
+              "additionalProperties": false,
+              "properties": {
+               "scope": {
+                "type": "string"
+               },
+               "observed": {
+                "type": "string"
+               },
+               "requests": {
+                "type": "integer"
+               },
+               "expected": {
+                "type": "integer"
+               },
+               "surprises": {
+                "type": "integer"
+               },
+               "recached_tokens": {
+                "type": "integer"
+               },
+               "written_tokens": {
+                "default": 0,
+                "type": "integer"
+               },
+               "writes_unknown": {
+                "default": 0,
+                "type": "integer"
+               },
+               "last": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "at": {
+                    "type": "number"
+                   },
+                   "kind": {
+                    "type": "string"
+                   },
+                   "cause": {
+                    "type": "string"
+                   },
+                   "confidence": {
+                    "type": "string"
+                   },
+                   "read_tokens": {
+                    "type": "integer"
+                   },
+                   "write_tokens": {
+                    "anyOf": [
+                     {
+                      "type": "integer"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null
+                   },
+                   "prompt_tokens": {
+                    "type": "integer"
+                   },
+                   "diverged_at": {
+                    "type": "string"
+                   }
+                  },
+                  "required": [
+                   "at",
+                   "kind",
+                   "cause",
+                   "confidence",
+                   "read_tokens",
+                   "prompt_tokens",
+                   "diverged_at"
+                  ],
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               },
+               "children": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "expected": {
+                    "type": "integer"
+                   },
+                   "surprises": {
+                    "type": "integer"
+                   },
+                   "written_tokens": {
+                    "type": "integer"
+                   },
+                   "last": {
+                    "anyOf": [
+                     {
+                      "additionalProperties": false,
+                      "properties": {
+                       "at": {
+                        "type": "number"
+                       },
+                       "kind": {
+                        "type": "string"
+                       },
+                       "cause": {
+                        "type": "string"
+                       },
+                       "confidence": {
+                        "type": "string"
+                       },
+                       "read_tokens": {
+                        "type": "integer"
+                       },
+                       "write_tokens": {
+                        "anyOf": [
+                         {
+                          "type": "integer"
+                         },
+                         {
+                          "type": "null"
+                         }
+                        ],
+                        "default": null
+                       },
+                       "prompt_tokens": {
+                        "type": "integer"
+                       },
+                       "diverged_at": {
+                        "type": "string"
+                       }
+                      },
+                      "required": [
+                       "at",
+                       "kind",
+                       "cause",
+                       "confidence",
+                       "read_tokens",
+                       "prompt_tokens",
+                       "diverged_at"
+                      ],
+                      "type": "object"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null
+                   }
+                  },
+                  "required": [
+                   "expected",
+                   "surprises",
+                   "written_tokens"
+                  ],
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               }
+              },
+              "required": [
+               "scope",
+               "observed",
+               "requests",
+               "expected",
+               "surprises",
+               "recached_tokens"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
            }
           },
           "type": "object"
@@ -1973,7 +2232,7 @@
   },
   "method/prompt.submit": {
    "app": true,
-   "sha256": "520d06daf7f9f696904c6edbd30d2603e4bb6784507fba98145d0a5c6a718380",
+   "sha256": "74e883211a93cf38e5dbbeefa71a1d6ed9a4a43531e2506f6691e5a45b892f39",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -1993,6 +2252,17 @@
      },
      "text": {
       "default": ""
+     },
+     "goal_resume": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      },
      "display_kind": {
       "anyOf": [
@@ -2106,6 +2376,18 @@
       ],
       "default": null
      },
+     "reply_to": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "truncate_before_user_ordinal": {
       "anyOf": [
        {
@@ -2202,7 +2484,8 @@
          "streaming",
          "queued",
          "steered",
-         "redirected"
+         "redirected",
+         "cancelled"
         ],
         "type": "string"
        },
@@ -2315,7 +2598,7 @@
   },
   "server_request/approval": {
    "app": true,
-   "sha256": "c58c640cbb73c3c06e0dcd7e5129844593803ef0859d118c5a104cd9e9d817a0",
+   "sha256": "4414b919aa842ac754ac62e5a72653b5d3e7cdd24d9f24c4d2279c943348990e",
    "params": {
     "additionalProperties": true,
     "properties": {
@@ -2326,6 +2609,10 @@
       "type": "string"
      },
      "command": {
+      "default": "",
+      "type": "string"
+     },
+     "description": {
       "default": "",
       "type": "string"
      },
@@ -2402,7 +2689,9 @@
         "enum": [
          "command",
          "access",
-         "network"
+         "network",
+         "schedule",
+         "schedule_edit"
         ],
         "type": "string"
        },
@@ -2470,6 +2759,266 @@
        }
       ],
       "default": null
+     },
+     "jobs": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "index": {
+           "type": "integer"
+          },
+          "name": {
+           "default": "",
+           "type": "string"
+          },
+          "summary": {
+           "default": "",
+           "type": "string"
+          }
+         },
+         "required": [
+          "index"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "runs_on": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "boundary": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "properties": {
+         "host": {
+          "enum": [
+           "tool_host",
+           "device"
+          ],
+          "type": "string"
+         },
+         "availability": {
+          "enum": [
+           "verified",
+           "configured",
+           "unavailable",
+           "unknown"
+          ],
+          "type": "string"
+         },
+         "mounts": {
+          "additionalProperties": true,
+          "properties": {
+           "scope": {
+            "enum": [
+             "host",
+             "device",
+             "listed",
+             "unknown"
+            ],
+            "type": "string"
+           },
+           "source": {
+            "enum": [
+             "verified",
+             "configured",
+             "unknown"
+            ],
+            "type": "string"
+           },
+           "paths": {
+            "anyOf": [
+             {
+              "items": {
+               "type": "string"
+              },
+              "type": "array"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           },
+           "host_access": {
+            "anyOf": [
+             {
+              "type": "boolean"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
+           }
+          },
+          "required": [
+           "scope",
+           "source"
+          ],
+          "type": "object"
+         },
+         "network": {
+          "additionalProperties": true,
+          "properties": {
+           "policy": {
+            "enum": [
+             "unrestricted",
+             "on",
+             "off",
+             "unknown"
+            ],
+            "type": "string"
+           },
+           "source": {
+            "enum": [
+             "verified",
+             "configured",
+             "unknown"
+            ],
+            "type": "string"
+           }
+          },
+          "required": [
+           "policy",
+           "source"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "host",
+         "availability",
+         "mounts",
+         "network"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "why": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "rule_proposal": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "kind": {
+          "const": "command_patterns",
+          "type": "string"
+         },
+         "scope": {
+          "const": "profile",
+          "type": "string"
+         },
+         "pattern_keys": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         }
+        },
+        "required": [
+         "kind",
+         "scope",
+         "pattern_keys"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "effect": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "action": {
+          "enum": [
+           "send",
+           "draft",
+           "delete"
+          ],
+          "type": "string"
+         },
+         "recipients": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "account": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "reversible": {
+          "anyOf": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "unreadable": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         }
+        },
+        "required": [
+         "action"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      }
     },
     "required": [
@@ -2511,6 +3060,20 @@
        }
       ],
       "default": null
+     },
+     "include": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      }
     },
     "required": [
@@ -2521,7 +3084,7 @@
   },
   "notification/gateway.ready": {
    "app": true,
-   "sha256": "71b08a646ebbe94778dcfa34d9b0018d00a53a19808fa55af38a49f79f70379b",
+   "sha256": "ab3965165b7c6b4546c70a62b5ddffdef4265e94243cf4e852b7de31c317a5eb",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -2529,6 +3092,10 @@
       "additionalProperties": true,
       "properties": {
        "name": {
+        "default": "",
+        "type": "string"
+       },
+       "description": {
         "default": "",
         "type": "string"
        },
@@ -2614,6 +3181,28 @@
       ],
       "default": null
      },
+     "reply_surface": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "observe_computer": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "skin_etag": {
       "default": "",
       "type": "string"
@@ -2636,6 +3225,10 @@
          "additionalProperties": true,
          "properties": {
           "name": {
+           "default": "",
+           "type": "string"
+          },
+          "description": {
            "default": "",
            "type": "string"
           },
@@ -2845,7 +3438,7 @@
   },
   "method/approval.respond": {
    "app": false,
-   "sha256": "4899f9df6eedaf72ab6bf207dfc4b90475c8b80e2dea795d4371b023e31bf64f",
+   "sha256": "592451c75b93fe1006c0a48dea0d136a0caf05ae1dfc68ef8beac3f8546caadb",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -2906,6 +3499,20 @@
        }
       ],
       "default": null
+     },
+     "include": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      }
     },
     "required": [
@@ -2928,7 +3535,7 @@
   },
   "method/approval.pending": {
    "app": false,
-   "sha256": "78c1d95bda1a9ba61476a810ca8de30858c6895f0af41e445e2c96c5956b5ff0",
+   "sha256": "079aa92a30bb44b7964637eb5d7fbaf19aba1e5f802ded85aff87285ca3b767a",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -2971,6 +3578,17 @@
          "default": null
         },
         "command": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "description": {
          "anyOf": [
           {
            "type": "string"
@@ -3063,6 +3681,218 @@
           }
          ],
          "default": null
+        },
+        "kind": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "jobs": {
+         "anyOf": [
+          {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "index": {
+              "type": "integer"
+             },
+             "name": {
+              "default": "",
+              "type": "string"
+             },
+             "summary": {
+              "default": "",
+              "type": "string"
+             }
+            },
+            "required": [
+             "index"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "runs_on": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "boundary": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "properties": {
+            "host": {
+             "enum": [
+              "tool_host",
+              "device"
+             ],
+             "type": "string"
+            },
+            "availability": {
+             "enum": [
+              "verified",
+              "configured",
+              "unavailable",
+              "unknown"
+             ],
+             "type": "string"
+            },
+            "mounts": {
+             "additionalProperties": true,
+             "properties": {
+              "scope": {
+               "enum": [
+                "host",
+                "device",
+                "listed",
+                "unknown"
+               ],
+               "type": "string"
+              },
+              "source": {
+               "enum": [
+                "verified",
+                "configured",
+                "unknown"
+               ],
+               "type": "string"
+              },
+              "paths": {
+               "anyOf": [
+                {
+                 "items": {
+                  "type": "string"
+                 },
+                 "type": "array"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "default": null
+              },
+              "host_access": {
+               "anyOf": [
+                {
+                 "type": "boolean"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "default": null
+              }
+             },
+             "required": [
+              "scope",
+              "source"
+             ],
+             "type": "object"
+            },
+            "network": {
+             "additionalProperties": true,
+             "properties": {
+              "policy": {
+               "enum": [
+                "unrestricted",
+                "on",
+                "off",
+                "unknown"
+               ],
+               "type": "string"
+              },
+              "source": {
+               "enum": [
+                "verified",
+                "configured",
+                "unknown"
+               ],
+               "type": "string"
+              }
+             },
+             "required": [
+              "policy",
+              "source"
+             ],
+             "type": "object"
+            }
+           },
+           "required": [
+            "host",
+            "availability",
+            "mounts",
+            "network"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "why": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "rule_proposal": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "kind": {
+             "const": "command_patterns",
+             "type": "string"
+            },
+            "scope": {
+             "const": "profile",
+             "type": "string"
+            },
+            "pattern_keys": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            }
+           },
+           "required": [
+            "kind",
+            "scope",
+            "pattern_keys"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
         }
        },
        "type": "object"
@@ -3103,7 +3933,7 @@
   },
   "notification/message.start": {
    "app": false,
-   "sha256": "a69f41b9b9f2b130816eb2052e0a8cf7aa9ac7ac9c32f9f4d3286fd7d1194579",
+   "sha256": "f0049af940ec7d5ee1a1a862e2d34eaf251568cd77f5fb39c8ca025feb4ccd3c",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -3155,6 +3985,64 @@
       "anyOf": [
        {
         "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "user_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "user_attachment_refs": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "user_submission_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "user_prompt_deferred": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "user_prompt_batch": {
+      "anyOf": [
+       {
+        "type": "boolean"
        },
        {
         "type": "null"
@@ -3288,7 +4176,7 @@
   },
   "notification/message.complete": {
    "app": false,
-   "sha256": "0967f5f519d3d513caa35d125129e174443521c891cdc44cf5c8ef642f3932e1",
+   "sha256": "4774c1dbdf97889be3a696b93312b24e2eafe2d809f98827a47e5a84b7c7aa9f",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -3546,6 +4434,192 @@
           "anyOf": [
            {
             "type": "number"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "cache_miss": {
+          "anyOf": [
+           {
+            "additionalProperties": false,
+            "properties": {
+             "scope": {
+              "type": "string"
+             },
+             "observed": {
+              "type": "string"
+             },
+             "requests": {
+              "type": "integer"
+             },
+             "expected": {
+              "type": "integer"
+             },
+             "surprises": {
+              "type": "integer"
+             },
+             "recached_tokens": {
+              "type": "integer"
+             },
+             "written_tokens": {
+              "default": 0,
+              "type": "integer"
+             },
+             "writes_unknown": {
+              "default": 0,
+              "type": "integer"
+             },
+             "last": {
+              "anyOf": [
+               {
+                "additionalProperties": false,
+                "properties": {
+                 "at": {
+                  "type": "number"
+                 },
+                 "kind": {
+                  "type": "string"
+                 },
+                 "cause": {
+                  "type": "string"
+                 },
+                 "confidence": {
+                  "type": "string"
+                 },
+                 "read_tokens": {
+                  "type": "integer"
+                 },
+                 "write_tokens": {
+                  "anyOf": [
+                   {
+                    "type": "integer"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 },
+                 "prompt_tokens": {
+                  "type": "integer"
+                 },
+                 "diverged_at": {
+                  "type": "string"
+                 }
+                },
+                "required": [
+                 "at",
+                 "kind",
+                 "cause",
+                 "confidence",
+                 "read_tokens",
+                 "prompt_tokens",
+                 "diverged_at"
+                ],
+                "type": "object"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             },
+             "children": {
+              "anyOf": [
+               {
+                "additionalProperties": false,
+                "properties": {
+                 "expected": {
+                  "type": "integer"
+                 },
+                 "surprises": {
+                  "type": "integer"
+                 },
+                 "written_tokens": {
+                  "type": "integer"
+                 },
+                 "last": {
+                  "anyOf": [
+                   {
+                    "additionalProperties": false,
+                    "properties": {
+                     "at": {
+                      "type": "number"
+                     },
+                     "kind": {
+                      "type": "string"
+                     },
+                     "cause": {
+                      "type": "string"
+                     },
+                     "confidence": {
+                      "type": "string"
+                     },
+                     "read_tokens": {
+                      "type": "integer"
+                     },
+                     "write_tokens": {
+                      "anyOf": [
+                       {
+                        "type": "integer"
+                       },
+                       {
+                        "type": "null"
+                       }
+                      ],
+                      "default": null
+                     },
+                     "prompt_tokens": {
+                      "type": "integer"
+                     },
+                     "diverged_at": {
+                      "type": "string"
+                     }
+                    },
+                    "required": [
+                     "at",
+                     "kind",
+                     "cause",
+                     "confidence",
+                     "read_tokens",
+                     "prompt_tokens",
+                     "diverged_at"
+                    ],
+                    "type": "object"
+                   },
+                   {
+                    "type": "null"
+                   }
+                  ],
+                  "default": null
+                 }
+                },
+                "required": [
+                 "expected",
+                 "surprises",
+                 "written_tokens"
+                ],
+                "type": "object"
+               },
+               {
+                "type": "null"
+               }
+              ],
+              "default": null
+             }
+            },
+            "required": [
+             "scope",
+             "observed",
+             "requests",
+             "expected",
+             "surprises",
+             "recached_tokens"
+            ],
+            "type": "object"
            },
            {
             "type": "null"
@@ -4001,6 +5075,17 @@
       "anyOf": [
        {
         "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "unsaved": {
+      "anyOf": [
+       {
+        "type": "string"
        },
        {
         "type": "null"
@@ -5760,7 +6845,7 @@
   },
   "method/skills.manage": {
    "app": false,
-   "sha256": "9896fa715dcef49826d6a8a875f546b42119ce0f0722ec78b1c49ad788431b85",
+   "sha256": "c114a61e2f1d2c7a07ce3647cd34e7f9bf9b9ab0571a179378c755c41852550d",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -5849,6 +6934,9 @@
          "properties": {
           "name": {
            "type": "string"
+          },
+          "description": {
+           "type": "string"
           }
          },
          "required": [
@@ -5894,6 +6982,10 @@
          "additionalProperties": true,
          "properties": {
           "name": {
+           "default": "",
+           "type": "string"
+          },
+          "description": {
            "default": "",
            "type": "string"
           },
@@ -5973,6 +7065,17 @@
         "additionalProperties": true,
         "properties": {
          "name": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
+         },
+         "description": {
           "anyOf": [
            {
             "type": "string"
@@ -6184,7 +7287,7 @@
   },
   "canonical/session.create": {
    "app": false,
-   "sha256": "b9d4f9524f4a0de0dcc337db6ea5959271d093c3dc41abd45854518f54549dae",
+   "sha256": "5563f4b0977e0a4617703bbf63f6c39f2f21eedd4b1cb6828a193e59cc83ce4a",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -6392,6 +7495,17 @@
       ],
       "default": null
      },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "hidden": {
       "default": false,
       "type": "boolean"
@@ -6493,6 +7607,17 @@
          "name"
         ],
         "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "cols": {
+      "anyOf": [
+       {
+        "type": "integer"
        },
        {
         "type": "null"
@@ -6983,6 +8108,62 @@
           }
          ]
         },
+        "cancelled_input_ids": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "terminal_input_ids": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "detached_hold": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "first_detected_at": {
+             "type": "number"
+            },
+            "check_deadline_at": {
+             "type": "number"
+            },
+            "remaining_s": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "first_detected_at",
+            "check_deadline_at",
+            "remaining_s"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
         "input_id": {
          "type": "string"
         },
@@ -7144,11 +8325,71 @@
          ],
          "default": null
         },
+        "description": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "approval_kind": {
+         "anyOf": [
+          {
+           "enum": [
+            "command",
+            "access",
+            "network",
+            "schedule",
+            "schedule_edit"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
         "edit": {
          "anyOf": [
           {
            "additionalProperties": true,
            "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "jobs": {
+         "anyOf": [
+          {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "index": {
+              "type": "integer"
+             },
+             "name": {
+              "default": "",
+              "type": "string"
+             },
+             "summary": {
+              "default": "",
+              "type": "string"
+             }
+            },
+            "required": [
+             "index"
+            ],
+            "type": "object"
+           },
+           "type": "array"
           },
           {
            "type": "null"
@@ -7182,6 +8423,73 @@
          "anyOf": [
           {
            "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "created_at": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "deadline_at": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "remaining_s": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "restored": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "why": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "effect": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "type": "object"
           },
           {
            "type": "null"
@@ -7721,6 +9029,192 @@
              }
             ],
             "default": null
+           },
+           "cache_miss": {
+            "anyOf": [
+             {
+              "additionalProperties": false,
+              "properties": {
+               "scope": {
+                "type": "string"
+               },
+               "observed": {
+                "type": "string"
+               },
+               "requests": {
+                "type": "integer"
+               },
+               "expected": {
+                "type": "integer"
+               },
+               "surprises": {
+                "type": "integer"
+               },
+               "recached_tokens": {
+                "type": "integer"
+               },
+               "written_tokens": {
+                "default": 0,
+                "type": "integer"
+               },
+               "writes_unknown": {
+                "default": 0,
+                "type": "integer"
+               },
+               "last": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "at": {
+                    "type": "number"
+                   },
+                   "kind": {
+                    "type": "string"
+                   },
+                   "cause": {
+                    "type": "string"
+                   },
+                   "confidence": {
+                    "type": "string"
+                   },
+                   "read_tokens": {
+                    "type": "integer"
+                   },
+                   "write_tokens": {
+                    "anyOf": [
+                     {
+                      "type": "integer"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null
+                   },
+                   "prompt_tokens": {
+                    "type": "integer"
+                   },
+                   "diverged_at": {
+                    "type": "string"
+                   }
+                  },
+                  "required": [
+                   "at",
+                   "kind",
+                   "cause",
+                   "confidence",
+                   "read_tokens",
+                   "prompt_tokens",
+                   "diverged_at"
+                  ],
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               },
+               "children": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "expected": {
+                    "type": "integer"
+                   },
+                   "surprises": {
+                    "type": "integer"
+                   },
+                   "written_tokens": {
+                    "type": "integer"
+                   },
+                   "last": {
+                    "anyOf": [
+                     {
+                      "additionalProperties": false,
+                      "properties": {
+                       "at": {
+                        "type": "number"
+                       },
+                       "kind": {
+                        "type": "string"
+                       },
+                       "cause": {
+                        "type": "string"
+                       },
+                       "confidence": {
+                        "type": "string"
+                       },
+                       "read_tokens": {
+                        "type": "integer"
+                       },
+                       "write_tokens": {
+                        "anyOf": [
+                         {
+                          "type": "integer"
+                         },
+                         {
+                          "type": "null"
+                         }
+                        ],
+                        "default": null
+                       },
+                       "prompt_tokens": {
+                        "type": "integer"
+                       },
+                       "diverged_at": {
+                        "type": "string"
+                       }
+                      },
+                      "required": [
+                       "at",
+                       "kind",
+                       "cause",
+                       "confidence",
+                       "read_tokens",
+                       "prompt_tokens",
+                       "diverged_at"
+                      ],
+                      "type": "object"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null
+                   }
+                  },
+                  "required": [
+                   "expected",
+                   "surprises",
+                   "written_tokens"
+                  ],
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               }
+              },
+              "required": [
+               "scope",
+               "observed",
+               "requests",
+               "expected",
+               "surprises",
+               "recached_tokens"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
            }
           },
           "type": "object"
@@ -7919,6 +9413,17 @@
         "anyOf": [
          {
           "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "title": {
+        "anyOf": [
+         {
+          "type": "string"
          },
          {
           "type": "null"
@@ -8388,6 +9893,17 @@
              ],
              "default": null
             },
+            "description": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
             "tier": {
              "anyOf": [
               {
@@ -8809,7 +10325,7 @@
   },
   "canonical/session.resume": {
    "app": false,
-   "sha256": "b8a14c87692dbd2f01451a269806df9e251445dd688c83af8a6c9e55289993f3",
+   "sha256": "95b697415bf2441e7d7780447632cd80891ee0cacc1547a36e84e2eb3b10b9a4",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -8827,6 +10343,17 @@
      "session_id": {
       "default": "",
       "type": "string"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      },
      "latest": {
       "anyOf": [
@@ -9394,6 +10921,62 @@
           }
          ]
         },
+        "cancelled_input_ids": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "terminal_input_ids": {
+         "anyOf": [
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "detached_hold": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "first_detected_at": {
+             "type": "number"
+            },
+            "check_deadline_at": {
+             "type": "number"
+            },
+            "remaining_s": {
+             "type": "number"
+            }
+           },
+           "required": [
+            "first_detected_at",
+            "check_deadline_at",
+            "remaining_s"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
         "input_id": {
          "type": "string"
         },
@@ -9555,11 +11138,71 @@
          ],
          "default": null
         },
+        "description": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "approval_kind": {
+         "anyOf": [
+          {
+           "enum": [
+            "command",
+            "access",
+            "network",
+            "schedule",
+            "schedule_edit"
+           ],
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
         "edit": {
          "anyOf": [
           {
            "additionalProperties": true,
            "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "jobs": {
+         "anyOf": [
+          {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "index": {
+              "type": "integer"
+             },
+             "name": {
+              "default": "",
+              "type": "string"
+             },
+             "summary": {
+              "default": "",
+              "type": "string"
+             }
+            },
+            "required": [
+             "index"
+            ],
+            "type": "object"
+           },
+           "type": "array"
           },
           {
            "type": "null"
@@ -9593,6 +11236,73 @@
          "anyOf": [
           {
            "type": "integer"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "created_at": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "deadline_at": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "remaining_s": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "restored": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "why": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "effect": {
+         "anyOf": [
+          {
+           "additionalProperties": true,
+           "type": "object"
           },
           {
            "type": "null"
@@ -10132,6 +11842,192 @@
              }
             ],
             "default": null
+           },
+           "cache_miss": {
+            "anyOf": [
+             {
+              "additionalProperties": false,
+              "properties": {
+               "scope": {
+                "type": "string"
+               },
+               "observed": {
+                "type": "string"
+               },
+               "requests": {
+                "type": "integer"
+               },
+               "expected": {
+                "type": "integer"
+               },
+               "surprises": {
+                "type": "integer"
+               },
+               "recached_tokens": {
+                "type": "integer"
+               },
+               "written_tokens": {
+                "default": 0,
+                "type": "integer"
+               },
+               "writes_unknown": {
+                "default": 0,
+                "type": "integer"
+               },
+               "last": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "at": {
+                    "type": "number"
+                   },
+                   "kind": {
+                    "type": "string"
+                   },
+                   "cause": {
+                    "type": "string"
+                   },
+                   "confidence": {
+                    "type": "string"
+                   },
+                   "read_tokens": {
+                    "type": "integer"
+                   },
+                   "write_tokens": {
+                    "anyOf": [
+                     {
+                      "type": "integer"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null
+                   },
+                   "prompt_tokens": {
+                    "type": "integer"
+                   },
+                   "diverged_at": {
+                    "type": "string"
+                   }
+                  },
+                  "required": [
+                   "at",
+                   "kind",
+                   "cause",
+                   "confidence",
+                   "read_tokens",
+                   "prompt_tokens",
+                   "diverged_at"
+                  ],
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               },
+               "children": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "expected": {
+                    "type": "integer"
+                   },
+                   "surprises": {
+                    "type": "integer"
+                   },
+                   "written_tokens": {
+                    "type": "integer"
+                   },
+                   "last": {
+                    "anyOf": [
+                     {
+                      "additionalProperties": false,
+                      "properties": {
+                       "at": {
+                        "type": "number"
+                       },
+                       "kind": {
+                        "type": "string"
+                       },
+                       "cause": {
+                        "type": "string"
+                       },
+                       "confidence": {
+                        "type": "string"
+                       },
+                       "read_tokens": {
+                        "type": "integer"
+                       },
+                       "write_tokens": {
+                        "anyOf": [
+                         {
+                          "type": "integer"
+                         },
+                         {
+                          "type": "null"
+                         }
+                        ],
+                        "default": null
+                       },
+                       "prompt_tokens": {
+                        "type": "integer"
+                       },
+                       "diverged_at": {
+                        "type": "string"
+                       }
+                      },
+                      "required": [
+                       "at",
+                       "kind",
+                       "cause",
+                       "confidence",
+                       "read_tokens",
+                       "prompt_tokens",
+                       "diverged_at"
+                      ],
+                      "type": "object"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null
+                   }
+                  },
+                  "required": [
+                   "expected",
+                   "surprises",
+                   "written_tokens"
+                  ],
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               }
+              },
+              "required": [
+               "scope",
+               "observed",
+               "requests",
+               "expected",
+               "surprises",
+               "recached_tokens"
+              ],
+              "type": "object"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null
            }
           },
           "type": "object"
@@ -10330,6 +12226,17 @@
         "anyOf": [
          {
           "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "title": {
+        "anyOf": [
+         {
+          "type": "string"
          },
          {
           "type": "null"
@@ -10799,6 +12706,17 @@
              ],
              "default": null
             },
+            "description": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null
+            },
             "tier": {
              "anyOf": [
               {
@@ -11220,7 +13138,7 @@
   },
   "canonical/session.list": {
    "app": false,
-   "sha256": "cc0b79c4c227b1d513e065e2c6a80860dbb7e692d8308e7c80ac90d851e77532",
+   "sha256": "0131e06bd1d3421c7fd0dccb9bac74c768a37cd9f0b3d614516a0ec9d990e04e",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -11246,6 +13164,17 @@
      "limit": {
       "default": 200,
       "type": "integer"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      },
      "include_hidden": {
       "default": false,
@@ -11302,6 +13231,9 @@
          "type": "string"
         },
         "id": {
+         "type": "string"
+        },
+        "title": {
          "type": "string"
         },
         "source": {
@@ -11662,7 +13594,7 @@
   },
   "canonical/session.interrupt": {
    "app": false,
-   "sha256": "60cbbd226c47ab78a2de930c1346c261beb5874011e6ee53d683dfa933c47a66",
+   "sha256": "b469b6cebf3f5ccf635fc06d7eb633bc74a0dbbce2951c5767712d7fc8f7b546",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -11741,6 +13673,17 @@
        "terminal"
       ],
       "type": "string"
+     },
+     "hold_stored": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      }
     },
     "required": [
@@ -11756,7 +13699,7 @@
   },
   "canonical/prompt.submit": {
    "app": false,
-   "sha256": "8f5441c5cb8ca0e5f544ae50dcb2ae4a91aa56d76fab6a8bc5ca54b47997eee2",
+   "sha256": "71efac9568bb7d4a35c19b0877950987b08f3d623e99b7d1bd44a0cf7b3a1105",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -11802,6 +13745,17 @@
      "queued": {
       "default": false,
       "type": "boolean"
+     },
+     "interrupt_admission_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      },
      "attachments": {
       "anyOf": [
@@ -11930,6 +13884,18 @@
       ],
       "default": null
      },
+     "reply_to": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "turn_author": {
       "anyOf": [
        {
@@ -11992,6 +13958,17 @@
       ],
       "default": null
      },
+     "goal_resume": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "model_override": {
       "anyOf": [
        {
@@ -12035,6 +14012,10 @@
       "default": null
      },
      "clarify_batch": {
+      "default": false,
+      "type": "boolean"
+     },
+     "observe_computer": {
       "default": false,
       "type": "boolean"
      }
@@ -12103,6 +14084,34 @@
           "type": "null"
          }
         ]
+       },
+       "cancelled_input_ids": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "terminal_input_ids": {
+        "anyOf": [
+         {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
        }
       },
       "required": [
@@ -12130,6 +14139,79 @@
       "type": "object"
      }
     ]
+   }
+  },
+  "canonical/approval.respond": {
+   "app": false,
+   "sha256": "33c9b1d267c09c518fae8fc286d5343085bc3ed6d7ae31b60712f3724df007cd",
+   "params": {
+    "additionalProperties": false,
+    "properties": {
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "execution_generation": {
+      "type": "integer"
+     },
+     "prompt_id": {
+      "type": "string"
+     },
+     "choice": {
+      "type": "string"
+     },
+     "include": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     }
+    },
+    "required": [
+     "session_id",
+     "execution_generation",
+     "prompt_id",
+     "choice"
+    ],
+    "type": "object"
+   },
+   "result": {
+    "additionalProperties": false,
+    "properties": {
+     "status": {
+      "enum": [
+       "resolved",
+       "already_resolved"
+      ],
+      "type": "string"
+     },
+     "prompt_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "prompt_id"
+    ],
+    "type": "object"
    }
   },
   "canonical/image.attach_bytes": {

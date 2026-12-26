@@ -1,6 +1,6 @@
 name: Gateway contract drift
 
-# Compares the pinned Hermes 1.0.3 OpenRPC contract (contract/v1/)
+# Compares the pinned Hermes 1.1.1 OpenRPC contract (contract/v1/)
 # with the latest upstream release. See scripts/contract/openrpc.py.
 
 on:

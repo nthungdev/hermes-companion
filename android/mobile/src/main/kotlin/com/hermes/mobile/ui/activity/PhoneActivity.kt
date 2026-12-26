@@ -62,6 +62,8 @@ data class ObservedApproval(
     /** A decision from this client is on its way to the gateway. */
     val sending: Boolean,
     val block: DecisionBlock?,
+    /** The answers the gateway offers. A kind of request this app does not know offers only a decline. */
+    val decisions: Set<ApprovalDecision> = ApprovalDecision.entries.toSet(),
 ) {
     val actionable: Boolean get() = status == RequestStatus.OPEN && !sending && block == null
 }

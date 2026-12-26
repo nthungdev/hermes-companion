@@ -1,6 +1,8 @@
 package com.hermes.watch.protocol.gateway.v1
 
 import com.hermes.watch.protocol.ApprovalDecision
+import com.hermes.watch.protocol.ApprovalJob
+import com.hermes.watch.protocol.ApprovalPromptEvent
 import com.hermes.watch.protocol.AttachmentRules
 import com.hermes.watch.protocol.DialectHandshake
 import com.hermes.watch.protocol.GatewayDialect
@@ -14,6 +16,7 @@ import com.hermes.watch.protocol.GatewayRoutine
 import com.hermes.watch.protocol.GatewaySkill
 import com.hermes.watch.protocol.OpenRequest
 import com.hermes.watch.protocol.ProjectSession
+import com.hermes.watch.protocol.PromptRef
 import com.hermes.watch.protocol.ReplayCheckpoint
 import com.hermes.watch.protocol.SessionConnectorStatus
 import com.hermes.watch.protocol.ReplayPage
@@ -43,7 +46,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
 
 /**
- * The Hermes 1.0.x gateway contract, as pinned in `contract/v1/openrpc-pinned.json`:
+ * The `hermes-gateway-v1` contract of Hermes 1.0.3 to 1.1.1, as pinned in `contract/v1/`:
  *
  * - Every notification is `method: "event"` with `params: {type, session_id, seq, payload}`.
  *   `gateway.ready` carries no `session_id` or `seq`.
@@ -59,10 +62,19 @@ import java.util.Base64
  *   `submission_id`, `session.interrupt` the session's `execution_generation`, and a session must be
  *   resumed on the connection before it takes a prompt.
  * - Approvals are `approval` server requests answered with `{choice}`. `approval.cancelled` and
- *   `request.cancel` withdraw them.
+ *   `request.cancel` withdraw them. A session authority sends `approval.request` and `approval.settled`
+ *   events instead, lists open prompts in `session.resume`, and takes the answer as `approval.respond`.
+ * - Since 1.1.0 an approval can also ask about scheduled jobs. An allow must name the jobs it keeps.
  */
 internal object V1Dialect : GatewayDialect {
     private val json = JsonRpcCodec.json
+
+    private const val KIND_COMMAND = "command"
+    private const val KIND_SCHEDULE = "schedule"
+    private const val KIND_SCHEDULE_EDIT = "schedule_edit"
+
+    /** The approval kinds of 1.1.1. Any other can only be declined, because this app cannot say what it allows. */
+    private val KNOWN_KINDS = setOf(KIND_COMMAND, "access", "network", KIND_SCHEDULE, KIND_SCHEDULE_EDIT)
 
     private const val MAX_SKILL_TEXT = 200
     private const val MAX_CONNECTOR_NAME = 64
@@ -511,9 +523,11 @@ internal object V1Dialect : GatewayDialect {
             events = replay.events.map { it.toWire() },
             latestSeq = replay.latestSeq,
             truncated = replay.truncated,
-            epoch = replay.epoch,
-            // 1.0.3 has one gateway-wide epoch and no per-session one.
+            // The older dispatcher has one gateway-wide epoch. A session authority has one per session, which
+            // the transport keeps apart: the rest of the app compares epochs with the one in `gateway.ready`.
+            epoch = replay.epoch.takeIf { replay.replayEpoch == null },
             replayEpoch = null,
+            streamEpoch = replay.replayEpoch,
             openRequests = replay.openRequests.map { OpenRequest(it.id, it.method, it.params) },
         )
     }
@@ -577,28 +591,131 @@ internal object V1Dialect : GatewayDialect {
     override fun isApprovalRequest(method: String): Boolean = method == V1Names.APPROVAL
 
     override fun decodeApprovalRequest(rpcId: JsonElement, params: JsonElement?): WireApproval {
-        val p = params?.let { decodeOrNull(ApprovalParams.serializer(), it) } ?: ApprovalParams()
-        val summary = p.command?.takeIf { it.isNotBlank() }
-            ?: p.description?.takeIf { it.isNotBlank() }
+        val p = params?.let { decodeOrNull(ApprovalParams.serializer(), it) }
+        return wireApproval(
+            requestId = p?.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString(),
+            params = p,
+            kind = p?.kind,
+            raw = params ?: JsonNull,
+        )
+    }
+
+    /** [params] is null when the request could not be read. */
+    private fun wireApproval(requestId: String, params: ApprovalParams?, kind: String?, raw: JsonElement): WireApproval {
+        val p = params ?: ApprovalParams()
+        val scheduling = kind == KIND_SCHEDULE || kind == KIND_SCHEDULE_EDIT
+        // A scheduling card's command is a label such as `<cronjob_manage> (...)`; its description names the jobs.
+        val text = if (scheduling) listOf(p.description, p.command) else listOf(p.command, p.description)
+        val summary = text.firstOrNull { !it.isNullOrBlank() }
             ?: p.label?.takeIf { it.isNotBlank() }
             ?: listOfNotNull(p.access?.takeIf { it.isNotBlank() }, p.path?.takeIf { it.isNotBlank() })
                 .joinToString(" ").takeIf { it.isNotBlank() }
             ?: p.host?.takeIf { it.isNotBlank() }
             ?: p.toolName?.takeIf { it.isNotBlank() }
             ?: "Tool action"
+        val jobs = jobs(p.jobs)
+        val effect = effect(p.effect)
+        val readable = params != null && jobs != null && effect != null && (kind == null || kind in KNOWN_KINDS)
+        // Whatever an allow would cover is in the summary, so it is on screen before the user answers.
+        val unnamed = jobs.orEmpty().filter { it.summary.ifBlank { it.name } !in summary }
         return WireApproval(
-            requestId = p.requestId ?: (rpcId as? JsonPrimitive)?.contentOrNull ?: rpcId.toString(),
+            requestId = requestId,
             sessionId = p.sessionId,
             // 1.0.3 approvals carry no turn id; the transport uses the turn in flight.
             turnId = null,
-            toolName = p.toolName ?: p.kind ?: "tool",
-            summary = summary,
-            argumentsJson = HermesEventMapper.prettyJson(params ?: JsonNull),
+            toolName = when (kind) {
+                KIND_SCHEDULE -> "scheduled job"
+                KIND_SCHEDULE_EDIT -> "scheduled job change"
+                else -> p.toolName ?: kind.takeUnless { it == KIND_COMMAND }
+            },
+            summary = (listOf(summary) + unnamed.map { "${it.index}. ${it.summary.ifBlank { it.name }}" } + effect.orEmpty())
+                .joinToString("\n"),
+            argumentsJson = HermesEventMapper.prettyJson(raw),
+            decisions = if (readable) decisions(p) else setOf(ApprovalDecision.DECLINE),
+            jobs = jobs.orEmpty(),
         )
     }
 
-    override fun approvalResult(decision: ApprovalDecision): JsonElement =
-        encode(ApprovalResult.serializer(), ApprovalResult(decision.toChoice()))
+    /** Declining is always possible. The rest must be offered; without `choices` the gateway's own defaults apply. */
+    private fun decisions(p: ApprovalParams): Set<ApprovalDecision> {
+        val choices = p.choices
+            ?: if (p.smartDenied == true || p.allowSession == false) listOf("once") else listOf("once", "session")
+        return ApprovalDecision.entries.filter { it == ApprovalDecision.DECLINE || it.toChoice() in choices }.toSet()
+    }
+
+    /** Null when a row is not one this app can show and number. */
+    private fun jobs(value: JsonElement?): List<ApprovalJob>? {
+        if (value == null || value == JsonNull) return emptyList()
+        val rows = (value as? JsonArray)?.map { row ->
+            val job = decodeOrNull(ApprovalJobRow.serializer(), row) ?: return null
+            if (job.name.isBlank() && job.summary.isBlank()) return null
+            ApprovalJob(job.index, job.name, job.summary)
+        } ?: return null
+        return rows.takeIf { it.distinctBy(ApprovalJob::index).size == it.size }
+    }
+
+    /** Who a connector call reaches, one line per fact, or null when it cannot be read. */
+    private fun effect(value: JsonElement?): List<String>? {
+        if (value == null || value == JsonNull) return emptyList()
+        val e = decodeOrNull(ApprovalEffect.serializer(), value) ?: return null
+        return listOfNotNull(
+            "Action: ${e.action}" + if (e.reversible == false) " (cannot be undone)" else "",
+            e.recipients.takeIf { it.isNotEmpty() }?.let { "To: ${it.joinToString()}" },
+            e.account?.takeIf { it.isNotBlank() }?.let { "Account: $it" },
+            e.unreadable.takeIf { it.isNotEmpty() }?.let { "The gateway could not read: ${it.joinToString()}" },
+        )
+    }
+
+    override fun approvalResult(decision: ApprovalDecision, jobs: List<ApprovalJob>): JsonElement =
+        encode(ApprovalResult.serializer(), ApprovalResult(decision.toChoice(), include(decision, jobs)))
+
+    private fun include(decision: ApprovalDecision, jobs: List<ApprovalJob>): List<Int>? =
+        jobs.map(ApprovalJob::index).takeIf { it.isNotEmpty() && decision != ApprovalDecision.DECLINE }
+
+    override fun approvalPrompt(event: WireTurnEvent): ApprovalPromptEvent? {
+        val payload = event.data ?: return null
+        return when (event.type) {
+            V1Names.APPROVAL_REQUEST -> openedPrompt(payload)
+            V1Names.APPROVAL_SETTLED ->
+                decodeOrNull(ApprovalSettledPayload.serializer(), payload)?.let { ApprovalPromptEvent.Settled(it.promptId) }
+            else -> null
+        }
+    }
+
+    override fun openApprovalPrompts(result: JsonElement?): List<ApprovalPromptEvent.Opened> =
+        result?.let { decodeOrNull(SessionResumePrompts.serializer(), it) }?.prompts.orEmpty().mapNotNull(::openedPrompt)
+
+    /** Null for another kind of prompt, such as a question, and for one that cannot be answered by id. */
+    private fun openedPrompt(payload: JsonObject): ApprovalPromptEvent.Opened? {
+        val prompt = decodeOrNull(ApprovalPromptPayload.serializer(), payload)
+            ?.takeIf { it.kind == V1Names.APPROVAL && it.promptId.isNotBlank() } ?: return null
+        return ApprovalPromptEvent.Opened(
+            PromptRef(prompt.promptId, prompt.executionGeneration),
+            wireApproval(prompt.promptId, decodeOrNull(ApprovalParams.serializer(), payload), prompt.approvalKind, payload),
+        )
+    }
+
+    override fun answerPrompt(
+        sessionId: String,
+        prompt: PromptRef,
+        decision: ApprovalDecision,
+        jobs: List<ApprovalJob>,
+    ) = RpcCall(
+        V1Names.APPROVAL_RESPOND,
+        encode(
+            PromptApprovalParams.serializer(),
+            PromptApprovalParams(
+                sessionId, prompt.executionGeneration, prompt.promptId, decision.toChoice(), include(decision, jobs),
+            ),
+        ),
+    )
+
+    override fun decodePromptAnswer(result: JsonElement?): Boolean =
+        when (decodeResult(V1Names.APPROVAL_RESPOND, PromptApprovalResult.serializer(), result).status) {
+            "resolved" -> true
+            "already_resolved" -> false
+            else -> throw malformed(V1Names.APPROVAL_RESPOND)
+        }
 
     private fun ApprovalDecision.toChoice(): String = when (this) {
         ApprovalDecision.ALLOW_ONCE -> "once"
@@ -626,7 +743,9 @@ internal object V1Dialect : GatewayDialect {
     }
 
     private fun EventEnvelope.toWire() =
-        WireTurnEvent(sessionId, payload?.str("turn_id"), seq, replayEpoch = null, type = type, data = payload)
+        WireTurnEvent(
+            sessionId, payload?.str("turn_id"), seq, replayEpoch = null, type = type, data = payload, streamEpoch = replayEpoch,
+        )
 
     private const val STATUS_ERROR = "error"
     private const val STATUS_INTERRUPTED = "interrupted"

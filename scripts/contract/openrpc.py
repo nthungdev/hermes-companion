@@ -5,14 +5,15 @@ The app talks to `/api/ws` with the `hermes-gateway-v1` JSON-RPC contract. Upstr
 `apps/shared/src/gateway-contract.openrpc.json` in NousResearch/hermes-agent. The pinned copy in
 `contract/v1/openrpc-pinned.json` holds every name in the contract
 and the resolved schema of each watched name: the names the app uses, and the names the `v1` dialect
-will use. The JVM test `ContractFixturesTest` validates the recorded fixtures against those schemas.
+will use. `contract/v1/openrpc-minimum.json` has the same format for the oldest gateway the app supports.
+The JVM test `ContractFixturesTest` validates the recorded fixtures against those schemas.
 
 Subcommands:
 
-  pin    Download the contract at --ref (a tag) and rewrite the pinned file.
+  pin    Download the contract at --ref (a tag) and rewrite the pinned file, or the minimum with --minimum.
   drift  Compare the pinned file with the contract at --ref, or the latest release when omitted.
          A watched name that is missing upstream or whose schema changed is drift. A change that
-         only adds optional properties or the supported prompt cancellation status is compatible.
+         only adds optional properties is compatible.
 
 Drift mode (--mode, or the CONTRACT_DRIFT_MODE environment variable):
 
@@ -26,7 +27,6 @@ GitHub outage cannot fail the build. Only the Python standard library is used.
 from __future__ import annotations
 
 import argparse
-import copy
 import hashlib
 import json
 import os
@@ -39,6 +39,7 @@ REPO = "NousResearch/hermes-agent"
 CONTRACT_PATH = "apps/shared/src/gateway-contract.openrpc.json"
 ROOT = Path(__file__).resolve().parents[2]
 PINNED = ROOT / "contract/v1/openrpc-pinned.json"
+MINIMUM = ROOT / "contract/v1/openrpc-minimum.json"
 
 # Contract sections, keyed by the short prefix used in watched names.
 SECTIONS = {
@@ -91,6 +92,7 @@ WATCHED_AUTHORITY = [
     "canonical/session.events.since",
     "canonical/session.interrupt",
     "canonical/prompt.submit",
+    "canonical/approval.respond",
     "canonical/image.attach_bytes",
 ]
 
@@ -126,14 +128,19 @@ def fetch_contract(ref: str) -> bytes:
 
 
 def resolve(schema, components: dict, stack: tuple = ()):
-    """Inline every `$ref` and drop `title` and `description`, which carry no wire meaning."""
+    """Inline every `$ref` and drop the `title` and `description` keywords, which carry no wire meaning.
+    A property that has one of those names is part of the wire shape and stays."""
     if isinstance(schema, dict):
         if "$ref" in schema:
             name = schema["$ref"].rsplit("/", 1)[-1]
             if name in stack:
                 return {"$ref": name}
             return resolve(components[name], components, stack + (name,))
-        return {k: resolve(v, components, stack) for k, v in schema.items() if k not in ("title", "description")}
+        return {
+            k: {name: resolve(p, components, stack) for name, p in v.items()}
+            if k == "properties" and isinstance(v, dict) else resolve(v, components, stack)
+            for k, v in schema.items() if k not in ("title", "description")
+        }
     if isinstance(schema, list):
         return [resolve(v, components, stack) for v in schema]
     return schema
@@ -181,22 +188,7 @@ def without_added_optionals(new, old):
     return new
 
 
-def adds_prompt_cancellation(key: str, old: dict, new: dict) -> bool:
-    """V1Dialect handles the 1.0.8 cancellation before message.start. Check the whole method."""
-    if key != "method/prompt.submit":
-        return False
-    expected = copy.deepcopy(old)
-    try:
-        statuses = expected["result"]["properties"]["status"]["anyOf"][0]["enum"]
-    except (KeyError, IndexError, TypeError):
-        return False
-    if statuses != ["streaming", "queued", "steered", "redirected"]:
-        return False
-    statuses.append("cancelled")
-    return digest(new) == digest(expected)
-
-
-def pin(ref: str) -> None:
+def pin(ref: str, target: Path) -> None:
     raw = fetch_contract(ref)
     contract = json.loads(raw)
     watched = {}
@@ -217,9 +209,9 @@ def pin(ref: str) -> None:
         "names": {SECTIONS[section]: sorted(entries(contract, section)) for section in SECTIONS},
         "watched": watched,
     }
-    PINNED.parent.mkdir(parents=True, exist_ok=True)
-    PINNED.write_text(json.dumps(pinned, indent=1, sort_keys=False) + "\n")
-    print(f"Pinned {len(watched)} watched names from {REPO}@{ref} to {PINNED.relative_to(ROOT)}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(pinned, indent=1, sort_keys=False) + "\n")
+    print(f"Pinned {len(watched)} watched names from {REPO}@{ref} to {target.relative_to(ROOT)}")
 
 
 def drift(ref: str | None, mode: str, source_file: str | None) -> int:
@@ -256,8 +248,6 @@ def drift(ref: str | None, mode: str, source_file: str | None) -> int:
             normalized = without_added_optionals(schema, old)
             if digest(normalized) == digest(old):
                 additive.append(f"{key} ({use}) added optional fields to its {parts} schema")
-            elif adds_prompt_cancellation(key, old, normalized):
-                additive.append(f"{key} ({use}) now supports the cancelled result status")
             else:
                 problems.append(f"{key} ({use}) changed its {parts} schema")
 
@@ -287,7 +277,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("pin", help="rewrite the pinned contract from a tag")
-    p.add_argument("--ref", required=True, help="upstream tag, for example v1.0.3")
+    p.add_argument("--ref", required=True, help="upstream tag, for example v1.1.1")
+    p.add_argument("--minimum", action="store_true", help="write the oldest supported gateway's file instead")
     d = sub.add_parser("drift", help="compare the pinned contract with upstream")
     d.add_argument("--ref", help="upstream tag or branch; default: the latest release")
     d.add_argument("--mode", choices=["warn", "fail"], default=os.environ.get("CONTRACT_DRIFT_MODE", "warn"))
@@ -296,7 +287,7 @@ def main() -> int:
     if args.command == "drift" and args.mode not in ("warn", "fail"):
         parser.error(f"CONTRACT_DRIFT_MODE must be warn or fail, not {args.mode!r}")
     if args.command == "pin":
-        pin(args.ref)
+        pin(args.ref, MINIMUM if args.minimum else PINNED)
         return 0
     return drift(args.ref, args.mode, args.source_file)
 

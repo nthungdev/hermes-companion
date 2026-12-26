@@ -56,6 +56,9 @@ class FakeGateway {
     /** The `execution_generation` the authority reports in create, resume and prompt results. */
     @Volatile var executionGeneration = 7
 
+    /** When set, numbered events carry it as `replay_epoch`: an authority's own epoch for the session. */
+    @Volatile var streamEpoch: String? = null
+
     private val subscriptions = java.util.concurrent.ConcurrentHashMap<WebSocket, MutableSet<String>>()
 
     /** What `runtime.describe` lists. 1.0.3 reports no version over the socket. */
@@ -188,10 +191,11 @@ class FakeGateway {
                 session !in mine -> refuse(4003, "permission_denied")
                 else -> false
             }
+            "approval.respond" -> if (method in rpcHandlers) false else answerPrompt(ws, frame, ::refuse)
             "session.interrupt" -> if ("execution_generation" !in params) refuse(4001, "invalid_params") else false
             "session.resume" -> {
                 session?.let(mine::add)
-                if (method !in rpcHandlers) reply(ws, frame, """{"session_id":"$session","execution_generation":$executionGeneration}""")
+                if (method !in rpcHandlers) reply(ws, frame, """{"session_id":"$session","execution_generation":$executionGeneration,"prompts":${JsonArray(openPrompts.values.toList())}}""")
                 method !in rpcHandlers
             }
             else -> false
@@ -225,7 +229,7 @@ class FakeGateway {
     /** Sends any `event` notification; [seq] is left out when null, as `gateway.ready` does. */
     fun event(ws: WebSocket, type: String, payload: String, session: String? = "s1", seq: Long? = null) {
         val sessionField = session?.let { ""","session_id":"$it"""" }.orEmpty()
-        val seqField = seq?.let { ""","seq":$it""" }.orEmpty()
+        val seqField = seq?.let { ""","seq":$it""" + streamEpoch?.let { e -> ""","replay_epoch":"$e"""" }.orEmpty() }.orEmpty()
         ws.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type"$sessionField$seqField,"payload":$payload}}""")
     }
 
@@ -236,6 +240,59 @@ class FakeGateway {
                 """"session_id":"s1","tool_name":"terminal","command":"rm $requestId","description":"Remove $requestId",""" +
                 """"choices":["once","session","always","deny"]}}""",
         )
+    }
+
+    /**
+     * An authority's `approval.request` event, as recorded from [version]. `approval.respond` then gets the
+     * authority's checks: the choice must be offered, and since 1.1.0 an allow of a card with jobs must name them.
+     */
+    fun approvalPrompt(ws: WebSocket, seq: Long, promptId: String, file: String = "prompt-command", version: String = "1.1.1") {
+        event(ws, "approval.request", queuePrompt(promptId, file, version).toString(), seq = seq)
+    }
+
+    /** Opens a prompt without telling any socket. */
+    fun queuePrompt(promptId: String, file: String = "prompt-command", version: String = "1.1.1"): JsonObject =
+        JsonObject(recordedPrompt(file, version) + ("prompt_id" to JsonPrimitive(promptId))).also { openPrompts[promptId] = it }
+
+    fun settlePrompt(ws: WebSocket, seq: Long, promptId: String) {
+        openPrompts -= promptId
+        event(ws, "approval.settled", """{"prompt_id":"$promptId","execution_generation":1}""", seq = seq)
+    }
+
+    /** The prompts still open, which a `session.resume` result lists. */
+    val openPrompts = java.util.concurrent.ConcurrentHashMap<String, JsonObject>()
+
+    /** Every accepted `approval.respond`, in order. */
+    val answers = CopyOnWriteArrayList<JsonObject>()
+
+    /** Runs after an answer is accepted and before its reply, as when 1.1.1 sends the settle event first. */
+    @Volatile var beforeAnswerReply: ((WebSocket, String) -> Unit)? = null
+
+    private fun recordedPrompt(file: String, version: String): JsonObject =
+        com.hermes.watch.protocol.contract.ContractFixtures("v1").json("approvals/$version/$file.json")
+            .jsonObject["params"]!!.jsonObject["payload"]!!.jsonObject
+
+    private fun answerPrompt(ws: WebSocket, frame: JsonObject, refuse: (Int, String) -> Boolean): Boolean {
+        val params = frame["params"]!!.jsonObject
+        fun text(key: String) = (params[key] as? JsonPrimitive)?.contentOrNull
+        val id = text("prompt_id").orEmpty()
+        val prompt = openPrompts[id]
+        if (prompt == null) {
+            reply(ws, frame, """{"status":"already_resolved","prompt_id":"$id"}""")
+            return true
+        }
+        val jobs = (prompt["jobs"] as? JsonArray)?.map { it.jsonObject["index"]!! }
+        val include = params["include"] as? JsonArray
+        val known = setOf("session_id", "execution_generation", "prompt_id", "choice", "include")
+        val valid = (params.keys - known).isEmpty() && text("execution_generation") == "1" &&
+            JsonPrimitive(text("choice")) in prompt["choices"] as JsonArray &&
+            if (jobs == null) include == null else text("choice") == "deny" || include != null && jobs.containsAll(include)
+        if (!valid) return refuse(4001, "invalid_params")
+        openPrompts -= id
+        answers += params
+        beforeAnswerReply?.invoke(ws, id)
+        reply(ws, frame, """{"status":"resolved","prompt_id":"$id"}""")
+        return true
     }
 
     /** Waits for the next client frame matching [predicate], remembering skipped frames. */

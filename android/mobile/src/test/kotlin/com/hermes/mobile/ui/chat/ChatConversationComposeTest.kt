@@ -47,6 +47,7 @@ import com.hermes.mobile.ui.activity.ToolOutcome
 import com.hermes.mobile.ui.theme.AppearanceSettings
 import com.hermes.mobile.ui.theme.ChatTextSize
 import com.hermes.mobile.ui.theme.HermesTheme
+import com.hermes.mobile.ui.theme.LocalHermesRoles
 import com.hermes.mobile.ui.theme.ThemeMode
 import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ConnectionState
@@ -319,6 +320,30 @@ class ChatConversationComposeTest {
         )
         rule.onAllNodesWithTag("approval-allow-once").assertCountEquals(0)
         rule.onNodeWithText("Reconnect to review", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun observedApprovalShowsOnlyTheAnswersTheGatewayOffers() {
+        var decisions by mutableStateOf(setOf(ApprovalDecision.ALLOW_ONCE, ApprovalDecision.DECLINE))
+        rule.setContent {
+            HermesTheme(settings = AppearanceSettings(mode = ThemeMode.DARK)) {
+                ObservedApprovalCard(
+                    approval = FakePhoneActivity.approval(RequestKey("home", "s-1", "req-1"), decisions = decisions),
+                    toolOutcome = ToolOutcome.NONE,
+                    detailsExpanded = false,
+                    roles = LocalHermesRoles.current,
+                    onDecide = { _, _ -> },
+                    onToggleDetails = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("approval-allow-once").assertIsDisplayed()
+        rule.onAllNodesWithTag("approval-always-allow").assertCountEquals(0)
+
+        decisions = setOf(ApprovalDecision.DECLINE)
+        rule.onAllNodesWithTag("approval-allow-once").assertCountEquals(0)
+        rule.onNodeWithTag("approval-decline").assertIsDisplayed()
+        rule.onNodeWithText(DECLINE_ONLY_NOTE).assertIsDisplayed()
     }
 
     @Test

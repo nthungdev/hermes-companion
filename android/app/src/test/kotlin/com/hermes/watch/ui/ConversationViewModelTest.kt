@@ -200,6 +200,28 @@ class ConversationViewModelTest {
     }
 
     @Test
+    fun voiceAnswer_thatIsNotOfferedIsNotSent() = runTest {
+        val h = harness(
+            speechScripts = listOf(
+                listOf(SpeechEvent.Final("Check homelab")),
+                listOf(SpeechEvent.Final("always")),
+            ),
+        )
+        advanceUntilIdle()
+        val pending = h.vm.state.value.pendingApproval!!
+        val narrowed = pending.copy(requestId = "narrow", decisions = setOf(ApprovalDecision.ALLOW_ONCE, ApprovalDecision.DECLINE))
+        h.client.inject(TurnEvent.ApprovalRequested(pending.sessionId, pending.turnId, narrowed))
+        advanceUntilIdle()
+        h.vm.listenForApprovalAnswer("narrow")
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Any>(), h.client.approvalResponses)
+        assertEquals("narrow", h.vm.state.value.pendingApproval?.requestId)
+        assertEquals(ConversationViewModel.ANSWER_NOT_OFFERED, h.vm.state.value.statusLine)
+        h.close()
+    }
+
+    @Test
     fun voiceAnswer_yesMapsToAllowOnce() = runTest {
         val h = harness(
             speechScripts = listOf(

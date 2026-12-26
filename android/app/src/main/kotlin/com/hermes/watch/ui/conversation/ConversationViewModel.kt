@@ -699,6 +699,11 @@ class ConversationViewModel(
             dismissApproval()
             return
         }
+        if (decision !in request.decisions) {
+            // Reached by voice: the buttons show only what the gateway offers.
+            _state.update { it.copy(statusLine = ANSWER_NOT_OFFERED) }
+            return
+        }
         val connState = connection.state.value
         if (approvalArrivedWhileConnected && (connState !is ConnectionState.Connected || !connState.approvalsSupported)) {
             markApprovalStale(request, ApprovalStaleReason.DISCONNECTED, ApprovalStaleReason.DISCONNECTED.badgeText)
@@ -836,6 +841,7 @@ class ConversationViewModel(
     companion object {
         const val APPROVAL_EXPIRED = "Approval expired"
         const val SAY_YES_NO = "Say yes, always, or no"
+        const val ANSWER_NOT_OFFERED = "That answer isn't offered. Use a button."
         const val LISTENING_CANCELLED = "Listening cancelled"
         private const val MAX_LEVELS = 28
         private const val TITLE_LENGTH = 40

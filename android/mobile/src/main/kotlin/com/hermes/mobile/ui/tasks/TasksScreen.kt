@@ -73,6 +73,7 @@ import com.hermes.mobile.ui.activity.PhoneActivity
 import com.hermes.mobile.ui.activity.RequestKey
 import com.hermes.mobile.ui.activity.RequestStatus
 import com.hermes.mobile.ui.activity.ToolOutcome
+import com.hermes.mobile.ui.chat.DECLINE_ONLY_NOTE
 import com.hermes.mobile.ui.activity.UnavailableReason
 import com.hermes.mobile.ui.adaptive.ReadableWidth
 import com.hermes.mobile.ui.adaptive.readableWidth
@@ -811,17 +812,19 @@ private fun TaskApprovalReviewDialog(
                     ) {
                         Text(text = "Decline", style = roles.typography.label)
                     }
-                    Button(
-                        onClick = { onDecide(ApprovalDecision.ALLOW_ONCE) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = roles.action,
-                            contentColor = roles.onAction,
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = roles.controls.target)
-                            .testTag("task-approval-allow-once"),
-                    ) {
-                        Text(text = "Allow once", style = roles.typography.label)
+                    if (ApprovalDecision.ALLOW_ONCE in approval.decisions) {
+                        Button(
+                            onClick = { onDecide(ApprovalDecision.ALLOW_ONCE) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = roles.action,
+                                contentColor = roles.onAction,
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = roles.controls.target)
+                                .testTag("task-approval-allow-once"),
+                        ) {
+                            Text(text = "Allow once", style = roles.typography.label)
+                        }
                     }
                 }
                 TextButton(
@@ -854,6 +857,7 @@ private fun reviewOutcomeNote(approval: ObservedApproval, outcome: ToolOutcome):
         "Read-only in HTTP mode. Connect over WebSocket RPC to answer."
     approval.status == RequestStatus.OPEN && approval.block == DecisionBlock.RECONCILING ->
         "Waiting for the gateway to confirm whether this request is still open."
+    approval.status == RequestStatus.OPEN && ApprovalDecision.ALLOW_ONCE !in approval.decisions -> DECLINE_ONLY_NOTE
     approval.status == RequestStatus.WITHDRAWN ->
         "Withdrawn without a decision from this device. Retained for inspection."
     approval.status == RequestStatus.CANCELLED ->

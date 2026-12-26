@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"srq-0a1b2c3d4e5f","method":"approval","params":{"session_id":"sess-fixture-1","command":"rm -rf /tmp/build","pattern_key":"delete in root path","pattern_keys":["delete in root path"],"description":"delete in root path","allow_permanent":true,"allow_session":true,"request_id":"apr-fixture-1","timeout_s":90,"choices":["once","session","always","deny"]}}

@@ -14,9 +14,10 @@ import kotlinx.serialization.json.longOrNull
 
 /**
  * Reads the recorded contract under `contract/<dialect>/`: the pinned OpenRPC
- * subset written by `scripts/contract/openrpc.py pin`, and the fixtures beside it.
+ * subset written by `scripts/contract/openrpc.py pin`, and the fixtures beside it. [openrpc] picks the
+ * pinned contract or the one of the oldest supported gateway.
  */
-internal class ContractFixtures(private val dialect: String) {
+internal class ContractFixtures(private val dialect: String, private val openrpc: String = "openrpc-pinned.json") {
     fun text(path: String): String {
         val resource = "/contract/$dialect/$path"
         val stream = ContractFixtures::class.java.getResourceAsStream(resource)
@@ -30,11 +31,11 @@ internal class ContractFixtures(private val dialect: String) {
     fun frames(path: String): List<JsonObject> =
         text(path).lineSequence().filter { it.isNotBlank() }.map { Json.parseToJsonElement(it).jsonObject }.toList()
 
-    val pinned: JsonObject by lazy { json("openrpc-pinned.json").jsonObject }
+    val pinned: JsonObject by lazy { json(openrpc).jsonObject }
 
     /** Contract names by section (`methods`, `x-canonical-methods`, `x-server-requests`, `x-notifications`). */
     fun names(section: String): Set<String> {
-        val names = pinned["names"]?.jsonObject?.get(section) ?: error("openrpc-pinned.json has no names.$section")
+        val names = pinned["names"]?.jsonObject?.get(section) ?: error("$openrpc has no names.$section")
         return names.jsonArray.map { it.jsonPrimitive.content }.toSet()
     }
 
@@ -43,7 +44,7 @@ internal class ContractFixtures(private val dialect: String) {
 
     /** The resolved schema of a watched name, such as `method/session.list`, and [part] `params` or `result`. */
     fun schema(key: String, part: String): JsonElement {
-        val watched = pinned["watched"]!!.jsonObject[key] ?: error("$key is not watched in openrpc-pinned.json")
+        val watched = pinned["watched"]!!.jsonObject[key] ?: error("$key is not watched in $openrpc")
         return watched.jsonObject[part] ?: error("$key has no $part schema")
     }
 

@@ -82,12 +82,12 @@ class VersionGateTest {
 
     @Test
     fun newerPatchConnectsWithWarning() = runBlocking {
-        gateway.serveStatus("1.0.5", authFlows = listOf("cookie"))
+        gateway.serveStatus("1.1.5", authFlows = listOf("cookie"))
 
         val connected = client.connect(config()).getOrThrow()
 
-        assertEquals(GatewayCompatibility.Newer("1.0.5"), connected.compatibility)
-        assertTrue(connected.warning!!.contains("1.0.5"))
+        assertEquals(GatewayCompatibility.Newer("1.1.5"), connected.compatibility)
+        assertTrue(connected.warning!!.contains("1.1.5"))
         assertFalse(connected.features.has(GatewayFeature.NATIVE_PKCE))
     }
 
@@ -98,7 +98,7 @@ class VersionGateTest {
         val connected = client.connect(config()).getOrThrow()
 
         assertEquals(GatewayCompatibility.Newer("1.99.0"), connected.compatibility)
-        assertTrue(connected.warning!!.contains("newer than 1.0.3"))
+        assertTrue(connected.warning!!.contains("newer than 1.1.1"))
     }
 
     @Test
@@ -199,7 +199,7 @@ class VersionGateTest {
 
     @Test
     fun reconnectKeepsTheGateResult() = runBlocking {
-        gateway.serveStatus("1.0.5")
+        gateway.serveStatus("1.1.5")
         client.connect(config()).getOrThrow()
         val first = gateway.awaitSocket()
         val states = Collections.synchronizedList(mutableListOf<ConnectionState>())
@@ -210,7 +210,7 @@ class VersionGateTest {
         val again = client.connectionState.awaitFirst { it is ConnectionState.Connected } as ConnectionState.Connected
         watcher.cancel()
 
-        assertEquals(GatewayCompatibility.Newer("1.0.5"), again.compatibility)
+        assertEquals(GatewayCompatibility.Newer("1.1.5"), again.compatibility)
         assertTrue(again.features.has(GatewayFeature.NATIVE_PKCE))
     }
 
@@ -226,12 +226,12 @@ class VersionGateTest {
         assertTrue(refused.message.contains("not supported"))
         assertNull(refused.warning)
 
-        gateway.serveStatus("1.0.5")
+        gateway.serveStatus("1.1.5")
         val warned = client.healthCheck(config())
 
         assertTrue(warned.ok)
-        assertEquals("1.0.5", warned.serverVersion)
-        assertTrue(warned.warning!!.contains("1.0.5"))
+        assertEquals("1.1.5", warned.serverVersion)
+        assertTrue(warned.warning!!.contains("1.1.5"))
         // A health check never changes the connection state.
         assertEquals(ConnectionState.Disconnected, client.connectionState.value)
     }

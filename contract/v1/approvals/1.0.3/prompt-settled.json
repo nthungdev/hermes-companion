@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","method":"event","params":{"authority_epoch":1,"execution_generation":1,"admission_id":"adm-fixture-1","type":"approval.settled","session_id":"sess-fixture-1","payload":{"prompt_id":"apr-fixture-1","execution_generation":1},"replay_epoch":"epoch-fixture","seq":12}}

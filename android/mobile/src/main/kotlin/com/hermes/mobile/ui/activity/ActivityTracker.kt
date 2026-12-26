@@ -402,6 +402,7 @@ internal class ActivityTracker(initialProfileId: String = RequestKey.LOCAL_PROFI
                     decision = it.decision,
                     sending = it.sending,
                     block = if (it.status == RequestStatus.OPEN) blockOf(it) else null,
+                    decisions = it.raw.decisions,
                 )
             }
             ObservedActivity(

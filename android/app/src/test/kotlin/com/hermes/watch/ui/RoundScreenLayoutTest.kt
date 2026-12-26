@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -55,6 +56,7 @@ import com.hermes.watch.ui.settings.SettingsTags
 import com.hermes.watch.ui.settings.SettingsUiState
 import com.hermes.watch.ui.theme.HermesTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -393,6 +395,56 @@ abstract class RoundScreenLayoutTestBase(
         if (fontScale <= 1.0f) {
             assertTextInsideCircleWhileScrolling("approval-stack", listOf("Decline", "Allow", "Always allow", "Details"))
         }
+    }
+
+    @Test
+    fun approval_scheduledJobsAreListedInFull() {
+        val jobs = (1..3).joinToString("\n") { "$it. \"Job $it\" every ${it + 1}h: say hello number $it, results go to this chat" }
+        setScreen {
+            ApprovalScreen(
+                request = sampleApproval(actionable = true).copy(
+                    toolName = "scheduled job",
+                    summary = "Schedule these 3 jobs:\n$jobs",
+                    decisions = setOf(ApprovalDecision.ALLOW_ONCE, ApprovalDecision.DECLINE),
+                ),
+                detailsExpanded = false,
+                listeningForAnswer = false,
+                statusLine = null,
+                onDecision = { _, _ -> },
+                onToggleDetails = {},
+                onAnswerByVoice = {},
+                onDismiss = {},
+            )
+        }
+        scrollToTop()
+        screenshot("approval-jobs")
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithTag(ApprovalTags.SUMMARY).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertFalse("The job list must not be cut", layouts.single().hasVisualOverflow)
+        scrollToCenter(ApprovalTags.PAIRED_ROW)
+        assertPairedEqualWidth(ApprovalTags.DECLINE, ApprovalTags.ALLOW_ONCE, ApprovalTags.PAIRED_ROW)
+        rule.onNodeWithTag(ApprovalTags.ALWAYS).assertDoesNotExist()
+    }
+
+    @Test
+    fun approval_unknownKindOffersOnlyDecline() {
+        setScreen {
+            ApprovalScreen(
+                request = sampleApproval(actionable = true).copy(decisions = setOf(ApprovalDecision.DECLINE)),
+                detailsExpanded = false,
+                listeningForAnswer = false,
+                statusLine = null,
+                onDecision = { _, _ -> },
+                onToggleDetails = {},
+                onAnswerByVoice = {},
+                onDismiss = {},
+            )
+        }
+        scrollToCenter(ApprovalTags.DECLINE_ONLY)
+        screenshot("approval-decline-only")
+        scrollToCenter(ApprovalTags.PAIRED_ROW)
+        assertMinTouchTarget(ApprovalTags.DECLINE)
+        for (tag in listOf(ApprovalTags.ALLOW_ONCE, ApprovalTags.ALWAYS, ApprovalTags.VOICE)) rule.onNodeWithTag(tag).assertDoesNotExist()
     }
 
     @Test

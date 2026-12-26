@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"id5","result":{"session_id":"sess-fixture-1","execution_generation":1,"prompts":[{"kind":"approval","prompt_id":"apr-fixture-1","execution_generation":1,"command":"rm -rf /tmp/build","description":"delete in root path","choices":["once","deny","session","always"],"timeout_s":90}]}}

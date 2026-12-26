@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.hermes.mobile.HermesMobileApp
 import com.hermes.mobile.MainActivity
+import com.hermes.mobile.R
 import com.hermes.mobile.ui.activity.ActivityCategory
 import com.hermes.mobile.ui.activity.ActivityState
 import com.hermes.mobile.ui.activity.ObservedActivity
@@ -19,6 +20,7 @@ import com.hermes.mobile.ui.activity.RequestKey
 import com.hermes.mobile.ui.activity.RequestStatus
 import com.hermes.mobile.ui.activity.ToolOutcome
 import com.hermes.mobile.ui.tasks.deriveApprovalAlert
+import com.hermes.watch.protocol.ApprovalDecision
 import com.hermes.watch.protocol.ApprovalRequest
 import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.RuntimeInfo
@@ -232,6 +234,27 @@ class TurnNotificationsTest {
         assertEquals(OPEN_CHAT, tapIntent.action)
         assertEquals(activeKey, tapIntent.data?.lastPathSegment)
         assertNull(notifications.approvalForAction(activeKey))
+    }
+
+    /** Approve is there only when it is offered and the notification shows everything it would allow. */
+    @Test
+    fun approveActionNeedsAnOfferedAllowAndAWholePreview() {
+        notifications.setForeground(false)
+        notifications.started()
+        fun actions(id: String, summary: String, decisions: Set<ApprovalDecision> = ApprovalDecision.entries.toSet()): List<String> {
+            notifications.approvalChanged(
+                ApprovalRequest(id, "s1", "t1", "terminal", summary, "{}", actionable = true, decisions = decisions), summary,
+            )
+            val notification = shadowOf(notificationManager).getNotification(APPROVAL_NOTIFICATION_ID)!!
+            return (0 until NotificationCompat.getActionCount(notification))
+                .map { NotificationCompat.getAction(notification, it)!!.title.toString() }
+        }
+        val both = listOf(app.getString(R.string.notification_approve), app.getString(R.string.notification_deny))
+        val denyOnly = both.drop(1)
+        assertEquals(both, actions("command", "rm -rf build/"))
+        assertEquals(both, actions("one-job", "Schedule \"Check-in\" every 2h\nWhy: you asked"))
+        assertEquals(denyOnly, actions("jobs", "Schedule these 2 jobs:\n1. Check-in\n2. Pack\nWhy: you asked"))
+        assertEquals(denyOnly, actions("unknown", "pay 5 USD", setOf(ApprovalDecision.DECLINE)))
     }
 
     @Test

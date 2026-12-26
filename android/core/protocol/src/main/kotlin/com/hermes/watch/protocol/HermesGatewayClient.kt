@@ -227,7 +227,17 @@ data class ApprovalRequest(
     val argumentsJson: String,
     /** False in HTTP/SSE mode: the card is informational only. */
     val actionable: Boolean,
+    /**
+     * The answers the gateway offers for this request. The transport refuses any other. A request of a kind or
+     * shape this app does not know offers only [ApprovalDecision.DECLINE].
+     */
+    val decisions: Set<ApprovalDecision> = ApprovalDecision.entries.toSet(),
+    /** The jobs of a scheduling request that asks about several at once. [summary] names each of them. */
+    val jobs: List<ApprovalJob> = emptyList(),
 )
+
+/** One scheduled job in an [ApprovalRequest]. [index] is the gateway's number for it. */
+data class ApprovalJob(val index: Int, val name: String, val summary: String)
 
 enum class ApprovalDecision(val wireValue: String) {
     ALLOW_ONCE("allow_once"),
