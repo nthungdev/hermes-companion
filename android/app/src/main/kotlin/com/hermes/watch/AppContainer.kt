@@ -40,6 +40,7 @@ import com.hermes.watch.voice.VibratorHaptics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 private val Context.hermesDataStore: DataStore<Preferences> by preferencesDataStore(name = "hermes")
@@ -100,6 +101,14 @@ class AppContainer(private val context: Context) {
 
 class HermesApp : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Pre-warm DataStore off the main thread before MainActivity accesses gatewayClient.
+        container.appScope.launch(Dispatchers.IO) {
+            runCatching { container.settings.current() }
+        }
+    }
 }
 
 val Context.appContainer: AppContainer
