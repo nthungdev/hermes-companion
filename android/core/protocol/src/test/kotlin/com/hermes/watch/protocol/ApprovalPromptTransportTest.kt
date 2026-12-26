@@ -1,6 +1,6 @@
 package com.hermes.watch.protocol
 
-import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -35,7 +35,7 @@ class ApprovalPromptTransportTest {
             gateway.turnEvent(ws, 2, "tool.start", """{"tool_id":"c1","name":"terminal"}""")
         }
         test = TestClient()
-        test.scope.launch(start = CoroutineStart.UNDISPATCHED) { client.events.collect { events += it } }
+        test.scope.launch(Dispatchers.Unconfined) { client.events.collect { events += it } }
     }
 
     @After
@@ -48,6 +48,7 @@ class ApprovalPromptTransportTest {
     private suspend fun startTurn(): WebSocket {
         client.connect(GatewayConfig(baseUrl = gateway.baseUrl, token = "t")).getOrThrow()
         client.submitPrompt("s1", "hi")
+        gateway.awaitMethod("session.resume")
         return gateway.awaitSocket()
     }
 
@@ -204,6 +205,7 @@ class ApprovalPromptTransportTest {
         val before = awaitApproval("p1")
         gateway.openPrompts.clear()
         ws.close(1001, "going away")
+        gateway.awaitSocket()
         gateway.awaitMethod("session.resume")
         client.connectionState.awaitFirst { it is ConnectionState.Connected }
         assertTrue(runCatching { client.respondToApproval(before, ApprovalDecision.ALLOW_ONCE) }.exceptionOrNull() is GatewayException)
