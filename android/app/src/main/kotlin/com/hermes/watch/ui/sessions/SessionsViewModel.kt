@@ -34,6 +34,9 @@ class SessionsViewModel(
         _state.value = _state.value.copy(loading = true)
         viewModelScope.launch {
             val cached = cache.load()
+            if (cached.isNotEmpty() && _state.value.sessions.isEmpty()) {
+                _state.value = SessionsUiState(loading = true, sessions = cached, fromCache = true)
+            }
             try {
                 connection.ensureConnected().getOrThrow()
                 val remote = connection.client.listSessions(LIMIT)

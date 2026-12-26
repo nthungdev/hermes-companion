@@ -12,19 +12,19 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.R
 import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TranscriptMessage.Speaker
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.rememberSurfaceTransformation
 import com.hermes.watch.ui.common.roundSafeItem
 import com.hermes.watch.ui.common.widened
 import com.hermes.watch.ui.theme.HermesTheme
@@ -85,7 +85,7 @@ internal fun TranscriptScreen(
                     .fillMaxWidth()
                     .heightIn(min = roles.controls.primary)
                     .transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 icon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
                 label = { Text("Talk", style = roles.typography.label) },
             )
@@ -110,7 +110,11 @@ internal fun TranscriptScreen(
                 )
             }
         }
-        items(rows) { row ->
+        itemsIndexed(
+            items = rows,
+            key = { index, _ -> "row_$index" },
+            contentType = { _, row -> if (row.speaker != null) "turn_start" else "turn_chunk" },
+        ) { _, row ->
             Column(Modifier.roundSafeItem(this, spec)) {
                 row.speaker?.let { speaker ->
                     Text(
