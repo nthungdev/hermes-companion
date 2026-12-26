@@ -1,6 +1,8 @@
 package com.hermes.mobile
 
 import android.app.Application
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -39,6 +41,7 @@ import com.hermes.mobile.launch.LaunchRequests
 import com.hermes.mobile.notifications.TurnNotifications
 import com.hermes.mobile.shortcuts.ShortcutPublisher
 import com.hermes.mobile.widget.HermesWidget
+import com.hermes.mobile.widget.HermesWidgetReceiver
 import com.hermes.mobile.widget.SurfaceSync
 import com.hermes.mobile.ui.chat.ChatViewModel
 import com.hermes.mobile.ui.theme.AppearanceHost
@@ -155,7 +158,7 @@ class MobileContainer(private val context: Context) {
         DemoHermesGatewayClient(scope = appScope)
     }
 
-    val gateway: MobileGateway by lazy {
+    private val gatewayManager: MobileGatewayManager by lazy {
         MobileGatewayManager(
             configStore = configStore,
             realClient = gatewayClient,
@@ -163,16 +166,27 @@ class MobileContainer(private val context: Context) {
             demoClient = demoClient,
             scope = appScope,
             credentials = nativeCredentials,
+            isTurnActive = {
+                turnNotifications.activeKey.value != null ||
+                    (chatViewModelLazy.isInitialized() && chatViewModelLazy.value.state.value.isTurnActive)
+            },
         ).also(::reconnectWhenNetworkReturns)
     }
 
-    private fun reconnectWhenNetworkReturns(gateway: MobileGateway) {
+    val gateway: MobileGateway get() = gatewayManager
+
+    fun setForeground(foreground: Boolean) {
+        turnNotifications.setForeground(foreground)
+        gatewayManager.setForeground(foreground)
+    }
+
+    private fun reconnectWhenNetworkReturns(gateway: MobileGatewayManager) {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             // This container and registration live for the lifetime of the app process.
             override fun onAvailable(network: Network) {
                 appScope.launch {
-                    if (gateway.isDemoMode.value) return@launch
+                    if (gateway.isDemoMode.value || !gateway.shouldAutoReconnectOnNetwork) return@launch
                     when (val state = gateway.connectionState.value) {
                         ConnectionState.Disconnected, is ConnectionState.Failed -> gateway.ensureConnected()
                         is ConnectionState.Connected -> {
@@ -191,8 +205,7 @@ class MobileContainer(private val context: Context) {
 
     internal val speechOutput: MobileSpeechOutput by lazy { AndroidMobileSpeechOutput(context) }
 
-    // The foreground service and every activity instance operate on the same phone chat.
-    internal val chatViewModel by lazy {
+    private val chatViewModelLazy = lazy {
         ChatViewModel(
             gateway = gateway,
             configStore = configStore,
@@ -203,6 +216,9 @@ class MobileContainer(private val context: Context) {
             watchSync = watchSync,
         )
     }
+
+    // The foreground service and every activity instance operate on the same phone chat.
+    internal val chatViewModel: ChatViewModel get() = chatViewModelLazy.value
 
     val watchSync: WatchSyncGateway by lazy {
         PlayServicesWatchSyncGateway(context)
@@ -218,6 +234,11 @@ class MobileContainer(private val context: Context) {
     /** Requests from the widget, tile, and shortcuts, handed over inside this process. */
     internal val launchRequests = LaunchRequests()
 
+    private fun hasPinnedWidgets(): Boolean = runCatching {
+        val manager = AppWidgetManager.getInstance(context) ?: return@runCatching false
+        manager.getAppWidgetIds(ComponentName(context, HermesWidgetReceiver::class.java)).isNotEmpty()
+    }.getOrDefault(false)
+
     private val surfaceSync by lazy {
         val shortcuts = ShortcutPublisher(context)
         SurfaceSync(
@@ -228,6 +249,7 @@ class MobileContainer(private val context: Context) {
             dispatcher = Dispatchers.Default,
             refreshWidget = { HermesWidget().updateAll(context) },
             publishShortcuts = shortcuts::publish,
+            hasWidgets = ::hasPinnedWidgets,
         )
     }
 
@@ -238,7 +260,7 @@ class MobileContainer(private val context: Context) {
             .map { it.colors }
             .distinctUntilChanged()
             .drop(1)
-            .onEach { runCatching { HermesWidget().updateAll(context) } }
+            .onEach { if (hasPinnedWidgets()) runCatching { HermesWidget().updateAll(context) } }
             .launchIn(appScope)
     }
 }
@@ -257,6 +279,8 @@ class HermesMobileApp : Application(), NativeSignInHost, NativeGrantKeepAliveHos
 
     override fun onCreate() {
         super.onCreate()
+        // Start reading appearance preferences immediately so MainActivity's splash guard finishes sooner.
+        container.appearanceSettings
         container.startSurfaceSync()
         container.startNativeGrantKeepAlive()
     }

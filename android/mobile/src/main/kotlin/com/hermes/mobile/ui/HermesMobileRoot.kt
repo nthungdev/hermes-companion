@@ -293,8 +293,13 @@ internal fun HermesMobileRoot(
 
     fun openSettings() {
         closeDrawer()
+        companionViewModel.onSettingsOpened()
         settingsPage = SettingsPage.ROOT
         settingsOpen = true
+    }
+
+    LaunchedEffect(settingsOpen) {
+        if (settingsOpen) companionViewModel.onSettingsOpened()
     }
 
     fun closeSettings() {

@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
                         gateway = container.gateway,
                         nativeAuth = container.nativeSignIn,
                         appearanceStore = container.appearance,
+                        deferSettingsProbes = true,
                     )
                 }
                 val sessionsVm = viewModel {
@@ -156,11 +157,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        container.turnNotifications.setForeground(true)
+        container.setForeground(true)
     }
 
     override fun onStop() {
-        container.turnNotifications.setForeground(false)
+        container.setForeground(false)
         super.onStop()
     }
 
