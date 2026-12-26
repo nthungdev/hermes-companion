@@ -154,7 +154,9 @@ import com.hermes.watch.protocol.ConnectionState
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnPhase
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -284,14 +286,20 @@ fun ChatScreen(
     val latestTurnActive by rememberUpdatedState(state.isTurnActive)
     var lastHandledKey by remember { mutableStateOf(storageKey) }
 
-    // Persist scroll position continuously and on dispose (e.g., when Settings opens).
+    // Persist scroll position when scrolling settles and on dispose (e.g., when Settings opens),
+    // avoiding per-pixel store copies during active flings.
     // Guard writes with lastHandledKey so switching keys in place never saves the old chat's offset under the new key.
     LaunchedEffect(storageKey, listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+        snapshotFlow { listState.isScrollInProgress }
             .distinctUntilChanged()
-            .collect { (index, offset) ->
+            .filter { !it }
+            .collect {
                 if (lastHandledKey == storageKey) {
-                    localUiStore.saveScroll(storageKey, index, offset)
+                    localUiStore.saveScroll(
+                        storageKey,
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset,
+                    )
                 }
             }
     }
@@ -500,17 +508,25 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(state.liveTurn?.streamingText) {
-        val streaming = state.liveTurn?.streamingText ?: return@LaunchedEffect
-        if (streaming.isEmpty()) return@LaunchedEffect
-        val briefItemCount = if (verifiedBrief != null) 1 else 0
-        val liveItems = if (useObservedApproval || state.liveTurn.pendingApproval != null) 2 else 1
-        val total = briefItemCount + state.messages.size + liveItems
-        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        if (total > 0 && lastVisible >= (total - 3).coerceAtLeast(0)) {
-            if (!effectiveReduceMotion) delay(150L)
-            listState.scrollToItem(total - 1)
-        }
+    val latestStreamingLength by rememberUpdatedState(state.liveTurn?.streamingText?.length ?: 0)
+    val latestMessageCount by rememberUpdatedState(state.messages.size)
+    val latestHasBrief by rememberUpdatedState(verifiedBrief != null)
+    val latestHasApproval by rememberUpdatedState(useObservedApproval || state.liveTurn?.pendingApproval != null)
+    LaunchedEffect(state.liveTurn != null, effectiveReduceMotion) {
+        if (state.liveTurn == null) return@LaunchedEffect
+        snapshotFlow { latestStreamingLength }
+            .filter { it > 0 }
+            .conflate()
+            .collect {
+                val briefItemCount = if (latestHasBrief) 1 else 0
+                val liveItems = if (latestHasApproval) 2 else 1
+                val total = briefItemCount + latestMessageCount + liveItems
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                if (total > 0 && lastVisible >= (total - 3).coerceAtLeast(0)) {
+                    listState.scrollToItem(total - 1)
+                    if (!effectiveReduceMotion) delay(150L)
+                }
+            }
     }
 
     selectingText?.let { text ->
@@ -749,7 +765,7 @@ fun ChatScreen(
                             )
                         }
                     }
-                    items(state.messages, key = { it.id }) { msg ->
+                    items(state.messages, key = { it.id }, contentType = { it.author }) { msg ->
                         MessageBubble(
                             message = msg,
                             attachments = attachmentsByMessageId[msg.id].orEmpty(),

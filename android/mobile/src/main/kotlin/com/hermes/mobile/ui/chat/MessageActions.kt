@@ -106,10 +106,11 @@ internal fun RichMessageBubble(
     val haptics = LocalHapticFeedback.current
     val roles = HermesTheme.roles
     var menuExpanded by remember { mutableStateOf(false) }
+    val openMenu = remember { { menuExpanded = true } }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val bubbleShape = RoundedCornerShape(roles.radii.panel)
+    val bubbleShape = remember(roles.radii.panel) { RoundedCornerShape(roles.radii.panel) }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -138,7 +139,7 @@ internal fun RichMessageBubble(
                 .testTag("message-bubble")
                 .hermesFocusRing(focused = focused, color = roles.focusRing, shape = bubbleShape)
                 .hoverable(interaction)
-                .onSecondaryClick { menuExpanded = true }
+                .onSecondaryClick(openMenu)
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = LocalIndication.current,
@@ -183,7 +184,7 @@ internal fun RichMessageBubble(
                     }
                     Box {
                         IconButton(
-                            onClick = { menuExpanded = true },
+                            onClick = openMenu,
                             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         ) {
                             Icon(
@@ -193,15 +194,17 @@ internal fun RichMessageBubble(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        MessageActionMenu(
-                            expanded = menuExpanded,
-                            onDismiss = { menuExpanded = false },
-                            onCopy = onCopy,
-                            onShare = onShare,
-                            onSelectText = onSelectText,
-                            onToggleReadAloud = onToggleReadAloud,
-                            isSpeaking = isSpeaking,
-                        )
+                        if (menuExpanded) {
+                            MessageActionMenu(
+                                expanded = true,
+                                onDismiss = { menuExpanded = false },
+                                onCopy = onCopy,
+                                onShare = onShare,
+                                onSelectText = onSelectText,
+                                onToggleReadAloud = onToggleReadAloud,
+                                isSpeaking = isSpeaking,
+                            )
+                        }
                     }
                 }
                 headerExtra()

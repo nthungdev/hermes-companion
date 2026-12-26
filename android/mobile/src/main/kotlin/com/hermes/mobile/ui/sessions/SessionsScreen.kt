@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -75,8 +76,9 @@ import com.hermes.mobile.ui.theme.hermesFocusRing
 import com.hermes.mobile.ui.theme.hermesSelectedFill
 import com.hermes.watch.protocol.SessionSummary
 import com.hermes.watch.protocol.TranscriptMessage
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -483,7 +485,7 @@ fun SessionsScreen(
                             }
                         }
                     } else {
-                        items(visibleSessions, key = { it.id }) { session ->
+                        items(visibleSessions, key = { it.id }, contentType = { "session" }) { session ->
                             val meta = state.sessionMetadata[session.id]
                             val matchedInMessages = session.id in state.searchMatchedInMessages
                             SessionRow(
@@ -530,7 +532,7 @@ private fun SessionRow(
     val selectedColors = HermesTheme.selectedItem
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(roles.radii.row)
+    val shape = remember(roles.radii.row) { RoundedCornerShape(roles.radii.row) }
     val targetBg = if (selected) selectedColors.container else MaterialTheme.colorScheme.surfaceContainerLow
     val bg by if (reduceMotion) {
         remember(targetBg) { mutableStateOf(targetBg) }
@@ -540,6 +542,9 @@ private fun SessionRow(
             animationSpec = tween(roles.motion.feedbackMs),
             label = "session-row-bg",
         )
+    }
+    val formattedEpoch = remember(session.updatedAtEpochMs) {
+        session.updatedAtEpochMs?.let(::formatEpoch)
     }
     val titleColor = if (selected) selectedColors.label else MaterialTheme.colorScheme.onSurface
     val supportingColor = if (selected) selectedColors.supporting else MaterialTheme.colorScheme.onSurfaceVariant
@@ -593,9 +598,9 @@ private fun SessionRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                session.updatedAtEpochMs?.let { ts ->
+                formattedEpoch?.let { ts ->
                     Text(
-                        text = formatEpoch(ts),
+                        text = ts,
                         style = roles.typography.metadata.copy(fontFeatureSettings = "tnum"),
                         color = supportingColor,
                         maxLines = 1,
@@ -615,9 +620,9 @@ private fun SessionRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    session.updatedAtEpochMs?.let { ts ->
+                    formattedEpoch?.let { ts ->
                         Text(
-                            text = formatEpoch(ts),
+                            text = ts,
                             style = roles.typography.metadata.copy(fontFeatureSettings = "tnum"),
                             color = supportingColor,
                             maxLines = 1,
@@ -874,7 +879,11 @@ internal fun TranscriptViewerScreen(
                                     )
                                 }
                             }
-                            items(transcriptState.messages.withIndex().toList(), key = { it.index }) { (_, msg) ->
+                            itemsIndexed(
+                                items = transcriptState.messages,
+                                key = { index, _ -> index },
+                                contentType = { _, msg -> msg.speaker },
+                            ) { _, msg ->
                                 val isUser = msg.speaker == TranscriptMessage.Speaker.USER
                                 RichMessageBubble(
                                     authorLabel = when {
@@ -916,5 +925,8 @@ internal fun TranscriptViewerScreen(
     }
 }
 
+private val sessionTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.getDefault())
+
 private fun formatEpoch(epochMs: Long): String =
-    SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(epochMs))
+    sessionTimeFormatter.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
