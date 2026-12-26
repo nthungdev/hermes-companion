@@ -184,4 +184,30 @@ class SurfaceSyncTest {
         assertEquals(2, widgetRefreshes)
         scope.cancel()
     }
+
+    @Test
+    fun skipsTokenReadAndWidgetRefreshWhenNoWidgetsArePinned() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        var tokenReads = 0
+        SurfaceSync(
+            scope = scope,
+            settings = settings,
+            history = history,
+            readToken = {
+                tokenReads++
+                "secret"
+            },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            refreshWidget = { widgetRefreshes++ },
+            publishShortcuts = { published += it },
+            hasWidgets = { false },
+        ).start()
+        advanceUntilIdle()
+        replies.value = LatestReply("s1", "Hello", 1L)
+        advanceUntilIdle()
+        assertEquals(0, tokenReads)
+        assertEquals(0, widgetRefreshes)
+        assertEquals(listOf(listOf("A", "B")), published)
+        scope.cancel()
+    }
 }
