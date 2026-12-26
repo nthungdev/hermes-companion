@@ -57,11 +57,14 @@ import kotlinx.coroutines.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -216,6 +219,13 @@ class ChatViewModel internal constructor(
     private var sessionSummary: SessionSummary? = null
     private var hasOlderMessages = false
     private val historyWrites = Mutex()
+    private var streamingPersistJob: Job? = null
+    @Volatile private var streamingPersistDirty = false
+    @Volatile private var lastStreamingPersistNanos = 0L
+    private val pendingDeltaText = StringBuilder()
+    private var pendingDeltaCursor: TurnCursor? = null
+    private var lastDeltaUiFlushNanos = 0L
+    private var deltaUiFlushJob: Job? = null
     private var turnGateway: ChatGateway? = null
     private var sessionGateway: ChatGateway? = null
     private var cancelSubmittedTurn: (suspend (String) -> Unit)? = null
@@ -293,6 +303,7 @@ class ChatViewModel internal constructor(
                     if (history == null) {
                         failActiveTurn("Gateway connection lost")
                     } else {
+                        flushStreamingCheckpointAsync()
                         finishTurn(TurnResult.Failed)
                     }
                 } else if (connected && !sessionLoadBusy &&
@@ -603,6 +614,10 @@ class ChatViewModel internal constructor(
         stopSpeaking()
         if (overrideText == null) pendingSharedDraft = null
         streamGap = false
+        cancelStreamingPersist()
+        clearPendingDeltaUi()
+        lastStreamingPersistNanos = 0L
+        lastDeltaUiFlushNanos = 0L
         resolvedApprovalIds.clear()
         notifications?.started()
         val scope = profile
@@ -768,6 +783,7 @@ class ChatViewModel internal constructor(
     }
 
     private fun endActiveTurn(message: String, result: TurnResult, sendCancel: Boolean) {
+        flushPendingDeltaUi()
         val current = _state.value
         val live = current.liveTurn ?: return
         val pendingSubmission = submission
@@ -777,6 +793,7 @@ class ChatViewModel internal constructor(
         resumedSessionId = null
         pendingSubmission?.cancel()
         sessionLoad?.cancel()
+        cancelStreamingPersist()
         pendingEvents = null
         streamGap = false
         approvalResponse?.cancel()
@@ -1413,10 +1430,114 @@ class ChatViewModel internal constructor(
     )
 
     private suspend fun persistChat() {
+        flushPendingDeltaUi()
+        cancelStreamingPersist()
         val profileId = profile?.cacheId ?: return
         val session = sessionSummary ?: return
         val snapshot = _state.value.toHistory()
         historyWrites.withLock { writeChat(profileId, session, snapshot) }
+    }
+
+    private fun clearPendingDeltaUi() {
+        deltaUiFlushJob?.cancel()
+        deltaUiFlushJob = null
+        pendingDeltaText.setLength(0)
+        pendingDeltaCursor = null
+    }
+
+    private fun flushPendingDeltaUi() {
+        deltaUiFlushJob?.cancel()
+        deltaUiFlushJob = null
+        if (pendingDeltaText.isEmpty() && pendingDeltaCursor == null) return
+        val appended = pendingDeltaText.toString()
+        val cursor = pendingDeltaCursor
+        pendingDeltaText.setLength(0)
+        pendingDeltaCursor = null
+        lastDeltaUiFlushNanos = System.nanoTime()
+        _state.update { state ->
+            val live = state.liveTurn ?: return@update state
+            state.copy(
+                liveTurn = live.copy(
+                    phase = if (appended.isNotEmpty()) TurnPhase.RESPONDING else live.phase,
+                    streamingText = if (appended.isNotEmpty()) live.streamingText + appended else live.streamingText,
+                    cursor = cursor ?: live.cursor,
+                    interrupted = false,
+                ),
+                offline = false,
+            )
+        }
+    }
+
+    private fun enqueueDeltaUi(text: String, cursor: TurnCursor?) {
+        pendingDeltaText.append(text)
+        if (cursor != null) pendingDeltaCursor = cursor
+        val now = System.nanoTime()
+        val elapsedMs = if (lastDeltaUiFlushNanos == 0L) {
+            STREAMING_UI_FLUSH_INTERVAL_MS
+        } else {
+            (now - lastDeltaUiFlushNanos) / 1_000_000L
+        }
+        if (elapsedMs >= STREAMING_UI_FLUSH_INTERVAL_MS) {
+            flushPendingDeltaUi()
+            return
+        }
+        if (deltaUiFlushJob?.isActive == true) return
+        val waitMs = (STREAMING_UI_FLUSH_INTERVAL_MS - elapsedMs).coerceAtLeast(1L)
+        deltaUiFlushJob = viewModelScope.launch {
+            delay(waitMs)
+            flushPendingDeltaUi()
+        }
+    }
+
+    private fun cancelStreamingPersist() {
+        streamingPersistDirty = false
+        streamingPersistJob?.cancel()
+        streamingPersistJob = null
+    }
+
+    private fun flushStreamingCheckpointAsync() {
+        if (!streamingPersistDirty && streamingPersistJob?.isActive != true) return
+        val profileId = profile?.cacheId ?: return
+        val session = sessionSummary ?: return
+        val snapshot = _state.value.toHistory()
+        cancelStreamingPersist()
+        viewModelScope.launch {
+            historyWrites.withLock { writeChat(profileId, session, snapshot) }
+        }
+    }
+
+    /**
+     * Coalesces rapid streaming checkpoints (TextDelta/Progress/Commentary) onto Dispatchers.IO so
+     * WebSocket event collection and UI frames are never stalled by per-token SQLite fsyncs.
+     * The first delta of a turn writes promptly; subsequent deltas are throttled to at most one
+     * checkpoint per [STREAMING_CHECKPOINT_INTERVAL_MS].
+     */
+    private fun scheduleStreamingCheckpoint() {
+        if (history == null || profile?.cacheId == null || sessionSummary == null) return
+        streamingPersistDirty = true
+        if (streamingPersistJob?.isActive == true) return
+        streamingPersistJob = viewModelScope.launch(Dispatchers.IO) {
+            while (streamingPersistDirty) {
+                val now = System.nanoTime()
+                val elapsedMs = if (lastStreamingPersistNanos == 0L) {
+                    STREAMING_CHECKPOINT_INTERVAL_MS
+                } else {
+                    (now - lastStreamingPersistNanos) / 1_000_000L
+                }
+                val waitMs = STREAMING_CHECKPOINT_INTERVAL_MS - elapsedMs
+                if (waitMs > 0L) delay(waitMs)
+                if (!streamingPersistDirty) break
+                val profileId = profile?.cacheId ?: break
+                val session = sessionSummary ?: break
+                val snapshot = withContext(Dispatchers.Main.immediate) {
+                    flushPendingDeltaUi()
+                    _state.value.toHistory()
+                }
+                streamingPersistDirty = false
+                lastStreamingPersistNanos = System.nanoTime()
+                historyWrites.withLock { writeChat(profileId, session, snapshot) }
+            }
+        }
     }
 
     private suspend fun writeChat(profileId: String, session: SessionSummary, snapshot: CachedHistory) {
@@ -1445,8 +1566,10 @@ class ChatViewModel internal constructor(
     }
 
     private fun interruptStream() {
+        flushPendingDeltaUi()
         val live = _state.value.liveTurn ?: return
         streamGap = true
+        cancelStreamingPersist()
         pendingEvents?.markIncomplete()
         _state.update { it.copy(liveTurn = live.copy(interrupted = true, pendingApproval = null), showingCached = true) }
         _state.value.sessionId?.let(activityTracker::interrupt)
@@ -1464,6 +1587,8 @@ class ChatViewModel internal constructor(
         cancellation?.cancel()
         approvalResponse?.cancel()
         sessionLoad?.cancel()
+        clearPendingDeltaUi()
+        cancelStreamingPersist()
         stopVoiceInput(cancel = true)
         stopSpeaking()
         pendingEvents = null
@@ -1491,10 +1616,21 @@ class ChatViewModel internal constructor(
             }
             if (streamGap) return
         }
-        historyWrites.withLock { applyTurnEvent(event) }
+        if (history != null && event.requiresImmediatePersist()) {
+            flushPendingDeltaUi()
+            cancelStreamingPersist()
+            historyWrites.withLock { applyTurnEvent(event, persistImmediately = true) }
+        } else {
+            applyTurnEvent(event, persistImmediately = false)
+        }
     }
 
-    private suspend fun applyTurnEvent(event: TurnEvent) {
+    private fun TurnEvent.requiresImmediatePersist(): Boolean = when (this) {
+        is TurnEvent.TextDelta, is TurnEvent.Progress, is TurnEvent.Commentary -> false
+        else -> true
+    }
+
+    private suspend fun applyTurnEvent(event: TurnEvent, persistImmediately: Boolean = true) {
         val current = _state.value
         val sessionId = current.sessionId ?: return
         if (event.sessionId != sessionId) return
@@ -1514,7 +1650,7 @@ class ChatViewModel internal constructor(
             return
         }
         val eventSeq = event.seq
-        val cursor = live.cursor
+        val cursor = pendingDeltaCursor ?: live.cursor
         if (event is TurnEvent.TurnFailed && event.replayUnavailable && profile?.cacheId != null) {
             interruptStream()
             return
@@ -1532,6 +1668,18 @@ class ChatViewModel internal constructor(
                 return
             }
         }
+
+        // Fast path for rapid streaming text deltas when no approval banner needs clearing.
+        if (event is TurnEvent.TextDelta && live.pendingApproval == null && !persistImmediately && current.liveTurn != null) {
+            activityTracker.onEvent(event)
+            val nextCursor = eventSeq?.let { seq -> TurnCursor(seq, event.replayEpoch) } ?: cursor
+            enqueueDeltaUi(event.text, nextCursor)
+            scheduleStreamingCheckpoint()
+            return
+        }
+        flushPendingDeltaUi()
+        val flushedCurrent = _state.value
+        live = flushedCurrent.liveTurn ?: live
 
         activityTracker.onEvent(event)
         val previousApproval = live.pendingApproval
@@ -1558,8 +1706,9 @@ class ChatViewModel internal constructor(
         }
 
         var completedReplyMessage: ChatMessage? = null
+        val nextCursor = eventSeq?.let { seq -> TurnCursor(seq, event.replayEpoch) } ?: cursor
         _state.update { state ->
-            when (event) {
+            val updated = when (event) {
                 // Only the cursor moves, below.
                 is TurnEvent.Progress -> state.copy(liveTurn = live)
                 is TurnEvent.TurnStarted -> state.copy(
@@ -1657,11 +1806,9 @@ class ChatViewModel internal constructor(
                     )
                 }
             }
-        }
-        _state.update {
-            it.copy(
-                liveTurn = it.liveTurn?.copy(
-                    cursor = eventSeq?.let { seq -> TurnCursor(seq, event.replayEpoch) } ?: cursor,
+            updated.copy(
+                liveTurn = updated.liveTurn?.copy(
+                    cursor = nextCursor,
                     interrupted = false,
                 ),
                 offline = false,
@@ -1675,10 +1822,14 @@ class ChatViewModel internal constructor(
                 notifications?.approvalChanged(approval, notificationRedactor(approval.summary))
             }
         }
-        profile?.cacheId?.let { profileId ->
-            sessionSummary?.let { session ->
-                writeChat(profileId, session, _state.value.toHistory())
+        if (persistImmediately) {
+            profile?.cacheId?.let { profileId ->
+                sessionSummary?.let { session ->
+                    writeChat(profileId, session, _state.value.toHistory())
+                }
             }
+        } else {
+            scheduleStreamingCheckpoint()
         }
         when (event) {
             is TurnEvent.TurnCompleted -> {
@@ -1701,5 +1852,10 @@ class ChatViewModel internal constructor(
         if (existing.isBlank()) return cleaned
         val separator = if (existing.last().isWhitespace()) "" else " "
         return existing + separator + cleaned
+    }
+
+    private companion object {
+        const val STREAMING_CHECKPOINT_INTERVAL_MS = 1_000L
+        const val STREAMING_UI_FLUSH_INTERVAL_MS = 50L
     }
 }
