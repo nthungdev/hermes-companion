@@ -6,6 +6,9 @@ import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.RouteAuth
 import com.hermes.watch.protocol.auth.NativeTokens
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -38,28 +41,33 @@ fun interface GatewayLogout {
  * redirect (the gateway answers 302 to its login page). A token holding a character a cookie value
  * cannot carry is not sent. Nothing here logs.
  */
-class OkHttpGatewayLogout(client: OkHttpClient) : GatewayLogout {
+class OkHttpGatewayLogout(
+    client: OkHttpClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : GatewayLogout {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
-    override suspend fun logout(gatewayUrl: String, tokens: NativeTokens): Boolean = try {
-        val url = GatewayUrls.httpUrl(GatewayUrls.normalizeBase(gatewayUrl), GatewayLogout.ROUTE.path)
-        val cookie = cookieHeader(tokens, secure = url.isHttps)
-        if (cookie == null) {
+    override suspend fun logout(gatewayUrl: String, tokens: NativeTokens): Boolean = withContext(ioDispatcher) {
+        try {
+            val url = GatewayUrls.httpUrl(GatewayUrls.normalizeBase(gatewayUrl), GatewayLogout.ROUTE.path)
+            val cookie = cookieHeader(tokens, secure = url.isHttps)
+            if (cookie == null) {
+                false
+            } else {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Cookie", cookie)
+                    .header("Accept", "application/json")
+                    .post(ByteArray(0).toRequestBody())
+                    .build()
+                http.newCall(request).awaitResponse().use { it.code in 200..399 }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort: a bad URL, an IO error or anything else OkHttp throws means "not revoked".
             false
-        } else {
-            val request = Request.Builder()
-                .url(url)
-                .header("Cookie", cookie)
-                .header("Accept", "application/json")
-                .post(ByteArray(0).toRequestBody())
-                .build()
-            http.newCall(request).awaitResponse().use { it.code in 200..399 }
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        // Best effort: a bad URL, an IO error or anything else OkHttp throws means "not revoked".
-        false
     }
 
     companion object {
