@@ -479,10 +479,13 @@ private fun rememberThrottledWatchText(
     streaming: Boolean,
     intervalMs: Long = 100L,
 ): String {
-    if (!streaming) return text
     var rendered by remember { mutableStateOf(text) }
     val latestText by rememberUpdatedState(text)
-    LaunchedEffect(Unit) {
+    if (!streaming && rendered != text) {
+        rendered = text
+    }
+    LaunchedEffect(streaming) {
+        if (!streaming) return@LaunchedEffect
         var lastEmitMs = SystemClock.uptimeMillis()
         snapshotFlow { latestText }
             .conflate()
@@ -500,7 +503,7 @@ private fun rememberThrottledWatchText(
                 }
             }
     }
-    return rendered
+    return if (streaming) rendered else text
 }
 
 internal fun androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope.continueOnPhoneItems(
