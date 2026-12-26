@@ -157,6 +157,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -286,20 +287,22 @@ fun ChatScreen(
     val latestTurnActive by rememberUpdatedState(state.isTurnActive)
     var lastHandledKey by remember { mutableStateOf(storageKey) }
 
-    // Persist scroll position when scrolling settles and on dispose (e.g., when Settings opens),
-    // avoiding per-pixel store copies during active flings.
+    // Persist scroll position when idle (both after user flings settle and after programmatic scrollToItem)
+    // and on dispose (e.g., when Settings opens), avoiding per-pixel store copies during active flings.
     // Guard writes with lastHandledKey so switching keys in place never saves the old chat's offset under the new key.
     LaunchedEffect(storageKey, listState) {
-        snapshotFlow { listState.isScrollInProgress }
+        snapshotFlow {
+            if (listState.isScrollInProgress) {
+                null
+            } else {
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            }
+        }
+            .filterNotNull()
             .distinctUntilChanged()
-            .filter { !it }
-            .collect {
+            .collect { (index, offset) ->
                 if (lastHandledKey == storageKey) {
-                    localUiStore.saveScroll(
-                        storageKey,
-                        listState.firstVisibleItemIndex,
-                        listState.firstVisibleItemScrollOffset,
-                    )
+                    localUiStore.saveScroll(storageKey, index, offset)
                 }
             }
     }
