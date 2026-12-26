@@ -11,6 +11,7 @@ import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.TransportMode
 import com.hermes.watch.protocol.TurnEvent
 import com.hermes.watch.protocol.TurnSnapshot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,7 +95,48 @@ class MobileGatewayManagerBackgroundLifecycleTest {
         assertFalse(manager.shouldAutoReconnectOnNetwork)
     }
 
-    private class RecordingGatewayClient : HermesGatewayClient {
+    @Test
+    fun reconnectsWhenForegroundArrivesDuringInFlightIdleDisconnect() = runTest {
+        val config = FakeMobileConfigStore(initialProfiles = listOf(profile))
+        val disconnectEntered = CompletableDeferred<Unit>()
+        val allowDisconnectFinish = CompletableDeferred<Unit>()
+        val client = RecordingGatewayClient(
+            onDisconnect = {
+                disconnectEntered.complete(Unit)
+                allowDisconnectFinish.await()
+            },
+        )
+        val manager = MobileGatewayManager(
+            configStore = config,
+            realClient = client,
+            newRealClient = { client },
+            demoClient = client,
+            scope = backgroundScope,
+            isTurnActive = { false },
+            idleDisconnectGraceMs = 15_000L,
+        )
+
+        assertTrue(manager.ensureConnected().isSuccess)
+        assertEquals(1, client.connectCount)
+
+        manager.setForeground(false)
+        // Trigger the idle disconnect job and pause while disconnect() holds connectMutex.
+        advanceTimeBy(16_000L)
+        assertTrue(disconnectEntered.isCompleted)
+
+        // Foreground arrives mid-disconnect; once disconnect finishes, manager must reconnect.
+        manager.setForeground(true)
+        allowDisconnectFinish.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, client.disconnectCount)
+        assertEquals(2, client.connectCount)
+        assertTrue(manager.connectionState.value is ConnectionState.Connected)
+    }
+
+    private class RecordingGatewayClient(
+        private val onDisconnect: suspend () -> Unit = {},
+    ) : HermesGatewayClient {
         var connectCount = 0
         var disconnectCount = 0
         private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -110,6 +152,7 @@ class MobileGatewayManagerBackgroundLifecycleTest {
         }
 
         override suspend fun disconnect() {
+            onDisconnect()
             disconnectCount++
             _state.value = ConnectionState.Disconnected
         }

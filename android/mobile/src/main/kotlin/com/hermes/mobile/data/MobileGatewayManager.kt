@@ -33,6 +33,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -129,6 +130,7 @@ class MobileGatewayManager(
     private var connectedConfig: GatewayConfig? = null
     @Volatile private var connectedToken: String? = null
     @Volatile private var connectionGeneration = 0L
+    private val lifecycleLock = Any()
     @Volatile private var inForeground = true
     @Volatile private var disconnectedForIdle = false
     private var idleDisconnectJob: Job? = null
@@ -142,29 +144,45 @@ class MobileGatewayManager(
      * periodic ping waking the radio indefinitely. Active turns stay connected.
      */
     fun setForeground(foreground: Boolean) {
-        inForeground = foreground
         if (foreground) {
-            idleDisconnectJob?.cancel()
-            idleDisconnectJob = null
-            if (disconnectedForIdle) {
-                disconnectedForIdle = false
+            val shouldCheckReconnect = synchronized(lifecycleLock) {
+                inForeground = true
+                val hadPendingJob = idleDisconnectJob != null
+                idleDisconnectJob?.cancel()
+                idleDisconnectJob = null
+                hadPendingJob || disconnectedForIdle
+            }
+            if (shouldCheckReconnect) {
                 scope.launch {
-                    val settings = configStore.settings.first()
-                    if (inForeground && !settings.demoMode && !settings.activeProfile?.gatewayUrl.isNullOrBlank()) {
-                        ensureConnected()
+                    val needsReconnect = connectMutex.withLock {
+                        if (!inForeground || !disconnectedForIdle) {
+                            false
+                        } else {
+                            disconnectedForIdle = false
+                            true
+                        }
+                    }
+                    if (needsReconnect) {
+                        val settings = configStore.settings.first()
+                        if (inForeground && !settings.demoMode && !settings.activeProfile?.gatewayUrl.isNullOrBlank()) {
+                            ensureConnected()
+                        }
                     }
                 }
             }
         } else {
-            idleDisconnectJob?.cancel()
-            idleDisconnectJob = scope.launch {
-                delay(idleDisconnectGraceMs)
-                if (inForeground || isTurnActive()) return@launch
-                connectMutex.withLock {
-                    if (inForeground || isTurnActive()) return@withLock
-                    if (activeClient.value != null) {
-                        disconnectedForIdle = true
-                        disconnect()
+            synchronized(lifecycleLock) {
+                inForeground = false
+                idleDisconnectJob?.cancel()
+                idleDisconnectJob = scope.launch {
+                    delay(idleDisconnectGraceMs)
+                    if (inForeground || isTurnActive()) return@launch
+                    connectMutex.withLock {
+                        if (inForeground || isTurnActive()) return@withLock
+                        if (activeClient.value != null) {
+                            disconnectedForIdle = true
+                            withContext(NonCancellable) { disconnect() }
+                        }
                     }
                 }
             }
@@ -333,6 +351,7 @@ class MobileGatewayManager(
                 val connected = updated.client.connect(config).getOrElse { throw sessionEndedOr(updated, it, signInEnded) }
                 connectedConfig = config
                 connectedToken = config.token
+                disconnectedForIdle = false
                 return updated.client to connected
             }
             if (wakeReconnect && state is ConnectionState.Reconnecting) bound.client.wakeReconnect()
@@ -356,6 +375,7 @@ class MobileGatewayManager(
         return AuthRequiredException(SESSION_ENDED.reason)
     }
 
+    /** Caller must hold [connectMutex]. */
     private suspend fun disconnect() {
         val old = activeClient.value
         activeClient.value = null
