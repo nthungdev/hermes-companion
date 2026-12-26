@@ -27,18 +27,23 @@ internal class SurfaceSync(
     private val dispatcher: CoroutineDispatcher,
     private val refreshWidget: suspend () -> Unit,
     private val publishShortcuts: (List<String>) -> Unit,
+    private val hasWidgets: () -> Boolean = { true },
 ) {
     fun start() {
-        scope.launch {
+        scope.launch(dispatcher) {
             // A failed read keeps the last widget content and subscribes again after a pause, so one
             // error does not stop every later update. A state that arrives resets the pause.
             var failures = 0L
             while (true) {
                 try {
-                    WidgetStateMapper.states(settings, history, readToken).collect {
+                    val guardedReadToken: suspend (String) -> String? = { profileId ->
+                        if (hasWidgets()) readToken(profileId) else null
+                    }
+                    WidgetStateMapper.states(settings, history, guardedReadToken).collect {
                         failures = 0
+                        if (!hasWidgets()) return@collect
                         try {
-                            withContext(dispatcher) { refreshWidget() }
+                            refreshWidget()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -53,11 +58,11 @@ internal class SurfaceSync(
                 }
             }
         }
-        scope.launch {
+        scope.launch(dispatcher) {
             settings.map { ShortcutPlanner.plan(normalizeQuickPrompts(it.quickPrompts)) }
                 .distinctUntilChanged()
                 .catch { /* Keep the last published shortcuts. */ }
-                .collect { planned -> withContext(dispatcher) { publishShortcuts(planned.map { it.prompt }) } }
+                .collect { planned -> publishShortcuts(planned.map { it.prompt }) }
         }
     }
 
