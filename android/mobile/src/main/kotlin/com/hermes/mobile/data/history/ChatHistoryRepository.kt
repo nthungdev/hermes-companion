@@ -8,11 +8,13 @@ import com.hermes.watch.protocol.SessionTranscript
 import com.hermes.watch.protocol.ToolStatus
 import com.hermes.watch.protocol.TranscriptMessage
 import com.hermes.watch.protocol.TurnCursor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -143,16 +145,21 @@ internal class RoomChatHistoryRepository(
             }
             .distinctUntilChanged()
 
-    override suspend fun cachedSearchEntries(profileId: String): List<SearchableSessionEntry> =
-        dao.allSessions(profileId).map { row ->
-            SearchableSessionEntry(
-                session = row.summary(),
-                projectId = row.projectId,
-                archived = row.archived,
-                revision = row.revision,
-                messages = row.decodeStored()?.toCached()?.messages.orEmpty(),
-            )
+    override suspend fun cachedSearchEntries(profileId: String): List<SearchableSessionEntry> {
+        val rows = dao.allSessions(profileId)
+        if (rows.isEmpty()) return emptyList()
+        return withContext(Dispatchers.Default) {
+            rows.map { row ->
+                SearchableSessionEntry(
+                    session = row.summary(),
+                    projectId = row.projectId,
+                    archived = row.archived,
+                    revision = row.revision,
+                    messages = row.decodeStored()?.toCached()?.messages.orEmpty(),
+                )
+            }
         }
+    }
 
     override suspend fun assignProjectSessions(
         profileId: String,
@@ -255,8 +262,11 @@ internal class RoomChatHistoryRepository(
         dao.clearActiveChat(profileId)
     }
 
-    override suspend fun history(profileId: String, sessionId: String): CachedHistory? =
-        dao.session(profileId, sessionId)?.decodeStored()?.toCached()
+    override suspend fun history(profileId: String, sessionId: String): CachedHistory? {
+        val row = dao.session(profileId, sessionId) ?: return null
+        if (row.history == null) return null
+        return withContext(Dispatchers.Default) { row.decodeStored()?.toCached() }
+    }
 
     override suspend fun cacheTranscript(
         profileId: String,

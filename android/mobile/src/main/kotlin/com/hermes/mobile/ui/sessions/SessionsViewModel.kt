@@ -318,7 +318,6 @@ class SessionsViewModel(
                             ),
                         )
                     }
-                    loadSearchIndex(profileId, scope)
                 } else {
                     _state.update { current ->
                         val archivedIds = localOverrides.filterValues { it.archived }.keys
@@ -1079,8 +1078,10 @@ class SessionsViewModel(
         val repo = history ?: return
         val entries = repo.cachedSearchEntries(profileId)
         if (profile != scope) return
-        val indexed = entries.associate { it.session.id to it.messages }
-        searchableMessages = searchableMessages + indexed
+        val indexed = entries.mapNotNull { entry ->
+            entry.messages.takeIf { it.isNotEmpty() }?.let { entry.session.id to it }
+        }.toMap()
+        if (indexed.isNotEmpty()) searchableMessages = searchableMessages + indexed
         val metaUpdates = entries.associate {
             it.session.id to SessionMetadata(
                 sessionId = it.session.id,
