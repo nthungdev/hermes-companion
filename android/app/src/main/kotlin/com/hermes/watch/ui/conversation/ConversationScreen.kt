@@ -1,5 +1,6 @@
 package com.hermes.watch.ui.conversation
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,7 +43,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
@@ -49,6 +56,8 @@ import com.hermes.watch.ui.common.widened
 import com.hermes.watch.ui.theme.HermesStatusKind
 import com.hermes.watch.ui.theme.HermesStatusLabel
 import com.hermes.watch.ui.theme.HermesTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 
 object ConversationTags {
     const val STATUS = "conversation_status"
@@ -157,13 +166,23 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
         )
         return
     }
-    val busy = state.phase in setOf(
-        ConversationPhase.SUBMITTING,
-        ConversationPhase.THINKING,
-        ConversationPhase.RUNNING_TOOL,
-        ConversationPhase.RESPONDING,
-    )
+    val busy = state.phase == ConversationPhase.SUBMITTING ||
+        state.phase == ConversationPhase.THINKING ||
+        state.phase == ConversationPhase.RUNNING_TOOL ||
+        state.phase == ConversationPhase.RESPONDING
     val listening = state.phase == ConversationPhase.LISTENING
+    val displayedResponse = rememberThrottledWatchText(
+        text = state.responseText,
+        streaming = state.phase == ConversationPhase.RESPONDING,
+    )
+    val displayedSummary = remember(displayedResponse) { GlanceSummary.of(displayedResponse) }
+    val replyChunks = remember(displayedResponse, displayedSummary) {
+        if (displayedResponse.isNotEmpty() && displayedResponse.trim() != displayedSummary) {
+            ReplyChunks.split(displayedResponse)
+        } else {
+            emptyList()
+        }
+    }
     ScreenList(
         edgeButton = if (listening) null else {
             {
@@ -325,7 +344,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                     item(key = "prompt", contentType = "header") {
                         ListHeader(
                             modifier = Modifier.transformedHeight(this, spec).testTag(ConversationTags.PROMPT),
-                            transformation = SurfaceTransformation(spec),
+                            transformation = rememberSurfaceTransformation(spec),
                         ) {
                             Text(
                                 "“${state.userText}”",
@@ -360,7 +379,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                         )
                     }
                 }
-                if (state.responseText.isNotEmpty()) {
+                if (displayedResponse.isNotEmpty()) {
                     item(key = "summary", contentType = "summary_card") {
                         TitleCard(
                             onClick = {},
@@ -370,7 +389,7 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).testTag(ConversationTags.SUMMARY),
                             transformation = rememberSurfaceTransformation(spec),
                         ) {
-                            Text(state.summary, style = roles.typography.reading, color = roles.text)
+                            Text(displayedSummary, style = roles.typography.reading, color = roles.text)
                         }
                     }
                     if (state.sessionId != null) {
@@ -421,8 +440,12 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
                             }
                         }
                     }
-                    if (state.responseText.trim() != state.summary) {
-                        itemsIndexed(ReplyChunks.split(state.responseText)) { index, chunk ->
+                    if (replyChunks.isNotEmpty()) {
+                        itemsIndexed(
+                            items = replyChunks,
+                            key = { index, _ -> "reply_$index" },
+                            contentType = { _, _ -> "reply_chunk" },
+                        ) { index, chunk ->
                             Text(
                                 chunk,
                                 style = roles.typography.body,
@@ -444,6 +467,43 @@ fun ConversationScreen(state: ConversationUiState, actions: ConversationActions)
             }
         }
     }
+}
+
+/**
+ * Throttles streaming reply updates on the watch so regex chunking and TransformingLazyColumn
+ * re-measurement run at most once per [intervalMs] instead of on every token.
+ */
+@Composable
+private fun rememberThrottledWatchText(
+    text: String,
+    streaming: Boolean,
+    intervalMs: Long = 100L,
+): String {
+    var rendered by remember { mutableStateOf(text) }
+    val latestText by rememberUpdatedState(text)
+    if (!streaming && rendered != text) {
+        rendered = text
+    }
+    LaunchedEffect(streaming) {
+        if (!streaming) return@LaunchedEffect
+        var lastEmitMs = SystemClock.uptimeMillis()
+        snapshotFlow { latestText }
+            .conflate()
+            .collect { candidate ->
+                if (candidate == rendered) return@collect
+                if (candidate.isEmpty()) {
+                    rendered = ""
+                    lastEmitMs = SystemClock.uptimeMillis()
+                } else {
+                    val now = SystemClock.uptimeMillis()
+                    val remaining = intervalMs - (now - lastEmitMs)
+                    if (remaining > 0L) delay(remaining)
+                    rendered = latestText
+                    lastEmitMs = SystemClock.uptimeMillis()
+                }
+            }
+    }
+    return if (streaming) rendered else text
 }
 
 internal fun androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope.continueOnPhoneItems(

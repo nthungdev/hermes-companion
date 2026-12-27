@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -12,10 +13,10 @@ import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.hermes.watch.ui.common.ScreenList
+import com.hermes.watch.ui.common.rememberSurfaceTransformation
 import com.hermes.watch.ui.common.roundSafeItem
 import com.hermes.watch.ui.common.widened
 import com.hermes.watch.ui.theme.HermesTheme
@@ -25,18 +26,19 @@ fun SessionsScreen(
     state: SessionsUiState,
     onOpen: (String) -> Unit,
     onRefresh: () -> Unit,
-    now: Long = System.currentTimeMillis(),
+    now: Long? = null,
 ) {
     val roles = HermesTheme.roles
     val buttonPadding = ButtonDefaults.ContentPadding.widened(roles.spacing.xs)
+    val effectiveNow = remember(now, state.sessions) { now ?: System.currentTimeMillis() }
     ScreenList { spec ->
-        item {
-            ListHeader(transformation = SurfaceTransformation(spec)) {
+        item(key = "header", contentType = "header") {
+            ListHeader(transformation = rememberSurfaceTransformation(spec)) {
                 Text("Recent sessions", style = roles.typography.label, color = roles.text)
             }
         }
         if (state.loading && state.sessions.isEmpty()) {
-            item {
+            item(key = "loading", contentType = "status") {
                 Text(
                     "Loading…",
                     style = roles.typography.body,
@@ -47,7 +49,7 @@ fun SessionsScreen(
             }
         }
         state.message?.let { message ->
-            item {
+            item(key = "message", contentType = "status") {
                 Text(
                     message,
                     style = roles.typography.code,
@@ -57,7 +59,13 @@ fun SessionsScreen(
                 )
             }
         }
-        items(state.sessions, key = { it.id }) { session ->
+        items(state.sessions, key = { it.id }, contentType = { "session" }) { session ->
+            val subtitle = remember(session.updatedAtEpochMs, session.preview, effectiveNow) {
+                val time = session.updatedAtEpochMs?.let {
+                    DateUtils.getRelativeTimeSpanString(it, effectiveNow, DateUtils.MINUTE_IN_MILLIS).toString()
+                }
+                listOfNotNull(time, session.preview).joinToString(" · ")
+            }
             FilledTonalButton(
                 onClick = { onOpen(session.id) },
                 colors = ButtonDefaults.filledTonalButtonColors(
@@ -70,13 +78,10 @@ fun SessionsScreen(
                     .fillMaxWidth()
                     .heightIn(min = roles.controls.primary)
                     .transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 secondaryLabel = {
-                    val time = session.updatedAtEpochMs?.let {
-                        DateUtils.getRelativeTimeSpanString(it, now, DateUtils.MINUTE_IN_MILLIS).toString()
-                    }
                     Text(
-                        listOfNotNull(time, session.preview).joinToString(" · "),
+                        subtitle,
                         style = roles.typography.metadata,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -92,7 +97,7 @@ fun SessionsScreen(
                 },
             )
         }
-        item {
+        item(key = "refresh", contentType = "outlined_button") {
             OutlinedButton(
                 onClick = onRefresh,
                 contentPadding = buttonPadding,
@@ -100,7 +105,7 @@ fun SessionsScreen(
                     .fillMaxWidth()
                     .heightIn(min = roles.controls.primary)
                     .transformedHeight(this, spec),
-                transformation = SurfaceTransformation(spec),
+                transformation = rememberSurfaceTransformation(spec),
                 label = { Text("Refresh", style = roles.typography.label, maxLines = 1) },
             )
         }

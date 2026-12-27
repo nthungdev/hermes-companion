@@ -82,51 +82,61 @@ internal fun HermesMarkdownText(
         retainState = true,
     )
 
-    val safeUriHandler = remember(context, onLinkBlocked) {
+    val latestOnLinkBlocked by rememberUpdatedState(onLinkBlocked)
+    val safeUriHandler = remember(context) {
         object : UriHandler {
             override fun openUri(uri: String) {
                 if (!SafeLinkValidator.openExternalUrl(context, uri)) {
-                    onLinkBlocked(uri)
+                    latestOnLinkBlocked(uri)
                 }
             }
         }
     }
 
     val textColor = LocalContentColor.current
+    val colorScheme = MaterialTheme.colorScheme
     val colors = markdownColor(
         text = textColor,
-        codeBackground = MaterialTheme.colorScheme.surfaceContainerLowest,
-        inlineCodeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
-        dividerColor = MaterialTheme.colorScheme.outlineVariant,
-        tableBackground = MaterialTheme.colorScheme.surfaceContainerLow,
+        codeBackground = colorScheme.surfaceContainerLowest,
+        inlineCodeBackground = colorScheme.surfaceContainerHighest,
+        dividerColor = colorScheme.outlineVariant,
+        tableBackground = colorScheme.surfaceContainerLow,
     )
 
     // Chat text size from Appearance scales every markdown style.
     val bodyStyle = MaterialTheme.typography.bodyMedium.forChat()
     val codeStyle = HermesTheme.code.forChat()
-    val typography = markdownTypography(
-        h1 = MaterialTheme.typography.titleLarge.forChat().copy(fontWeight = FontWeight.SemiBold),
-        h2 = MaterialTheme.typography.titleMedium.forChat().copy(fontWeight = FontWeight.SemiBold),
-        h3 = MaterialTheme.typography.titleSmall.forChat().copy(fontWeight = FontWeight.SemiBold),
-        h4 = MaterialTheme.typography.bodyLarge.forChat().copy(fontWeight = FontWeight.SemiBold),
-        h5 = MaterialTheme.typography.bodyMedium.forChat().copy(fontWeight = FontWeight.SemiBold),
-        h6 = MaterialTheme.typography.bodySmall.forChat().copy(fontWeight = FontWeight.SemiBold),
-        text = bodyStyle,
-        code = codeStyle,
-        inlineCode = bodyStyle.copy(fontFamily = HermesFonts.Mono),
-        quote = bodyStyle,
-        paragraph = bodyStyle,
-        ordered = bodyStyle,
-        bullet = bodyStyle,
-        list = bodyStyle,
-        textLink = TextLinkStyles(
-            style = SpanStyle(
-                color = MaterialTheme.colorScheme.primary,
-                textDecoration = TextDecoration.Underline,
+    val h1Style = MaterialTheme.typography.titleLarge.forChat()
+    val h2Style = MaterialTheme.typography.titleMedium.forChat()
+    val h3Style = MaterialTheme.typography.titleSmall.forChat()
+    val h4Style = MaterialTheme.typography.bodyLarge.forChat()
+    val h6Style = MaterialTheme.typography.bodySmall.forChat()
+    val primaryColor = colorScheme.primary
+    val typography = remember(bodyStyle, codeStyle, h1Style, h2Style, h3Style, h4Style, h6Style, primaryColor) {
+        com.mikepenz.markdown.model.DefaultMarkdownTypography(
+            h1 = h1Style.copy(fontWeight = FontWeight.SemiBold),
+            h2 = h2Style.copy(fontWeight = FontWeight.SemiBold),
+            h3 = h3Style.copy(fontWeight = FontWeight.SemiBold),
+            h4 = h4Style.copy(fontWeight = FontWeight.SemiBold),
+            h5 = bodyStyle.copy(fontWeight = FontWeight.SemiBold),
+            h6 = h6Style.copy(fontWeight = FontWeight.SemiBold),
+            text = bodyStyle,
+            code = codeStyle,
+            inlineCode = bodyStyle.copy(fontFamily = HermesFonts.Mono),
+            quote = bodyStyle,
+            paragraph = bodyStyle,
+            ordered = bodyStyle,
+            bullet = bodyStyle,
+            list = bodyStyle,
+            textLink = TextLinkStyles(
+                style = SpanStyle(
+                    color = primaryColor,
+                    textDecoration = TextDecoration.Underline,
+                ),
             ),
-        ),
-        table = MaterialTheme.typography.bodySmall.forChat(),
-    )
+            table = h6Style,
+        )
+    }
 
     val padding: MarkdownPadding = markdownPadding(
         block = 4.dp,
