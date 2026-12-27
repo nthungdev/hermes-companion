@@ -184,4 +184,45 @@ class SurfaceSyncTest {
         assertEquals(2, widgetRefreshes)
         scope.cancel()
     }
+
+    @Test
+    fun skipsTokenReadAndWidgetRefreshWhenNoWidgetsArePinnedAndRefreshesOncePinned() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        var tokenReads = 0
+        val pinned = MutableStateFlow(false)
+        SurfaceSync(
+            scope = scope,
+            settings = settings,
+            history = history,
+            readToken = {
+                tokenReads++
+                "secret"
+            },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            refreshWidget = { widgetRefreshes++ },
+            publishShortcuts = { published += it },
+            widgetsPinned = pinned,
+        ).start()
+        advanceUntilIdle()
+        replies.value = LatestReply("s1", "Hello", 1L)
+        advanceUntilIdle()
+        assertEquals(0, tokenReads)
+        assertEquals(0, widgetRefreshes)
+        assertEquals(listOf(listOf("A", "B")), published)
+
+        // Pinning a widget later immediately subscribes, reads the token, and refreshes without a new state change.
+        pinned.value = true
+        advanceUntilIdle()
+        assertEquals(1, tokenReads)
+        assertEquals(1, widgetRefreshes)
+
+        // Unpinning stops further token reads and refreshes.
+        pinned.value = false
+        advanceUntilIdle()
+        replies.value = LatestReply("s1", "Later", 2L)
+        advanceUntilIdle()
+        assertEquals(1, tokenReads)
+        assertEquals(1, widgetRefreshes)
+        scope.cancel()
+    }
 }

@@ -32,7 +32,10 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -102,9 +105,11 @@ class MobileGatewayManager(
     private val realClient: HermesGatewayClient,
     private val newRealClient: () -> HermesGatewayClient,
     private val demoClient: HermesGatewayClient,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     /** Native sign-in grants. A profile with a grant connects with it instead of its static token. */
     private val credentials: GatewayCredentialProvider = GatewayCredentialProvider.NONE,
+    private val isTurnActive: () -> Boolean = { false },
+    private val idleDisconnectGraceMs: Long = DEFAULT_IDLE_DISCONNECT_GRACE_MS,
 ) : MobileGateway, ProjectOperations, MobileRoutines, MobileAttachments, MobileSkills, MobileConnectors {
     constructor(
         configStore: MobileConfigRepository,
@@ -125,6 +130,64 @@ class MobileGatewayManager(
     private var connectedConfig: GatewayConfig? = null
     @Volatile private var connectedToken: String? = null
     @Volatile private var connectionGeneration = 0L
+    private val lifecycleLock = Any()
+    @Volatile private var inForeground = true
+    @Volatile private var disconnectedForIdle = false
+    private var idleDisconnectJob: Job? = null
+
+    /** True while the app is visible or a turn is running in the foreground service. */
+    val shouldAutoReconnectOnNetwork: Boolean
+        get() = inForeground || isTurnActive()
+
+    /**
+     * Tracks foreground visibility so an idle background WebSocket does not keep OkHttp's
+     * periodic ping waking the radio indefinitely. Active turns stay connected.
+     */
+    fun setForeground(foreground: Boolean) {
+        if (foreground) {
+            val shouldCheckReconnect = synchronized(lifecycleLock) {
+                inForeground = true
+                val hadPendingJob = idleDisconnectJob != null
+                idleDisconnectJob?.cancel()
+                idleDisconnectJob = null
+                hadPendingJob || disconnectedForIdle
+            }
+            if (shouldCheckReconnect) {
+                scope.launch {
+                    val needsReconnect = connectMutex.withLock {
+                        if (!inForeground || !disconnectedForIdle) {
+                            false
+                        } else {
+                            disconnectedForIdle = false
+                            true
+                        }
+                    }
+                    if (needsReconnect) {
+                        val settings = configStore.settings.first()
+                        if (inForeground && !settings.demoMode && !settings.activeProfile?.gatewayUrl.isNullOrBlank()) {
+                            ensureConnected()
+                        }
+                    }
+                }
+            }
+        } else {
+            synchronized(lifecycleLock) {
+                inForeground = false
+                idleDisconnectJob?.cancel()
+                idleDisconnectJob = scope.launch {
+                    delay(idleDisconnectGraceMs)
+                    if (inForeground || isTurnActive()) return@launch
+                    connectMutex.withLock {
+                        if (inForeground || isTurnActive()) return@withLock
+                        if (activeClient.value != null) {
+                            disconnectedForIdle = true
+                            withContext(NonCancellable) { disconnect() }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /** The connection generation whose connect the gateway refused after it ended the profile's sign-in. */
     private val sessionEndedGeneration = MutableStateFlow<Long?>(null)
@@ -288,6 +351,7 @@ class MobileGatewayManager(
                 val connected = updated.client.connect(config).getOrElse { throw sessionEndedOr(updated, it, signInEnded) }
                 connectedConfig = config
                 connectedToken = config.token
+                disconnectedForIdle = false
                 return updated.client to connected
             }
             if (wakeReconnect && state is ConnectionState.Reconnecting) bound.client.wakeReconnect()
@@ -311,6 +375,7 @@ class MobileGatewayManager(
         return AuthRequiredException(SESSION_ENDED.reason)
     }
 
+    /** Caller must hold [connectMutex]. */
     private suspend fun disconnect() {
         val old = activeClient.value
         activeClient.value = null
@@ -462,6 +527,9 @@ class MobileGatewayManager(
     }
 
     companion object {
+        /** Grace window before closing an idle background WebSocket to save battery. */
+        const val DEFAULT_IDLE_DISCONNECT_GRACE_MS = 15_000L
+
         /** What chat shows when the gateway refuses a profile whose sign-in it ended. */
         val SESSION_ENDED = ConnectionState.Failed("Session ended. Sign in again in Settings.", authRequired = true)
     }

@@ -127,11 +127,13 @@ class CompanionViewModel(
     private val gateway: MobileGateway? = null,
     private val nativeAuth: NativeAuthController? = null,
     private val appearanceStore: AppearanceRepository? = null,
+    private val deferSettingsProbes: Boolean = false,
 ) : ViewModel() {
     private val _state = MutableStateFlow(CompanionUiState())
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
     private var nativeStatuses: Map<String, NativeSignInStatus> = emptyMap()
+    private var settingsProbesActivated = !deferSettingsProbes
     private var authFlowsJob: Job? = null
     private var modelsJob: Job? = null
     private var healthJob: Job? = null
@@ -167,7 +169,9 @@ class CompanionViewModel(
             viewModelScope.launch {
                 // Probe the edited profile's saved gateway whenever it changes. Save, Test and profile
                 // selection probe again while it is not offered, so a failed probe is retried.
-                state.map { current -> savedUrl(current) }.distinctUntilChanged().collect(::refreshAuthFlows)
+                state.map { current -> savedUrl(current) }.distinctUntilChanged().collect { url ->
+                    if (settingsProbesActivated) refreshAuthFlows(url)
+                }
             }
         }
         viewModelScope.launch {
@@ -249,7 +253,20 @@ class CompanionViewModel(
                 }
             }
         }
+        if (!deferSettingsProbes) {
+            refreshWatches()
+        }
+    }
+
+    /**
+     * Activates Settings-only probes (Play Services watch discovery and `/api/status` auth-flow
+     * lookup) on first Settings open so cold start into Chat avoids duplicate network and IPC work.
+     */
+    fun onSettingsOpened() {
+        if (settingsProbesActivated) return
+        settingsProbesActivated = true
         refreshWatches()
+        refreshAuthFlows(savedUrl(_state.value))
     }
 
     /** Immutable preference bindings exposed for Assignment K to wire E and G cleanly. */
