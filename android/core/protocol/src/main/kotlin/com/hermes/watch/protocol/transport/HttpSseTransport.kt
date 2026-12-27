@@ -83,7 +83,7 @@ class HttpSseTransport(
 
     private class ActiveTurn(val turnId: String, @Volatile var call: Call, @Volatile var job: Job? = null)
 
-    override suspend fun connect(): ConnectionState.Connected {
+    override suspend fun connect(): ConnectionState.Connected = withContext(ioDispatcher) {
         val health = get(GatewayRoutes.HEALTH.path, auth = false).use { response ->
             if (!response.isSuccessful) {
                 throw GatewayException("Health check failed with HTTP ${response.code}", httpCode = response.code)
@@ -105,7 +105,7 @@ class HttpSseTransport(
             models = models,
             defaultModel = models.firstOrNull(),
         )
-        return ConnectionState.Connected(TransportMode.HTTP_SSE, runtime, approvalsSupported = false)
+        ConnectionState.Connected(TransportMode.HTTP_SSE, runtime, approvalsSupported = false)
     }
 
     override suspend fun close() {
@@ -119,12 +119,14 @@ class HttpSseTransport(
     override suspend fun describeRuntime(): RuntimeInfo = runtime
 
     override suspend fun listSessions(limit: Int): List<SessionSummary> {
-        val remote = redactingIo("List sessions", config.token) {
-            get(GatewayRoutes.SESSIONS_LIST.path + "?limit=$limit", auth = true).use { response ->
-                when (response.code) {
-                    404, 405, 501 -> null
-                    in 200..299 -> parseSessionList(response.body.string())
-                    else -> throw GatewayException("Could not list sessions: HTTP ${response.code}", httpCode = response.code)
+        val remote = withContext(ioDispatcher) {
+            redactingIo("List sessions", config.token) {
+                get(GatewayRoutes.SESSIONS_LIST.path + "?limit=$limit", auth = true).use { response ->
+                    when (response.code) {
+                        404, 405, 501 -> null
+                        in 200..299 -> parseSessionList(response.body.string())
+                        else -> throw GatewayException("Could not list sessions: HTTP ${response.code}", httpCode = response.code)
+                    }
                 }
             }
         }
@@ -163,12 +165,13 @@ class HttpSseTransport(
     }
 
     /** Returns the status code and the error code or message, if any. */
-    private suspend fun postSession(body: CreateSessionBody): Pair<Int, String?> =
+    private suspend fun postSession(body: CreateSessionBody): Pair<Int, String?> = withContext(ioDispatcher) {
         post(GatewayRoutes.SESSIONS_CREATE.path, json.encodeToString(CreateSessionBody.serializer(), body)).use { response ->
             val text = response.body.string()
             val error = decodeOrNull(ApiErrorEnvelope.serializer(), text)?.error
             response.code to (error?.code ?: error?.message)
         }
+    }
 
     override suspend fun submitPrompt(sessionId: String, text: String, model: String?): String {
         ensureSession(sessionId, null)
@@ -206,7 +209,7 @@ class HttpSseTransport(
             val isCompletions = call.request().url.encodedPath.endsWith("/chat/completions")
             response.use {
                 if (!it.isSuccessful) {
-                    val body = runCatching { it.body.string() }.getOrDefault("")
+                    val body = withContext(ioDispatcher) { runCatching { it.body.string() }.getOrDefault("") }
                     val message = decodeOrNull(ApiErrorEnvelope.serializer(), body)?.error?.message ?: "HTTP ${it.code}"
                     emitter.emit(TurnEvent.TurnFailed(sessionId, turnId, redact(message)))
                     return

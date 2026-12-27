@@ -45,7 +45,9 @@ import com.hermes.watch.protocol.rpc.JsonRpcCodec
 import com.hermes.watch.protocol.rpc.RpcInbound
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -53,6 +55,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.utf8Size
 import kotlinx.serialization.json.JsonArray
@@ -96,6 +99,7 @@ class WebSocketRpcTransport internal constructor(
     private val identity: ClientIdentity,
     private val limits: TransportLimits,
     private val dialect: GatewayDialect,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : GatewayTransport {
     /** Speaks the dialect of every supported gateway, for callers that ran no version gate. */
     constructor(
@@ -106,7 +110,8 @@ class WebSocketRpcTransport internal constructor(
         timings: TransportTimings = TransportTimings(),
         identity: ClientIdentity = ClientIdentity(),
         limits: TransportLimits = TransportLimits(),
-    ) : this(config, client, scope, listener, timings, identity, limits, GatewayDialects.select(null))
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(config, client, scope, listener, timings, identity, limits, GatewayDialects.select(null), ioDispatcher)
 
     override val mode: TransportMode = TransportMode.WEBSOCKET_RPC
 
@@ -428,26 +433,28 @@ class WebSocketRpcTransport internal constructor(
             .apply { token?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") } }
             .post("{}".toRequestBody(JSON_MEDIA))
             .build()
-        ticketClient.newCall(request).await().use { response ->
-            if (!response.isSuccessful) {
-                val auth = response.code in AUTH_CODES
-                throw GatewayException(
-                    if (auth && token.isNullOrEmpty()) {
-                        noSignInMessage(response.code)
-                    } else if (auth) {
-                        "Ticket exchange refused the token (HTTP ${response.code})"
-                    } else {
-                        "Ticket exchange failed with HTTP ${response.code}"
-                    },
-                    httpCode = response.code,
-                    fallbackEligible = response.code in FALLBACK_CODES,
-                    authFailed = auth,
-                )
+        withContext(ioDispatcher) {
+            ticketClient.newCall(request).await().use { response ->
+                if (!response.isSuccessful) {
+                    val auth = response.code in AUTH_CODES
+                    throw GatewayException(
+                        if (auth && token.isNullOrEmpty()) {
+                            noSignInMessage(response.code)
+                        } else if (auth) {
+                            "Ticket exchange refused the token (HTTP ${response.code})"
+                        } else {
+                            "Ticket exchange failed with HTTP ${response.code}"
+                        },
+                        httpCode = response.code,
+                        fallbackEligible = response.code in FALLBACK_CODES,
+                        authFailed = auth,
+                    )
+                }
+                val body = response.body.string()
+                val ticket = runCatching { json.decodeFromString(TicketResponse.serializer(), body).ticket }.getOrNull()
+                if (ticket.isNullOrEmpty()) throw GatewayException("Ticket exchange returned no ticket")
+                ticket
             }
-            val body = response.body.string()
-            val ticket = runCatching { json.decodeFromString(TicketResponse.serializer(), body).ticket }.getOrNull()
-            if (ticket.isNullOrEmpty()) throw GatewayException("Ticket exchange returned no ticket")
-            ticket
         }
     }
 
@@ -828,7 +835,7 @@ class WebSocketRpcTransport internal constructor(
             listener.onStateChanged(ConnectionState.Failed(e.message ?: "Sign in again", authRequired = true))
             throw e
         }
-        return readSessionTranscript(client, base, GatewayRoutes.DASHBOARD_SESSION_MESSAGES, token, sessionId)
+        return readSessionTranscript(client, base, GatewayRoutes.DASHBOARD_SESSION_MESSAGES, token, sessionId, ioDispatcher)
     }
 
     override suspend fun createSession(title: String?): String {

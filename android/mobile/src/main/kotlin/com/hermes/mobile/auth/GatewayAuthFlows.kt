@@ -2,7 +2,10 @@ package com.hermes.mobile.auth
 
 import com.hermes.watch.protocol.GatewayUrls
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +30,10 @@ fun interface GatewayAuthFlows {
     }
 }
 
-class OkHttpGatewayAuthFlows(client: OkHttpClient) : GatewayAuthFlows {
+class OkHttpGatewayAuthFlows(
+    client: OkHttpClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : GatewayAuthFlows {
     // No credential is sent, and a redirect could point anywhere: do not follow one.
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val json = Json { ignoreUnknownKeys = true }
@@ -41,15 +47,17 @@ class OkHttpGatewayAuthFlows(client: OkHttpClient) : GatewayAuthFlows {
         } catch (_: IllegalArgumentException) {
             return emptySet()
         }
-        return try {
-            http.newCall(request).awaitResponse().use { response ->
-                if (!response.isSuccessful) return emptySet()
-                parse(response.peekBody(MAX_BODY_BYTES).string())
+        return withContext(ioDispatcher) {
+            try {
+                http.newCall(request).awaitResponse().use { response ->
+                    if (!response.isSuccessful) return@withContext emptySet()
+                    parse(response.peekBody(MAX_BODY_BYTES).string())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                emptySet()
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: IOException) {
-            emptySet()
         }
     }
 

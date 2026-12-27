@@ -5,6 +5,9 @@ import com.hermes.watch.protocol.GatewayUrls
 import com.hermes.watch.protocol.Redaction
 import com.hermes.watch.protocol.transport.await
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -66,6 +69,7 @@ class NativeAuthClient(
     baseUrl: String,
     client: OkHttpClient,
     private val random: SecureRandom = SecureRandom(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : TokenRefresher {
     private val base: String = GatewayUrls.normalizeBase(baseUrl).also { it.toHttpUrl() }
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
@@ -105,41 +109,42 @@ class NativeAuthClient(
         return post(GatewayRoutes.NATIVE_REFRESH.path, body, isExchange = false, refreshToken)
     }
 
-    private suspend fun post(path: String, body: String, isExchange: Boolean, vararg secrets: String): NativeTokens {
-        val request = Request.Builder()
-            .url(GatewayUrls.httpUrl(base, path))
-            .header("Accept", "application/json")
-            .post(body.toRequestBody(JSON_MEDIA))
-            .build()
-        val what = if (isExchange) "Token exchange" else "Token refresh"
-        val response = try {
-            http.newCall(request).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            throw NativeAuthException.Unavailable("$what failed: " + Redaction.redact(e.message ?: e.javaClass.simpleName, *secrets))
-        }
-        response.use {
-            val text = try {
-                response.peekBody(MAX_BODY_BYTES).string()
+    private suspend fun post(path: String, body: String, isExchange: Boolean, vararg secrets: String): NativeTokens =
+        withContext(ioDispatcher) {
+            val request = Request.Builder()
+                .url(GatewayUrls.httpUrl(base, path))
+                .header("Accept", "application/json")
+                .post(body.toRequestBody(JSON_MEDIA))
+                .build()
+            val what = if (isExchange) "Token exchange" else "Token refresh"
+            val response = try {
+                http.newCall(request).await()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IOException) {
                 throw NativeAuthException.Unavailable("$what failed: " + Redaction.redact(e.message ?: e.javaClass.simpleName, *secrets))
             }
-            if (response.isSuccessful) {
-                return parseTokens(text)
-                    ?: throw NativeAuthException.UnexpectedResponse("$what returned a malformed body", response.code)
-            }
-            val error = errorString(text)?.let { Redaction.redact(it, *secrets).take(MAX_ERROR_CHARS) }
-            val detail = "$what failed with HTTP ${response.code}" + (error?.let { ": $it" } ?: "")
-            throw when {
-                response.code == 401 && error == SESSION_EXPIRED -> NativeAuthException.SessionExpired()
-                response.code == 503 || response.code == 429 || response.code >= 500 ->
-                    NativeAuthException.Unavailable(detail, response.code)
-                isExchange && response.code == 400 -> NativeAuthException.InvalidCode(detail)
-                else -> NativeAuthException.UnexpectedResponse(detail, response.code)
+            response.use {
+                val text = try {
+                    response.peekBody(MAX_BODY_BYTES).string()
+                } catch (e: IOException) {
+                    throw NativeAuthException.Unavailable("$what failed: " + Redaction.redact(e.message ?: e.javaClass.simpleName, *secrets))
+                }
+                if (response.isSuccessful) {
+                    return@withContext parseTokens(text)
+                        ?: throw NativeAuthException.UnexpectedResponse("$what returned a malformed body", response.code)
+                }
+                val error = errorString(text)?.let { Redaction.redact(it, *secrets).take(MAX_ERROR_CHARS) }
+                val detail = "$what failed with HTTP ${response.code}" + (error?.let { ": $it" } ?: "")
+                throw when {
+                    response.code == 401 && error == SESSION_EXPIRED -> NativeAuthException.SessionExpired()
+                    response.code == 503 || response.code == 429 || response.code >= 500 ->
+                        NativeAuthException.Unavailable(detail, response.code)
+                    isExchange && response.code == 400 -> NativeAuthException.InvalidCode(detail)
+                    else -> NativeAuthException.UnexpectedResponse(detail, response.code)
+                }
             }
         }
-    }
 
     private fun randomUrlSafe(bytes: Int): String {
         val buf = ByteArray(bytes)

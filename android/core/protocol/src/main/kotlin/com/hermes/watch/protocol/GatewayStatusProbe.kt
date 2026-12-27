@@ -2,6 +2,9 @@ package com.hermes.watch.protocol
 
 import com.hermes.watch.protocol.transport.await
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,7 +26,11 @@ internal data class GatewayStatus(
  * version a transport reports instead. The API server host has no `/api/status`, so null is normal
  * there.
  */
-internal class GatewayStatusProbe(client: OkHttpClient, timeoutMs: Long) {
+internal class GatewayStatusProbe(
+    client: OkHttpClient,
+    timeoutMs: Long,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
     private val http = client.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -40,14 +47,16 @@ internal class GatewayStatusProbe(client: OkHttpClient, timeoutMs: Long) {
         } catch (_: IllegalArgumentException) {
             return null
         }
-        return try {
-            http.newCall(request).await().use { response ->
-                if (!response.isSuccessful) null else parse(response.peekBody(MAX_BODY_BYTES).string())
+        return withContext(ioDispatcher) {
+            try {
+                http.newCall(request).await().use { response ->
+                    if (!response.isSuccessful) null else parse(response.peekBody(MAX_BODY_BYTES).string())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: IOException) {
-            null
         }
     }
 

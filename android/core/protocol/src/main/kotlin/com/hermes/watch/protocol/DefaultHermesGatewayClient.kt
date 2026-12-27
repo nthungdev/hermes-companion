@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.UUID
@@ -96,7 +97,7 @@ class DefaultHermesGatewayClient(
     @Volatile private var transport: GatewayTransport? = null
     @Volatile private var config: GatewayConfig? = null
 
-    private val statusProbe = GatewayStatusProbe(httpClient, timings.handshakeTimeoutMs)
+    private val statusProbe = GatewayStatusProbe(httpClient, timings.handshakeTimeoutMs, ioDispatcher)
 
     /** The current connection's gate result, applied again to the Connected states of reconnects. */
     @Volatile private var gate: Gate? = null
@@ -197,7 +198,7 @@ class DefaultHermesGatewayClient(
                 throw AuthRequiredException(NATIVE_SIGN_IN_ENDED)
             }
             val wsListener = listener ?: BoundListener()
-            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits, dialect)
+            val ws = WebSocketRpcTransport(config, httpClient, scope, wsListener, timings, identity, limits, dialect, ioDispatcher)
             (wsListener as? BoundListener)?.bound = ws
             install(ws)
             try {
@@ -274,12 +275,19 @@ class DefaultHermesGatewayClient(
         val started = clock()
         val health = try {
             val request = Request.Builder().url(GatewayUrls.httpUrl(config.baseUrl, "/health")).get().build()
-            httpClient.newCall(request).await().use { response ->
-                if (!response.isSuccessful) {
-                    return HealthResult(false, null, null, null, "Health check failed with HTTP ${response.code}")
+            withContext(ioDispatcher) {
+                httpClient.newCall(request).await().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext null to HealthResult(false, null, null, null, "Health check failed with HTTP ${response.code}")
+                    }
+                    val parsed = runCatching {
+                        JsonRpcCodec.json.decodeFromString(HealthResponse.serializer(), response.body.string())
+                    }.getOrDefault(HealthResponse())
+                    parsed to null
                 }
-                runCatching { JsonRpcCodec.json.decodeFromString(HealthResponse.serializer(), response.body.string()) }
-                    .getOrDefault(HealthResponse())
+            }.let { (parsed, failure) ->
+                if (failure != null) return failure
+                parsed!!
             }
         } catch (e: CancellationException) {
             throw e
