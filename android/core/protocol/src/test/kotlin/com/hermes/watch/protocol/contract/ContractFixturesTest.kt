@@ -43,7 +43,7 @@ import java.io.File
 
 /**
  * Checks the recorded contract in `contract/v1/` against itself and against
- * the app: every fixture matches the pinned 1.1.1 OpenRPC schema and the minimum 1.0.3 one, every route the app calls has a fixture
+ * the app: every fixture matches the pinned 1.1.2 OpenRPC schema and the minimum 1.0.3 one, every route the app calls has a fixture
  * from upstream source, and the HTTP fixtures decode through the HTTP transport.
  *
  * What the WebSocket dialect makes of the RPC fixtures is in `V1DialectContractTest` and
@@ -55,10 +55,10 @@ class ContractFixturesTest {
     private val minimum = ContractFixtures("v1", "openrpc-minimum.json")
 
     @Test
-    fun pinnedContractIsHermes111() {
-        assertSource(contract, "v1.1.1", "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec")
-        assertEquals(listOf(275, 63, 21, 83), ContractFixtures.SECTIONS.map { contract.names(it).size })
-        assertEquals(SupportedGateway.TESTED, ServerVersion.parse("v1.1.1"))
+    fun pinnedContractIsHermes112() {
+        assertSource(contract, "v1.1.2", "d8778557d325ba4ad5c7da02ec9717c7e7b72e66")
+        assertEquals(listOf(277, 67, 21, 83), ContractFixtures.SECTIONS.map { contract.names(it).size })
+        assertEquals(SupportedGateway.TESTED, ServerVersion.parse("v1.1.2"))
     }
 
     @Test

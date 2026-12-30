@@ -34,7 +34,7 @@ class SupportedGatewayTest {
 
     @Test
     fun versionsUpToTheTestedOneAreSupportedWithoutWarning() {
-        for (version in listOf("1.0.3", "1.0.8", "1.1.1")) {
+        for (version in listOf("1.0.3", "1.0.8", "1.1.1", "1.1.2")) {
             val result = SupportedGateway.checkVersion(version)
             assertEquals(GatewayCompatibility.Supported(version), result)
             assertNull(result.warning)
@@ -43,11 +43,11 @@ class SupportedGatewayTest {
 
     @Test
     fun newerMinorOrPatchConnectsWithWarning() {
-        for (version in listOf("1.1.2", "1.2.0", "1.99.0")) {
+        for (version in listOf("1.1.3", "1.2.0", "1.99.0")) {
             val result = SupportedGateway.checkVersion(version)
             assertEquals(GatewayCompatibility.Newer(version), result)
             assertTrue(result.warning!!.contains(version))
-            assertTrue(result.warning!!.contains("1.1.1"))
+            assertTrue(result.warning!!.contains("1.1.2"))
         }
     }
 

@@ -1,10 +1,10 @@
 {
  "source": {
   "repo": "NousResearch/hermes-agent",
-  "tag": "v1.1.1",
-  "commit": "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec",
+  "tag": "v1.1.2",
+  "commit": "d8778557d325ba4ad5c7da02ec9717c7e7b72e66",
   "path": "apps/shared/src/gateway-contract.openrpc.json",
-  "sha256": "98c98f955ceb975b565c24d43e5f778f5c092a4e6f96000574e13d3d48027bdc"
+  "sha256": "294d48c1adf6dc349d5a8ba8b2b7209f56346ca9c67f239a57c40d4124f6d41f"
  },
  "info": {
   "title": "Hermes TUI/Desktop gateway",
@@ -90,8 +90,10 @@
    "groups.log",
    "groups.members.update",
    "groups.peer.invite",
+   "groups.peer.reachable",
    "groups.peer.register",
    "groups.peer.revoke",
+   "groups.peer.seat",
    "groups.promote",
    "groups.rename",
    "groups.replica_state",
@@ -312,8 +314,10 @@
    "groups.discard",
    "groups.list_all",
    "groups.peer.invite",
+   "groups.peer.reachable",
    "groups.peer.register",
    "groups.peer.revoke",
+   "groups.peer.seat",
    "groups.retry",
    "image.attach_bytes",
    "inbox.list",
@@ -330,6 +334,8 @@
    "prompt.resume_queue",
    "prompt.steer_queued",
    "prompt.submit",
+   "rollback.file_history",
+   "rollback.file_restore",
    "rollback.session_diff",
    "runtime.describe",
    "session.account_usage",
@@ -466,7 +472,7 @@
  "watched": {
   "method/client.capabilities": {
    "app": true,
-   "sha256": "4dd449a5762ce9e1b59056c4d8beabca287a750a6da20d980cff7b40685009d8",
+   "sha256": "271c0ff1ce83301e89b25637cb5d6142776e515f9dafb644bad81f63c6a86950",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -589,6 +595,46 @@
           "default": "",
           "maxLength": 64,
           "type": "string"
+         },
+         "hardware": {
+          "anyOf": [
+           {
+            "additionalProperties": false,
+            "properties": {
+             "cpu": {
+              "default": "",
+              "maxLength": 512,
+              "type": "string"
+             },
+             "cores": {
+              "default": 0,
+              "maximum": 65536,
+              "minimum": 0,
+              "type": "integer"
+             },
+             "memory_gb": {
+              "default": 0,
+              "maximum": 1048576,
+              "minimum": 0,
+              "type": "integer"
+             },
+             "gpus": {
+              "default": [],
+              "items": {
+               "maxLength": 512,
+               "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+             }
+            },
+            "type": "object"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null
          },
          "off_profiles": {
           "default": [],
@@ -713,6 +759,10 @@
       "type": "boolean"
      },
      "device_bridge_allowlist": {
+      "default": false,
+      "type": "boolean"
+     },
+     "device_bridge_hardware": {
       "default": false,
       "type": "boolean"
      }
@@ -2232,7 +2282,7 @@
   },
   "method/prompt.submit": {
    "app": true,
-   "sha256": "74e883211a93cf38e5dbbeefa71a1d6ed9a4a43531e2506f6691e5a45b892f39",
+   "sha256": "bd3e0ae1ba364af06f7595487f2aaf5fe16a0c6df41a97ba2828028c89279ad0",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -2312,6 +2362,17 @@
       "anyOf": [
        {
         "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "hud_origin": {
+      "anyOf": [
+       {
+        "type": "boolean"
        },
        {
         "type": "null"
@@ -2598,7 +2659,7 @@
   },
   "server_request/approval": {
    "app": true,
-   "sha256": "4414b919aa842ac754ac62e5a72653b5d3e7cdd24d9f24c4d2279c943348990e",
+   "sha256": "f6477cfce9628abe5e8b82fbe405990f1e4c2ee798ea79faa0eebdfa1e0c4428",
    "params": {
     "additionalProperties": true,
     "properties": {
@@ -3019,6 +3080,34 @@
        }
       ],
       "default": null
+     },
+     "file_diff": {
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "diff": {
+          "type": "string"
+         },
+         "partial": {
+          "default": false,
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "path",
+         "diff"
+        ],
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      }
     },
     "required": [
@@ -3084,7 +3173,7 @@
   },
   "notification/gateway.ready": {
    "app": true,
-   "sha256": "ab3965165b7c6b4546c70a62b5ddffdef4265e94243cf4e852b7de31c317a5eb",
+   "sha256": "a549c8c9f2e0ea57eafdea36a9140eea4a8e1f296886de61a40fa0d1cb06c073",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -3182,6 +3271,17 @@
       "default": null
      },
      "reply_surface": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "hud_origin": {
       "anyOf": [
        {
         "type": "boolean"
@@ -3295,6 +3395,17 @@
       "default": null
      },
      "resumed_handshake": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "replay_paging": {
       "anyOf": [
        {
         "type": "boolean"
@@ -3535,7 +3646,7 @@
   },
   "method/approval.pending": {
    "app": false,
-   "sha256": "079aa92a30bb44b7964637eb5d7fbaf19aba1e5f802ded85aff87285ca3b767a",
+   "sha256": "d3cfa39ff0e95016da7a186765a27b214f15a6eb69b8265338643ed3c39273d4",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -3854,6 +3965,34 @@
          "anyOf": [
           {
            "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "file_diff": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "path": {
+             "type": "string"
+            },
+            "diff": {
+             "type": "string"
+            },
+            "partial": {
+             "default": false,
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "path",
+            "diff"
+           ],
+           "type": "object"
           },
           {
            "type": "null"
@@ -7287,7 +7426,7 @@
   },
   "canonical/session.create": {
    "app": false,
-   "sha256": "5563f4b0977e0a4617703bbf63f6c39f2f21eedd4b1cb6828a193e59cc83ce4a",
+   "sha256": "5dc19fbf96b09132abe3ac5fe0e79e7f5dbf3615c6fe225a67e3c9b08f2f2f59",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -8032,6 +8171,17 @@
      "running": {
       "type": "boolean"
      },
+     "turn_started_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "authority_epoch": {
       "type": "integer"
      },
@@ -8354,6 +8504,17 @@
          ],
          "default": null
         },
+        "optional": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
         "edit": {
          "anyOf": [
           {
@@ -8489,6 +8650,34 @@
          "anyOf": [
           {
            "additionalProperties": true,
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "file_diff": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "path": {
+             "type": "string"
+            },
+            "diff": {
+             "type": "string"
+            },
+            "partial": {
+             "default": false,
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "path",
+            "diff"
+           ],
            "type": "object"
           },
           {
@@ -9454,6 +9643,17 @@
         "default": null
        },
        "last_active_at": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "turn_started_at": {
         "anyOf": [
          {
           "type": "number"
@@ -10325,7 +10525,7 @@
   },
   "canonical/session.resume": {
    "app": false,
-   "sha256": "95b697415bf2441e7d7780447632cd80891ee0cacc1547a36e84e2eb3b10b9a4",
+   "sha256": "9168878a745a5fa4dcf21a8a0bfc39152de4073c504aebc447e4a007ebf6501f",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -10845,6 +11045,17 @@
      "running": {
       "type": "boolean"
      },
+     "turn_started_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
      "authority_epoch": {
       "type": "integer"
      },
@@ -11167,6 +11378,17 @@
          ],
          "default": null
         },
+        "optional": {
+         "anyOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
         "edit": {
          "anyOf": [
           {
@@ -11302,6 +11524,34 @@
          "anyOf": [
           {
            "additionalProperties": true,
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "default": null
+        },
+        "file_diff": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "path": {
+             "type": "string"
+            },
+            "diff": {
+             "type": "string"
+            },
+            "partial": {
+             "default": false,
+             "type": "boolean"
+            }
+           },
+           "required": [
+            "path",
+            "diff"
+           ],
            "type": "object"
           },
           {
@@ -12267,6 +12517,17 @@
         "default": null
        },
        "last_active_at": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "turn_started_at": {
         "anyOf": [
          {
           "type": "number"
@@ -13414,7 +13675,7 @@
   },
   "canonical/session.events.since": {
    "app": false,
-   "sha256": "856fda17362c178c3a7e6eb3e0cc48975948f0be87634f77cfa191701db96966",
+   "sha256": "e56858a85c27ba9423d5533fb2fa0181e2f566fa7010805756e0f6268f426313",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -13444,6 +13705,18 @@
       "anyOf": [
        {
         "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
+     },
+     "max_bytes": {
+      "anyOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
        },
        {
         "type": "null"
@@ -13545,6 +13818,17 @@
      },
      "count": {
       "type": "integer"
+     },
+     "more": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null
      },
      "open_requests": {
       "anyOf": [
@@ -13699,7 +13983,7 @@
   },
   "canonical/prompt.submit": {
    "app": false,
-   "sha256": "71efac9568bb7d4a35c19b0877950987b08f3d623e99b7d1bd44a0cf7b3a1105",
+   "sha256": "5b0b23041c4a116314e65574dcd47c02c74c8217a62eca8a936842a4be677fca",
    "params": {
     "additionalProperties": false,
     "properties": {
@@ -13860,6 +14144,10 @@
        }
       ],
       "default": null
+     },
+     "hud_origin": {
+      "default": false,
+      "type": "boolean"
      },
      "display_kind": {
       "anyOf": [

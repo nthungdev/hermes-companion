@@ -98,7 +98,7 @@ class VersionGateTest {
         val connected = client.connect(config()).getOrThrow()
 
         assertEquals(GatewayCompatibility.Newer("1.99.0"), connected.compatibility)
-        assertTrue(connected.warning!!.contains("newer than 1.1.1"))
+        assertTrue(connected.warning!!.contains("newer than 1.1.2"))
     }
 
     @Test

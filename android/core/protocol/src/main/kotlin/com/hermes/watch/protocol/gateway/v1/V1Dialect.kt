@@ -46,7 +46,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.util.Base64
 
 /**
- * The `hermes-gateway-v1` contract of Hermes 1.0.3 to 1.1.1, as pinned in `contract/v1/`:
+ * The `hermes-gateway-v1` contract of Hermes 1.0.3 to 1.1.2, as pinned in `contract/v1/`:
  *
  * - Every notification is `method: "event"` with `params: {type, session_id, seq, payload}`.
  *   `gateway.ready` carries no `session_id` or `seq`.
@@ -65,6 +65,8 @@ import java.util.Base64
  *   `request.cancel` withdraw them. A session authority sends `approval.request` and `approval.settled`
  *   events instead, lists open prompts in `session.resume`, and takes the answer as `approval.respond`.
  * - Since 1.1.0 an approval can also ask about scheduled jobs. An allow must name the jobs it keeps.
+ * - Since 1.1.2 a guarded file write has its change in `command`, and again in `file_diff`, which the app
+ *   shows only in the raw request.
  */
 internal object V1Dialect : GatewayDialect {
     private val json = JsonRpcCodec.json
@@ -73,7 +75,7 @@ internal object V1Dialect : GatewayDialect {
     private const val KIND_SCHEDULE = "schedule"
     private const val KIND_SCHEDULE_EDIT = "schedule_edit"
 
-    /** The approval kinds of 1.1.1. Any other can only be declined, because this app cannot say what it allows. */
+    /** The approval kinds of 1.1.2. Any other can only be declined, because this app cannot say what it allows. */
     private val KNOWN_KINDS = setOf(KIND_COMMAND, "access", "network", KIND_SCHEDULE, KIND_SCHEDULE_EDIT)
 
     private const val MAX_SKILL_TEXT = 200

@@ -22,14 +22,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The approval frames in `contract/v1/approvals/<version>/`, recorded from local 1.0.3 and 1.1.1 gateways
- * (`prompt-connector.json` is written from source). Each must match its own version's schema, and every
- * answer the dialect gives must match that schema too.
+ * The approval frames in `contract/v1/approvals/<version>/`, recorded from local 1.0.3, 1.1.1 and 1.1.2
+ * gateways (`prompt-connector.json` is written from source). The 1.0.3 frames must match the minimum schema and
+ * the later ones the pinned schema, which only added optional fields. Every answer the dialect gives must match too.
  */
 class ApprovalContractTest {
     private val minimum = Version("1.0.3", ContractFixtures("v1", "openrpc-minimum.json"), listOf("command"))
     private val pinned = Version("1.1.1", ContractFixtures("v1"), listOf("command", "jobs"))
-    private val versions = listOf(minimum, pinned)
+    private val latest = Version("1.1.2", ContractFixtures("v1"), listOf("command", "write"))
+    private val versions = listOf(minimum, pinned, latest)
 
     private class Version(val name: String, val contract: ContractFixtures, val kinds: List<String>) {
         fun fixture(file: String): JsonObject = contract.json("approvals/$name/$file.json").jsonObject
@@ -59,14 +60,16 @@ class ApprovalContractTest {
         assertEquals(emptyList<String>(), violations)
     }
 
-    /** 1.1.1 sends two keys its own published prompt schema does not list. If that changes, drop [documented]. */
+    /** 1.1.1 and 1.1.2 send two keys their own published prompt schema does not list. If that changes, drop [documented]. */
     @Test
     fun theOnlyUndocumentedPromptKeysAreRunsOnAndBoundary() {
         assertEquals(emptyList<String>(), SchemaCheck.violations(minimum.promptSchema, minimum.prompt("prompt-command")))
-        assertEquals(
-            setOf("$.runs_on is not allowed", "$.boundary is not allowed"),
-            SchemaCheck.violations(pinned.promptSchema, pinned.prompt("prompt-command")).toSet(),
-        )
+        for (v in listOf(pinned, latest)) {
+            assertEquals(
+                setOf("$.runs_on is not allowed", "$.boundary is not allowed"),
+                SchemaCheck.violations(v.promptSchema, v.prompt("prompt-command")).toSet(),
+            )
+        }
     }
 
     @Test
@@ -93,7 +96,7 @@ class ApprovalContractTest {
     }
 
     @Test
-    fun aCommandPromptDecodesTheSameOnBothVersions() {
+    fun aCommandPromptDecodesTheSameOnEveryVersion() {
         for (v in versions) {
             val opened = opened(v, "prompt-command")
             assertEquals(PromptRef("apr-fixture-1", 1), opened.prompt)
@@ -120,6 +123,18 @@ class ApprovalContractTest {
             assertEquals(json("""{"choice":"once","include":[1,2]}"""), V1Dialect.approvalResult(ApprovalDecision.ALLOW_ONCE, approval.jobs))
             assertEquals(json("""{"choice":"deny"}"""), V1Dialect.approvalResult(ApprovalDecision.DECLINE, approval.jobs))
         }
+    }
+
+    /** 1.1.1 sent only `<write to AGENTS.md>`. The change must be on screen before the user answers. */
+    @Test
+    fun aGuardedFileWriteShowsItsChangeAndOffersOnlyOnce() {
+        for (approval in listOf(opened(latest, "prompt-write").approval, request(latest, "request-write"))) {
+            assertTrue(approval.summary, approval.summary.startsWith("patch (replace) /tmp/project/AGENTS.md\n"))
+            assertTrue(approval.summary, "\n-- Use tabs for indentation.\n+- Use four spaces for indentation.\n" in approval.summary)
+            assertEquals(setOf(ApprovalDecision.ALLOW_ONCE, ApprovalDecision.DECLINE), approval.decisions)
+        }
+        val resumed = V1Dialect.openApprovalPrompts(latest.fixture("resume-write")["result"]).single()
+        assertEquals(opened(latest, "prompt-write").approval.summary, resumed.approval.summary)
     }
 
     @Test
