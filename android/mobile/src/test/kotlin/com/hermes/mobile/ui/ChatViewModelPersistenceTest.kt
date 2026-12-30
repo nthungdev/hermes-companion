@@ -296,6 +296,66 @@ class ChatViewModelPersistenceTest {
         }
     }
 
+    /** Hermes 1.1.2 replays the text missed while offline as one event. Nothing was lost, so the turn stays live. */
+    @Test
+    fun joinedReplayKeepsTheTurnLiveAndALaterApprovalIsShownAndNotified() = runTest {
+        val gateway = ReplayGateway(canResume = true)
+        val notifications = PersistenceTestNotifications()
+
+        withRepository { repository ->
+            val vm = ChatViewModel(gateway, config, repository, notifications)
+            try {
+                vm.state.first { !it.loadingSession }
+                vm.sendPrompt("Clean up")
+                vm.state.first { it.liveTurn?.turnId == turnId }
+                gateway.emit(TurnEvent.TurnStarted(session.id, turnId, seq = 1, replayEpoch = "ep-1"))
+                gateway.emit(TurnEvent.TextDelta(session.id, turnId, "one ", seq = 2, replayEpoch = "ep-1"))
+
+                gateway.emit(TurnEvent.TextDelta(session.id, turnId, "two three four ", seq = 5, replayEpoch = "ep-1", firstSeq = 3))
+                gateway.emit(TurnEvent.Progress(session.id, turnId, seq = 8, replayEpoch = "ep-1", firstSeq = 6))
+                val request = ApprovalRequest("p1", session.id, turnId, "terminal", "rm -rf build", "{}", actionable = true)
+                gateway.emit(TurnEvent.ApprovalRequested(session.id, turnId, request, seq = 9, replayEpoch = "ep-1"))
+
+                val waiting = vm.state.first { it.liveTurn?.pendingApproval != null || it.liveTurn == null }
+                assertEquals("one two three four ", waiting.liveTurn?.streamingText)
+                assertEquals(request, waiting.liveTurn?.pendingApproval)
+                assertFalse(waiting.liveTurn!!.interrupted)
+                assertEquals(listOf("p1"), notifications.approvals.mapNotNull { it.first?.requestId })
+                assertEquals(emptyList<String>(), gateway.transcriptRequests)
+            } finally {
+                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
+    /** A joined event that starts after the next number leaves a hole, and one that starts before it repeats text. */
+    @Test
+    fun joinedReplayThatDoesNotStartAtTheNextNumberFallsBackToTranscript() = runTest {
+        for (firstSeq in listOf(cursor.seq + 2, cursor.seq)) {
+            context.deleteDatabase(DATABASE_NAME)
+            saveCheckpoint()
+            val reply = "All services are healthy."
+            val transcript = SessionTranscript.Available(
+                listOf(TranscriptMessage(prompt.speaker, prompt.text), TranscriptMessage(TranscriptMessage.Speaker.HERMES, reply)),
+            )
+            val gateway = ReplayGateway(canResume = true, transcripts = mapOf(session.id to transcript))
+
+            withRepository { repository ->
+                val vm = ChatViewModel(gateway, config, repository)
+                try {
+                    vm.state.first { it.errorMessage != null || it.liveTurn?.interrupted == false }
+                    gateway.emit(TurnEvent.TextDelta(session.id, turnId, "healthy", 12, cursor.epoch, firstSeq = firstSeq))
+
+                    val recovered = vm.state.first { it.sessionId == session.id && it.liveTurn == null }
+                    assertEquals(listOf(session.id), gateway.transcriptRequests)
+                    assertEquals(listOf(prompt.text, reply), recovered.messages.map { it.text })
+                } finally {
+                    vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+                }
+            }
+        }
+    }
+
     @Test
     fun sequenceGapAgainstStoredCursorFallsBackToTranscript() = runTest {
         saveCheckpoint()

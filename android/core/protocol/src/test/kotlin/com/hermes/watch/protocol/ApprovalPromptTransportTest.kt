@@ -1,9 +1,12 @@
 package com.hermes.watch.protocol
 
+import com.hermes.watch.protocol.contract.ContractFixtures
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.WebSocket
@@ -17,7 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Approvals on a gateway with a session authority, which announces them as `approval.request` events and
- * takes `approval.respond` calls. The owner's gateway works this way on 1.0.3, and so does 1.1.1.
+ * takes `approval.respond` calls. The owner's gateway works this way on 1.0.3, and so do 1.1.1 and 1.1.2.
  */
 class ApprovalPromptTransportTest {
     private lateinit var gateway: FakeGateway
@@ -62,10 +65,10 @@ class ApprovalPromptTransportTest {
     }
 
     @Test
-    fun approveAndDenyReachBothVersions() = runBlocking {
+    fun approveAndDenyReachEveryVersion() = runBlocking {
         val ws = startTurn()
         var seq = 2L
-        for (version in listOf("1.0.3", "1.1.1")) for (decision in ApprovalDecision.entries) {
+        for (version in listOf("1.0.3", "1.1.1", "1.1.2")) for (decision in ApprovalDecision.entries) {
             val id = "$version-$decision"
             gateway.approvalPrompt(ws, ++seq, id, version = version)
             val request = awaitApproval(id)
@@ -75,7 +78,7 @@ class ApprovalPromptTransportTest {
             client.respondToApproval(request, decision)
             client.activeTurn.awaitFirst { it?.pendingApproval == null }
         }
-        assertEquals(listOf("once", "session", "deny", "once", "session", "deny"), gateway.answers.map { it["choice"]!!.jsonPrimitive.content })
+        assertEquals(List(3) { listOf("once", "session", "deny") }.flatten(), gateway.answers.map { it["choice"]!!.jsonPrimitive.content })
         assertTrue(gateway.answers.all { it["session_id"]!!.jsonPrimitive.content == "s1" && it["execution_generation"]!!.jsonPrimitive.content == "1" })
     }
 
@@ -234,6 +237,50 @@ class ApprovalPromptTransportTest {
         gateway.turnEvent(gateway.awaitSocket(), 5, "message.delta", """{"text":"y"}""")
         client.activeTurn.awaitFirst { it?.text == "xy" }
         assertEquals(1, events.filterIsInstance<TurnEvent.ApprovalRequested>().size)
+    }
+
+    /**
+     * 1.1.2 joins the text missed while offline into one event with the last number (recorded in
+     * `replays/1.1.2`). The event must say which numbers it covers, or the phone takes the jump for a loss.
+     */
+    @Test
+    fun aJoinedReplaySaysWhichNumbersItCovers() = runBlocking {
+        val recorded = ContractFixtures("v1").json("replays/1.1.2/joined-text.json")
+            .jsonObject["result"]!!.jsonObject["events"]!!.toString()
+            .replace("sess-fixture-1", "s1").replace("turn-fixture-1", "t1").replace("epoch-fixture", "session-epoch")
+        gateway.streamEpoch = "session-epoch"
+        val ws = startTurn()
+        gateway.turnEvent(ws, 3, "message.delta", """{"text":"Line 3 of the long reply.\n\n"}""")
+        client.activeTurn.awaitFirst { it?.text?.isNotEmpty() == true }
+        events.clear()
+        serveReplay(events = recorded, latest = 13)
+        ws.close(1001, "going away")
+
+        client.activeTurn.awaitFirst { it?.phase == TurnPhase.COMPLETED }
+        val joined = events.filterIsInstance<TurnEvent.TextDelta>().single()
+        assertEquals((4..8).joinToString("") { "Line $it of the long reply.\n\n" }, joined.text)
+        assertEquals(4L to 8L, joined.firstSeq to joined.seq)
+        val numbered = events.filter { it.seq != null }
+        assertEquals((9L..12L).toList(), numbered.drop(1).map { it.seq }.take(4))
+        assertTrue(numbered.drop(1).all { it.firstSeq == it.seq })
+    }
+
+    /** Only text and hidden events are joined, so a jump before anything else still reads as a loss. */
+    @Test
+    fun aJumpBeforeAnotherReplayedEventIsNotCovered() = runBlocking {
+        val ws = startTurn()
+        gateway.streamEpoch = "session-epoch"
+        gateway.turnEvent(ws, 3, "message.delta", """{"text":"x"}""")
+        client.activeTurn.awaitFirst { it?.text == "x" }
+        events.clear()
+        serveReplay(events = """[{"type":"tool.complete","session_id":"s1","seq":6,"payload":{"tool_id":"c1","name":"terminal"}}]""", latest = 6)
+        ws.close(1001, "going away")
+
+        val finished = withTimeout(5_000) {
+            while (events.none { it is TurnEvent.ToolFinished }) delay(10)
+            events.first { it is TurnEvent.ToolFinished }
+        }
+        assertEquals(6L, finished.firstSeq)
     }
 
     /** A chat opened from another device, as after "Continue on phone", has no cursor and no epoch yet. */

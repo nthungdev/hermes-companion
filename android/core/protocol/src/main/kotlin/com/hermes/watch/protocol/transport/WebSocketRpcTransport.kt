@@ -511,7 +511,8 @@ class WebSocketRpcTransport internal constructor(
         }
     }
 
-    private fun handleTurnEvent(c: Connection, p: WireTurnEvent) {
+    /** [firstSeq] is set for a replayed event that stands for several numbers, up to its own. */
+    private fun handleTurnEvent(c: Connection, p: WireTurnEvent, firstSeq: Long? = null) {
         synchronized(emitLock) {
             val seq = p.seq
             val session = p.sessionId
@@ -557,8 +558,15 @@ class WebSocketRpcTransport internal constructor(
                 turn.turnId = turn.turnId ?: event.turnId
                 if (event is TurnEvent.TurnCompleted || event is TurnEvent.TurnFailed) inFlight = null
             }
-            listener.onEvent(event)
+            listener.onEvent(if (firstSeq != null) event.startingAt(firstSeq) else event)
         }
+    }
+
+    /** Only text and events the app does not show are ever joined. A jump before any other event is a loss. */
+    private fun TurnEvent.startingAt(firstSeq: Long): TurnEvent = when (this) {
+        is TurnEvent.TextDelta -> copy(firstSeq = firstSeq)
+        is TurnEvent.Progress -> copy(firstSeq = firstSeq)
+        else -> this
     }
 
     private fun handleApprovalRequest(
@@ -1012,10 +1020,16 @@ class WebSocketRpcTransport internal constructor(
                     return@rawCall
                 }
             }
+            // The replay is complete, so an event that skips numbers covers them: since 1.1.2 the gateway joins
+            // streamed text into one event with the last number. The cursor asked for is the number before the first.
+            var previousSeq = params.lastSeen
             replay.events.forEach { event ->
+                val seq = event.seq
+                val firstSeq = previousSeq?.plus(1)?.takeIf { seq != null && it < seq }
+                if (seq != null) previousSeq = maxOf(seq, previousSeq ?: seq)
                 val expectedSession = event.sessionId == null || event.sessionId == sessionId
                 val expectedTurn = checkpoint == null || event.turnId == null || event.turnId == turn.turnId
-                if (expectedSession && expectedTurn) handleTurnEvent(c, event.copy(sessionId = sessionId))
+                if (expectedSession && expectedTurn) handleTurnEvent(c, event.copy(sessionId = sessionId), firstSeq)
             }
             replayed = true
             replay.openRequests.forEach { req ->

@@ -261,13 +261,26 @@ sealed interface TurnEvent {
 
     /** Server sequence number when the transport provides one (WebSocket `event` notifications), else null. */
     val seq: Long?
+
+    /**
+     * The first sequence number this event covers. It differs from [seq] only when a replay joined several
+     * events into one, as Hermes 1.1.2 does with streamed text. Events were lost when it is not the number
+     * after the last event seen.
+     */
+    val firstSeq: Long? get() = seq
     val replayEpoch: String?
 
     /**
      * A numbered event of the turn that the app does not show, such as `thinking.delta` or `session.info`.
-     * It only moves the replay cursor, so a jump in [seq] still means events were lost.
+     * It only moves the replay cursor, so a jump in [firstSeq] still means events were lost.
      */
-    data class Progress(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
+    data class Progress(
+        override val sessionId: String?,
+        override val turnId: String?,
+        override val seq: Long? = null,
+        override val replayEpoch: String? = null,
+        override val firstSeq: Long? = seq,
+    ) : TurnEvent
     data class TurnStarted(override val sessionId: String?, override val turnId: String?, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class Commentary(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class ToolStarted(
@@ -289,7 +302,14 @@ sealed interface TurnEvent {
         override val seq: Long? = null,
         override val replayEpoch: String? = null,
     ) : TurnEvent
-    data class TextDelta(override val sessionId: String?, override val turnId: String?, val text: String, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
+    data class TextDelta(
+        override val sessionId: String?,
+        override val turnId: String?,
+        val text: String,
+        override val seq: Long? = null,
+        override val replayEpoch: String? = null,
+        override val firstSeq: Long? = seq,
+    ) : TurnEvent
     data class ApprovalRequested(override val sessionId: String?, override val turnId: String?, val request: ApprovalRequest, override val seq: Long? = null, override val replayEpoch: String? = null) : TurnEvent
     data class ApprovalResolved(
         override val sessionId: String?,

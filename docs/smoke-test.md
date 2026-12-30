@@ -1,8 +1,8 @@
 # Live smoke test for a Hermes gateway
 
-Run this by hand on the phone companion before moving the gateway image to a new Hermes version, and after any change to the WebSocket dialect (`android/core/protocol/.../gateway/v1`). The unit tests play recorded 1.0.3 and 1.1.1 frames. This check is the only one that talks to a real gateway.
+Run this by hand on the phone companion before moving the gateway image to a new Hermes version, and after any change to the WebSocket dialect (`android/core/protocol/.../gateway/v1`). The unit tests play recorded 1.0.3, 1.1.1 and 1.1.2 frames. This check is the only one that talks to a real gateway.
 
-The owner's gateway runs 1.0.3. Before it moves to 1.1.1, install an app build that supports 1.1.1 approvals, run this test on 1.0.3, then run it again after the upgrade.
+The owner's gateway runs 1.0.3. Before it moves to 1.1.1 or 1.1.2, install an app build that is tested with that version, run this test on 1.0.3, then run it again after the upgrade.
 
 ## Before you start
 
@@ -27,11 +27,13 @@ Each step lists what you should see. If a step fails, stop, note the step and wh
    - Streaming stops within a few seconds.
    - The turn shows **Cancelled** and keeps the text that had arrived.
    - The next message you send works normally.
+   - Send the story prompt again. Turn on airplane mode for a few seconds while it streams, then turn it off. The reply continues and ends complete, without an interrupted copy.
 4. **Approve one tool call.** Send `Run the shell command "ls /tmp" and tell me how many entries it printed.`
    - An approval card appears with the `ls /tmp` command and the terminal tool.
    - Tap **Allow once**. The card closes, the tool runs, and the reply streams with the count.
    - Repeat with **Decline**. The agent reports that it could not run the command, and the turn still ends.
    - Turn on airplane mode while a card is open, then turn it off. The card comes back and can be answered.
+   - On 1.1.2 or later, ask for a small change to an `AGENTS.md` file. The card shows the path and the changed lines.
    - On 1.1.0 or later, send `Suggest two different reminders I could schedule, and propose both as jobs.` One card lists both jobs. **Allow once** saves both.
 
 ## Additional core-only checks (A through K integration)

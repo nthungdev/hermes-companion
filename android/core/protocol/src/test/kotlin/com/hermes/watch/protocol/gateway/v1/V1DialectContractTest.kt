@@ -29,7 +29,7 @@ import org.junit.runners.Parameterized
 import java.io.File
 
 /**
- * What the `v1` dialect makes of the recorded Hermes frames, and what it sends. Runs against the pinned 1.1.1
+ * What the `v1` dialect makes of the recorded Hermes frames, and what it sends. Runs against the pinned 1.1.2
  * contract and against the 1.0.3 one, because the app supports both.
  */
 @RunWith(Parameterized::class)

@@ -41,9 +41,9 @@ flowchart LR
 
 ### Upstream contract compatibility
 
-- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0 and is tested up to 1.1.1, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../contract/README.md)).
+- The live gateway runs Hermes 1.0.3. The app supports 1.0.3 up to but not including 2.0 and is tested up to 1.1.2, and CI fails when the latest upstream release changes a contract name the app reads (see [contract fixtures](../contract/README.md)).
 - The HTTP/SSE endpoints and event names match the Hermes API server. Use the API server URL for that integration. See [Gateway hosts and credentials](setup.md#gateway-hosts-and-credentials) for which token goes to which host.
-- In WebSocket mode, every method and server request the client uses is in both the [1.0.3](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/apps/shared/src/gateway-contract.openrpc.json) and the [1.1.1](https://github.com/NousResearch/hermes-agent/blob/v1.1.1/apps/shared/src/gateway-contract.openrpc.json) OpenRPC contract, and its request params validate against both. So is every notification except `approval.request` and `approval.settled`, which upstream sends but does not list.
+- In WebSocket mode, every method and server request the client uses is in both the [1.0.3](https://github.com/NousResearch/hermes-agent/blob/v1.0.3/apps/shared/src/gateway-contract.openrpc.json) and the [1.1.2](https://github.com/NousResearch/hermes-agent/blob/v1.1.2/apps/shared/src/gateway-contract.openrpc.json) OpenRPC contract, and its request params validate against both. So is every notification except `approval.request` and `approval.settled`, which upstream sends but does not list.
 - 1.0.3 takes no session title in `session.create` and no per-prompt model in `prompt.submit`, so over WebSocket the server titles sessions and a model override in the app has no effect. `runtime.describe` reports no version or model list.
 - Check a gateway by hand with the [live smoke test](smoke-test.md).
 

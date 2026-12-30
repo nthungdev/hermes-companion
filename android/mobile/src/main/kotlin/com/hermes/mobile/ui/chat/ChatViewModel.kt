@@ -1669,7 +1669,7 @@ class ChatViewModel internal constructor(
                 return
             }
             if (eventSeq <= cursor.seq) return
-            val seqGap = eventSeq > cursor.seq + 1
+            val seqGap = event.firstSeq != cursor.seq + 1
             if (seqGap && !(event is TurnEvent.TurnCompleted && event.finalText != null)) {
                 interruptStream()
                 return

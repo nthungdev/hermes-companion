@@ -254,6 +254,8 @@ class TurnNotificationsTest {
         assertEquals(both, actions("command", "rm -rf build/"))
         assertEquals(both, actions("one-job", "Schedule \"Check-in\" every 2h\nWhy: you asked"))
         assertEquals(denyOnly, actions("jobs", "Schedule these 2 jobs:\n1. Check-in\n2. Pack\nWhy: you asked"))
+        val write = "patch (replace) /tmp/project/AGENTS.md\n@@ -1,2 +1,2 @@\n-- Use tabs.\n+- Use spaces."
+        assertEquals("a file write is reviewed in the chat, where the whole change shows", denyOnly, actions("write", write))
         assertEquals(denyOnly, actions("unknown", "pay 5 USD", setOf(ApprovalDecision.DECLINE)))
     }
 
